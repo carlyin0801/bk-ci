@@ -91,6 +91,13 @@ data class ResolvedRunIntent(
  */
 object RunConditionNormalizer {
 
+    /**
+     * 本 Job 被取消后该任务是否仍要执行。认领、执行、取消收尾、构建记录各环节都必须读这一处，
+     * 只按 `runCondition == PRE_TASK_FAILED_EVEN_CANCEL` 判会漏掉显式 `onCancel` 与状态函数，
+     * 导致判定层放行了、下游却仍按「取消即停」处理。
+     */
+    fun runOnCancel(additionalOptions: ElementAdditionalOptions?) = resolve(additionalOptions).runOnCancel()
+
     @Suppress("ComplexMethod")
     fun resolve(additionalOptions: ElementAdditionalOptions?): ResolvedRunIntent {
         val runCondition = additionalOptions?.runCondition

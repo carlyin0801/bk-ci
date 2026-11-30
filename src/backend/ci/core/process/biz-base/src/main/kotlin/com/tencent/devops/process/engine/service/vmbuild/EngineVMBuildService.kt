@@ -60,6 +60,7 @@ import com.tencent.devops.common.pipeline.pojo.BuildParameters
 import com.tencent.devops.common.pipeline.pojo.JobHeartbeatRequest
 import com.tencent.devops.common.pipeline.pojo.element.Element
 import com.tencent.devops.common.pipeline.pojo.element.RunCondition
+import com.tencent.devops.common.pipeline.pojo.element.RunConditionNormalizer
 import com.tencent.devops.common.pipeline.pojo.element.agent.LinuxScriptElement
 import com.tencent.devops.common.pipeline.pojo.element.agent.WindowsScriptElement
 import com.tencent.devops.common.pipeline.pojo.time.BuildRecordTimeCost
@@ -968,7 +969,7 @@ class EngineVMBuildService @Autowired(required = false) constructor(
                 result = result,
                 buildInfo = buildInfo,
                 vmSeqId = vmSeqId,
-                runCondition = buildTask.additionalOptions?.runCondition
+                runOnCancel = RunConditionNormalizer.runOnCancel(buildTask.additionalOptions)
             )
         } finally {
             redisOperation.delete(key = tCompleteTaskKey)
@@ -981,7 +982,7 @@ class EngineVMBuildService @Autowired(required = false) constructor(
         result: BuildTaskResult,
         buildInfo: BuildInfo,
         vmSeqId: String,
-        runCondition: RunCondition? = null
+        runOnCancel: Boolean = false
     ) {
         val projectId = buildInfo.projectId
         val buildId = buildInfo.buildId
@@ -1007,7 +1008,7 @@ class EngineVMBuildService @Autowired(required = false) constructor(
             result = result,
             buildInfo = buildInfo,
             vmSeqId = vmSeqId,
-            runCondition = runCondition
+            runOnCancel = runOnCancel
         )
         val endParam = TaskBuildEndParam(
             projectId = buildInfo.projectId,
@@ -1133,7 +1134,7 @@ class EngineVMBuildService @Autowired(required = false) constructor(
         result: BuildTaskResult,
         buildInfo: BuildInfo,
         vmSeqId: String,
-        runCondition: RunCondition? = null
+        runOnCancel: Boolean = false
     ): BuildStatus {
         val buildId = buildInfo.buildId
         val taskId = result.taskId
@@ -1141,8 +1142,7 @@ class EngineVMBuildService @Autowired(required = false) constructor(
         // #13581 除了当前插件 ID，Job 级取消标记也视为取消。避免快插件在取消集合写入前已切到下一插件。
         val cancelFlag = redisOperation.isMember(cancelTaskSetKey, taskId) ||
             TaskUtils.isJobCancelFlag(redisOperation, buildId, vmSeqId)
-        val failedEvenCancelFlag = runCondition == RunCondition.PRE_TASK_FAILED_EVEN_CANCEL
-        if (cancelFlag && failedEvenCancelFlag) {
+        if (cancelFlag && runOnCancel) {
             redisOperation.set(
                 key = ContainerUtils.getContainerRunEvenCancelTaskKey(
                     pipelineId = buildInfo.pipelineId,
@@ -1154,7 +1154,7 @@ class EngineVMBuildService @Autowired(required = false) constructor(
             )
         }
         return when {
-            !failedEvenCancelFlag && cancelFlag -> {
+            !runOnCancel && cancelFlag -> {
                 // 如果该任务运行时用户点击了取消则将任务的构建状态置为取消状态
                 LOG.warn("ENGINE|$buildId|BCT_CANCEL_NOT_FINISH|${buildInfo.projectId}|job#$vmSeqId|$taskId")
                 BuildStatus.CANCELED

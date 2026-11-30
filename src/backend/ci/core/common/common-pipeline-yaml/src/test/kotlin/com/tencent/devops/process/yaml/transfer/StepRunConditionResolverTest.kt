@@ -30,9 +30,12 @@ package com.tencent.devops.process.yaml.transfer
 import com.tencent.devops.common.pipeline.pojo.element.OnCancel
 import com.tencent.devops.common.pipeline.pojo.element.PreFailureSkippedAs
 import com.tencent.devops.common.pipeline.pojo.element.RunCondition
+import com.tencent.devops.common.pipeline.pojo.transfer.PreStep
+import com.tencent.devops.process.yaml.v3.exception.YamlFormatException
 import com.tencent.devops.process.yaml.v3.models.IfField
 import com.tencent.devops.process.yaml.v3.models.WhenField
 import com.tencent.devops.process.yaml.v3.models.step.Step
+import com.tencent.devops.process.yaml.v3.utils.ScriptYmlUtils
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 
@@ -283,4 +286,40 @@ class StepRunConditionResolverTest {
             StepRunConditionResolver.plainExpressionOf(step(IfField(expression = "DEPLOY == 'true'")))
         )
     }
+
+    @Test
+    fun `when parses both scalar and object forms`() {
+        Assertions.assertEquals(WhenField.Status.ALWAYS, parseWhen("always")?.status)
+        val full = parseWhen(
+            mapOf(
+                "status" to "failure",
+                "from" to listOf("build"),
+                "skipped-as" to "failure",
+                "on-cancel" to "continue"
+            )
+        )!!
+        Assertions.assertEquals(WhenField.Status.FAILURE, full.status)
+        Assertions.assertEquals(listOf("build"), full.from)
+        Assertions.assertEquals(WhenField.PreFailureSkippedAsValue.FAILURE, full.preFailureSkippedAs)
+        Assertions.assertEquals(WhenField.OnCancelValue.CONTINUE, full.onCancel)
+        Assertions.assertNull(parseWhen(null))
+    }
+
+    @Test
+    fun `invalid when value is rejected instead of falling back to success`() {
+        listOf<Any>(
+            "alway",
+            mapOf("status" to "sucess"),
+            mapOf("status" to "failure", "skipped-as" to "yes"),
+            mapOf("status" to "always", "on-cancel" to "stop"),
+            mapOf("status" to "failure", "from" to "build"),
+            listOf("always")
+        ).forEach {
+            Assertions.assertThrows(YamlFormatException::class.java, { parseWhen(it) }, "should reject: $it")
+        }
+    }
+
+    private fun parseWhen(raw: Any?) = ScriptYmlUtils.preStepToStep(
+        PreStep(name = "demo", id = null, uses = "demo@latest", with = null, whenField = raw)
+    ).whenField
 }

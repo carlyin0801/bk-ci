@@ -588,7 +588,6 @@ open class DefaultModelCheckPlugin constructor(
 
     companion object {
         private val logger = LoggerFactory.getLogger(DefaultModelCheckPlugin::class.java)
-
     }
 
     /**

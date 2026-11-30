@@ -33,7 +33,7 @@ import com.tencent.devops.common.event.dispatcher.pipeline.PipelineEventDispatch
 import com.tencent.devops.common.pipeline.enums.BuildRecordTimeStamp
 import com.tencent.devops.common.pipeline.enums.BuildStatus
 import com.tencent.devops.common.pipeline.pojo.element.Element
-import com.tencent.devops.common.pipeline.pojo.element.RunCondition
+import com.tencent.devops.common.pipeline.pojo.element.RunConditionNormalizer
 import com.tencent.devops.common.pipeline.pojo.element.agent.ManualReviewUserTaskElement
 import com.tencent.devops.common.pipeline.pojo.element.market.MarketBuildAtomElement
 import com.tencent.devops.common.pipeline.pojo.element.market.MarketBuildLessAtomElement
@@ -426,7 +426,7 @@ class TaskBuildRecordService(
                 stepId = null,
                 executeCount = executeCount
             ) ?: return@let
-            val runCondition = buildTask.additionalOptions?.runCondition
+            val options = buildTask.additionalOptions
             val containPostTaskFlag = buildRecordContainer.containPostTaskFlag
             val containerId = buildRecordContainer.containerId
             // 判断取消的task任务对应的container是否包含post任务
@@ -435,7 +435,7 @@ class TaskBuildRecordService(
             if (cancelTaskPostFlag) {
                 val postTaskFlag = recordTask.elementPostInfo != null
                 // 判断当前取消的任务是否是post任务
-                if (!postTaskFlag && runCondition != RunCondition.PRE_TASK_FAILED_EVEN_CANCEL) {
+                if (!postTaskFlag && !RunConditionNormalizer.runOnCancel(options)) {
                     // 查询post任务列表
                     val recordPostTasks = recordTaskDao.getRecords(
                         dslContext = dslContext,
@@ -465,7 +465,7 @@ class TaskBuildRecordService(
                         pipelineTaskStatusInfos = pipelineTaskStatusInfos
                     )
                 }
-            } else if (buildStatus.isCancel() && runCondition != RunCondition.PRE_TASK_FAILED_EVEN_CANCEL) {
+            } else if (buildStatus.isCancel() && !RunConditionNormalizer.runOnCancel(options)) {
                 val startTaskSeq = currentTaskSeq + 1
                 val endTaskSeq = VMUtils.genVMTaskSeq(containerId.toInt(), 0) - 1
                 addCancelTaskStatusInfo(

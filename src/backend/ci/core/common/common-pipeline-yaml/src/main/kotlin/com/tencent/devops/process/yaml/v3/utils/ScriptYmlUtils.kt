@@ -623,7 +623,7 @@ object ScriptYmlUtils {
             name = preStep.name,
             id = preStep.id,
             ifField = formatIfField(preStep.ifField),
-            whenField = formatWhenField(preStep.whenField),
+            whenField = formatWhenField(preStep.whenField, preStep.name ?: preStep.id),
             ifModify = preStep.ifModify,
             uses = preStep.uses,
             namespace = preStep.namespace,
@@ -713,24 +713,48 @@ object ScriptYmlUtils {
 
     /**
      * `when` 支持标量与对象两种形态：`when: always` 等价于 `when: {status: always}`。
-     * 非法取值在这里解析为 null，由保存期校验统一报错，避免解析阶段抛出难以定位的异常。
+     *
+     * 写了但取值非法时必须在这里报错：JSON Schema 校验并不覆盖所有入口，
+     * 若静默解析成 null，拼错的 `when: alway` 会退化成默认的「前序成功时」，且没有任何提示。
      */
     private fun formatWhenField(
-        whenField: Any?
+        whenField: Any?,
+        stepName: String?
     ): WhenField? {
         return when (whenField) {
             null -> null
-            is String -> WhenField(status = WhenField.Status.parse(whenField))
+            is String -> WhenField(status = parseWhenValue(whenField, "when", stepName, WhenField.Status::parse))
             is Map<*, *> -> WhenField(
-                status = WhenField.Status.parse(whenField["status"]?.toString()),
-                from = JsonUtil.anyTo(whenField["from"], object : TypeReference<List<String>?>() {}),
-                preFailureSkippedAs = WhenField.PreFailureSkippedAsValue.parse(whenField["skipped-as"]?.toString()),
-                onCancel = WhenField.OnCancelValue.parse(whenField["on-cancel"]?.toString())
+                status = parseWhenValue(whenField["status"], "when.status", stepName, WhenField.Status::parse),
+                from = parseWhenFrom(whenField["from"], stepName),
+                preFailureSkippedAs = parseWhenValue(
+                    whenField["skipped-as"], "when.skipped-as", stepName, WhenField.PreFailureSkippedAsValue::parse
+                ),
+                onCancel = parseWhenValue(
+                    whenField["on-cancel"], "when.on-cancel", stepName, WhenField.OnCancelValue::parse
+                )
             )
 
-            else -> null
+            else -> throw invalidWhen(stepName, "when", whenField)
         }
     }
+
+    private fun <T> parseWhenValue(raw: Any?, key: String, stepName: String?, parse: (String?) -> T?): T? {
+        if (raw == null) {
+            return null
+        }
+        return parse(raw.toString()) ?: throw invalidWhen(stepName, key, raw)
+    }
+
+    /** 口径与 JSON Schema 一致：只接受数组 */
+    private fun parseWhenFrom(raw: Any?, stepName: String?): List<String>? = when (raw) {
+        null -> null
+        is List<*> -> raw.map { it?.toString() ?: throw invalidWhen(stepName, "when.from", raw) }
+        else -> throw invalidWhen(stepName, "when.from", raw)
+    }
+
+    private fun invalidWhen(stepName: String?, key: String, value: Any?) =
+        YamlFormatException("step($stepName): invalid value of `$key`: $value")
 
     private fun formatStageCheck(preCheck: PreStageCheck?): StageCheck? {
         if (preCheck == null) {

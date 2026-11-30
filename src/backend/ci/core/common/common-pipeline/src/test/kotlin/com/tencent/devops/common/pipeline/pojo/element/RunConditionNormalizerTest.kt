@@ -125,6 +125,34 @@ class RunConditionNormalizerTest {
         Assertions.assertEquals(listOf("build", "lint"), scoped.fromStepIds)
     }
 
+    @Test
+    fun `runOnCancel covers every way of asking to run after cancel`() {
+        // 认领、执行、取消收尾、构建记录都读这一处，只认 PRE_TASK_FAILED_EVEN_CANCEL 会漏掉下面这些
+        listOf(
+            ElementAdditionalOptions(runCondition = RunCondition.PRE_TASK_FAILED_EVEN_CANCEL),
+            ElementAdditionalOptions(runCondition = RunCondition.PRE_TASK_FAILED_ONLY, onCancel = OnCancel.CONTINUE),
+            ElementAdditionalOptions(
+                runCondition = RunCondition.PRE_TASK_FAILED_BUT_CANCEL,
+                onCancel = OnCancel.CONTINUE
+            ),
+            expression("cancelled()"),
+            expression("always()")
+        ).forEach { Assertions.assertTrue(RunConditionNormalizer.runOnCancel(it), "should run on cancel: $it") }
+
+        listOf(
+            null,
+            ElementAdditionalOptions(),
+            ElementAdditionalOptions(runCondition = RunCondition.PRE_TASK_FAILED_BUT_CANCEL),
+            ElementAdditionalOptions(runCondition = RunCondition.PRE_TASK_FAILED_EVEN_CANCEL, onCancel = OnCancel.SKIP),
+            expression("failure()"),
+            // 收窄项不会给出额外的调度机会
+            ElementAdditionalOptions(runCondition = RunCondition.PRE_TASK_SUCCESS, ifExpression = "cancelled()")
+        ).forEach { Assertions.assertFalse(RunConditionNormalizer.runOnCancel(it), "should not run on cancel: $it") }
+    }
+
+    private fun expression(condition: String) =
+        ElementAdditionalOptions(runCondition = RunCondition.CUSTOM_CONDITION_MATCH, customCondition = condition)
+
     private fun resolve(runCondition: RunCondition) =
         RunConditionNormalizer.resolve(ElementAdditionalOptions(runCondition = runCondition))
 

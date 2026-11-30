@@ -231,7 +231,7 @@ object TaskUtils {
             return false
         }
         val options = task.additionalOptions
-        if (RunConditionNormalizer.resolve(options).runOnCancel()) {
+        if (RunConditionNormalizer.runOnCancel(options)) {
             return false
         }
         if (options?.elementPostInfo != null && !task.status.isRunning()) {

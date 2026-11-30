@@ -174,7 +174,7 @@ class StartActionTaskContainerCmd(
         commandContext: ContainerContext
     ) {
         // 当task声明了「取消后仍运行」且task被用户取消时则写入标志到redis中
-        val runEvenCancel = RunConditionNormalizer.resolve(waitToDoTask.additionalOptions).runOnCancel()
+        val runEvenCancel = RunConditionNormalizer.runOnCancel(waitToDoTask.additionalOptions)
         if (actionType == ActionType.END && runEvenCancel) {
             val container = commandContext.container
             val timeoutSec = Timeout.transMinuteTimeoutToSec(container.controlOption.jobControlOption.timeout)
@@ -391,7 +391,6 @@ class StartActionTaskContainerCmd(
 
             // Job 超时（USER_JOB_OUTTIME_LIMIT）同样走这条分支：超时的目的就是让 Job 停下来，
             // 此时构建机可能已被回收，放行任何步骤都会让它停在 QUEUE_CACHE 把 Job 拖住。
-            // 「超时后按 when.status 调度」需等 Agent 存活性确认后再单独评估，见需求 O-7 / S-3。
             needTerminate -> { // 构建环境启动失败或者是启动成功但后续Agent挂掉导致心跳超时
                 LOG.warn("ENGINE|$buildId|$source|TERM_NOT_EXEC|$stageId|j($containerId)|$taskId|$status")
                 val taskStatus = if (status == BuildStatus.QUEUE_CACHE) { // 领取过程中被中断标志为取消
