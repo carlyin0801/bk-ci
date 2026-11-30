@@ -129,12 +129,15 @@ class PipelineVersionValidator @Autowired constructor(
             .distinct()
             .firstOrNull { it.isNotBlank() && !envAgentIds.contains(it) }
             ?: return
-        throw ErrorCodeException(
-            errorCode = ProcessMessageCode.ERROR_TIMER_TRIGGER_NODE_NOT_IN_ENV,
-            params = arrayOf(
-                runtimeResourceResolver.getNodeName(projectId, authUserId, invalidAgentId) ?: invalidAgentId,
-                envName
-            )
+        throw runtimeResourceResolver.buildNodeNotInEnvException(
+            projectId = projectId,
+            userId = authUserId,
+            envHashId = envHashId,
+            agentHashId = invalidAgentId,
+            resourceName = envName,
+            resourceType = resource.type,
+            notInEnvErrorCode = ProcessMessageCode.ERROR_TIMER_TRIGGER_NODE_NOT_IN_ENV,
+            typeMismatchErrorCode = ProcessMessageCode.ERROR_TIMER_TRIGGER_NODE_TYPE_MISMATCH
         )
     }
 

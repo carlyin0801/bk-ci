@@ -42,6 +42,7 @@ import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.common.pipeline.enums.StartType
 import com.tencent.devops.common.pipeline.pojo.BuildParameters
 import com.tencent.devops.common.pipeline.pojo.setting.RuntimeResource
+import com.tencent.devops.common.pipeline.pojo.setting.RuntimeResourceType
 import com.tencent.devops.common.redis.concurrent.SimpleRateLimiter
 import com.tencent.devops.common.service.trace.TraceTag
 import com.tencent.devops.environment.api.ServiceNodeResource
@@ -583,6 +584,7 @@ class PipelineBuildService(
                 ctx = ctx,
                 envHashId = checkEnvHashId,
                 resourceName = resource?.resourceName?.takeIf { startedEnvHashId == null },
+                resourceType = resource?.type?.takeIf { startedEnvHashId == null },
                 agentId = agentId
             )
             val agentInfo = client.get(ServiceThirdPartyAgentResource::class)
@@ -657,6 +659,7 @@ class PipelineBuildService(
         ctx: InitParamContext,
         envHashId: String?,
         resourceName: String?,
+        resourceType: RuntimeResourceType?,
         agentId: String
     ) {
         val targetEnvHashId = envHashId?.takeIf(String::isNotBlank) ?: return
@@ -671,22 +674,16 @@ class PipelineBuildService(
             errorCode = ProcessMessageCode.ERROR_RUNTIME_RESOURCE_NODE_ENV_UNKNOWN
         )
         if (stillInEnv) return
-        // 报错给人看，要的是环境名称。设置里的名字只在校验的就是设置里那个环境时才可信，
-        // 用历史构建带来的环境校验时按 hashId 现查；环境已被删除等查不到名字的情况才退回展示 hashId
-        val envName = resourceName ?: runtimeResourceResolver.getEnvName(
+        // 报错给人看，要的是环境名称与资源类型。设置里的名称/类型只在校验的就是设置里那个环境时才可信，
+        // 用历史构建带来的环境校验时由 resolver 按 hashId 现查；节点与环境类型明确不同时提示类型不匹配，
+        // 避免「数字分身节点已不在云桌面环境内」这类引起歧义的描述
+        throw runtimeResourceResolver.buildNodeNotInEnvException(
             projectId = ctx.pipeline.projectId,
             userId = authUserId,
-            envHashId = targetEnvHashId
-        )
-        // 同一个环境里可能有多台机器，只报环境名看不出是哪台出了问题，必须带上节点名
-        val nodeName = runtimeResourceResolver.getNodeName(
-            projectId = ctx.pipeline.projectId,
-            userId = authUserId,
-            agentHashId = agentId
-        )
-        throw ErrorCodeException(
-            errorCode = ProcessMessageCode.ERROR_RUNTIME_RESOURCE_NODE_NOT_IN_ENV,
-            params = arrayOf(nodeName ?: agentId, envName ?: targetEnvHashId)
+            envHashId = targetEnvHashId,
+            agentHashId = agentId,
+            resourceName = resourceName,
+            resourceType = resourceType
         )
     }
 

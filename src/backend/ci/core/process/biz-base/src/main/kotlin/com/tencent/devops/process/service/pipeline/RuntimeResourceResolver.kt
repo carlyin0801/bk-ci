@@ -32,10 +32,14 @@ import com.tencent.devops.common.api.exception.RemoteServiceException
 import com.tencent.devops.common.client.Client
 import com.tencent.devops.common.pipeline.pojo.setting.PipelineSetting
 import com.tencent.devops.common.pipeline.pojo.setting.RuntimeResource
+import com.tencent.devops.common.pipeline.pojo.setting.RuntimeResourceType
+import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.environment.api.ServiceEnvironmentResource
 import com.tencent.devops.environment.api.ServiceNodeResource
 import com.tencent.devops.environment.api.thirdpartyagent.ServiceThirdPartyAgentResource
 import com.tencent.devops.environment.constant.EnvironmentMessageCode
+import com.tencent.devops.environment.pojo.enums.CreateEnvType
+import com.tencent.devops.process.constant.ProcessMessageCode
 import com.tencent.devops.process.utils.NODE_ENV_HASH_ID
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -224,17 +228,38 @@ class RuntimeResourceResolver(
         projectId: String,
         userId: String,
         envHashId: String
-    ): String? = try {
+    ): String? = getEnvDisplayInfo(projectId, userId, envHashId)?.name
+
+    /**
+     * 取环境名称与创作流环境类型，用于报错展示时区分「节点已移出」与「运行资源类型不匹配」。
+     * 查不到返回 null。
+     */
+    fun getEnvDisplayInfo(
+        projectId: String,
+        userId: String,
+        envHashId: String
+    ): EnvDisplayInfo? = try {
         client.get(ServiceEnvironmentResource::class).get(
             userId = userId,
             projectId = projectId,
             envHashId = envHashId,
             checkPermission = false
-        ).data?.name?.takeIf(String::isNotBlank)
+        ).data?.let { env ->
+            EnvDisplayInfo(
+                name = env.name.takeIf(String::isNotBlank),
+                envType = env.nodeSource
+            )
+        }
     } catch (ignored: Exception) {
-        logger.warn("get env name failed|$projectId|$envHashId", ignored)
+        logger.warn("get env info failed|$projectId|$envHashId", ignored)
         null
     }
+
+    /** 环境展示与类型信息 */
+    data class EnvDisplayInfo(
+        val name: String?,
+        val envType: CreateEnvType?
+    )
 
     /**
      * 判断一次历史构建记录的运行资源，是否仍是流水线当前绑定的那个。
@@ -270,7 +295,17 @@ class RuntimeResourceResolver(
         projectId: String,
         userId: String,
         agentHashId: String
-    ): String? = try {
+    ): String? = getNodeDisplayInfo(projectId, userId, agentHashId)?.name
+
+    /**
+     * 取节点展示名及所属创作流资源类型（数字分身 / 云桌面），用于报错时区分跨类型不匹配与节点被移出。
+     * 节点已被删除等查不到的情况返回 null。
+     */
+    fun getNodeDisplayInfo(
+        projectId: String,
+        userId: String,
+        agentHashId: String
+    ): NodeDisplayInfo? = try {
         client.get(ServiceThirdPartyAgentResource::class)
             .getAgentById(projectId, agentHashId).data
             ?.nodeId?.takeIf(String::isNotBlank)
@@ -282,10 +317,97 @@ class RuntimeResourceResolver(
                     checkPermission = false
                 ).data?.firstOrNull()
             }
-            ?.let { it.displayName?.takeIf(String::isNotBlank) ?: it.name.takeIf(String::isNotBlank) }
+            ?.let { node ->
+                NodeDisplayInfo(
+                    name = node.displayName?.takeIf(String::isNotBlank)
+                        ?: node.name.takeIf(String::isNotBlank),
+                    envType = node.createWorkspaceSource?.toEnvType()
+                )
+            }
     } catch (ignored: Exception) {
-        logger.warn("get node name failed|$projectId|$agentHashId", ignored)
+        logger.warn("get node info failed|$projectId|$agentHashId", ignored)
         null
+    }
+
+    /** 节点展示与类型信息 */
+    data class NodeDisplayInfo(
+        val name: String?,
+        val envType: CreateEnvType?
+    )
+
+    /** 将环境类运行资源类型映射为对应的创作流环境类型；非环境类或为空返回 null */
+    fun toCreateEnvType(type: RuntimeResourceType?): CreateEnvType? = when (type) {
+        RuntimeResourceType.AVATAR_GROUP -> CreateEnvType.IEG_IMATE
+        RuntimeResourceType.DESKTOP_GROUP -> CreateEnvType.CLOUD_DESKTOP_NODE
+        else -> null
+    }
+
+    /**
+     * 节点不在目标运行资源环境内时构造报错异常。
+     *
+     * 仅当节点类型与目标环境类型都能明确识别且不同（如运行资源从数字分身环境变更为云桌面环境，
+     * 调用方仍传入数字分身节点）时，抛出 [typeMismatchErrorCode] 并标明双方类型，
+     * 避免笼统提示「节点已不在环境内」造成歧义；
+     * 其余场景（同类型节点被移出、节点/环境已删除或存量环境未限定类型）仍抛 [notInEnvErrorCode]。
+     */
+    fun buildNodeNotInEnvException(
+        projectId: String,
+        userId: String,
+        envHashId: String,
+        agentHashId: String,
+        resourceName: String? = null,
+        resourceType: RuntimeResourceType? = null,
+        notInEnvErrorCode: String = ProcessMessageCode.ERROR_RUNTIME_RESOURCE_NODE_NOT_IN_ENV,
+        typeMismatchErrorCode: String = ProcessMessageCode.ERROR_RUNTIME_RESOURCE_NODE_TYPE_MISMATCH
+    ): ErrorCodeException {
+        val declaredEnvType = toCreateEnvType(resourceType)
+        val envInfo = if (resourceName == null || declaredEnvType == null) {
+            getEnvDisplayInfo(projectId, userId, envHashId)
+        } else {
+            null
+        }
+        val envName = resourceName ?: envInfo?.name ?: envHashId
+        val envType = declaredEnvType ?: envInfo?.envType
+        val nodeInfo = getNodeDisplayInfo(projectId, userId, agentHashId)
+        val nodeName = nodeInfo?.name ?: agentHashId
+        val nodeType = nodeInfo?.envType
+        if (nodeType != null && envType != null && nodeType != envType) {
+            return ErrorCodeException(
+                errorCode = typeMismatchErrorCode,
+                params = arrayOf(
+                    nodeName,
+                    nodeTypeLabel(nodeType),
+                    envName,
+                    envTypeLabel(envType)
+                )
+            )
+        }
+        return ErrorCodeException(
+            errorCode = notInEnvErrorCode,
+            params = arrayOf(nodeName, envName)
+        )
+    }
+
+    private fun nodeTypeLabel(envType: CreateEnvType): String = when (envType) {
+        CreateEnvType.IEG_IMATE -> I18nUtil.getCodeLanMessage(
+            messageCode = ProcessMessageCode.BK_RUNTIME_RESOURCE_TYPE_AVATAR,
+            defaultMessage = "数字分身"
+        )
+        CreateEnvType.CLOUD_DESKTOP_NODE -> I18nUtil.getCodeLanMessage(
+            messageCode = ProcessMessageCode.BK_RUNTIME_RESOURCE_TYPE_DESKTOP,
+            defaultMessage = "云桌面"
+        )
+    }
+
+    private fun envTypeLabel(envType: CreateEnvType): String = when (envType) {
+        CreateEnvType.IEG_IMATE -> I18nUtil.getCodeLanMessage(
+            messageCode = ProcessMessageCode.BK_RUNTIME_RESOURCE_TYPE_AVATAR_GROUP,
+            defaultMessage = "数字分身环境"
+        )
+        CreateEnvType.CLOUD_DESKTOP_NODE -> I18nUtil.getCodeLanMessage(
+            messageCode = ProcessMessageCode.BK_RUNTIME_RESOURCE_TYPE_DESKTOP_GROUP,
+            defaultMessage = "云桌面环境"
+        )
     }
 
     /**

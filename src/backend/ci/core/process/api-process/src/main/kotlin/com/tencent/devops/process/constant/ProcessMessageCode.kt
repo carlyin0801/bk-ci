@@ -592,6 +592,10 @@ object ProcessMessageCode {
     const val ERROR_TIMER_TRIGGER_NODE_NOT_IN_ENV = "2101513"
     // 暂时无法确认运行节点是否仍在运行资源环境内，请稍后重试
     const val ERROR_RUNTIME_RESOURCE_NODE_ENV_UNKNOWN = "2101514"
+    // 运行节点[{0}]（{1}）与运行资源环境[{2}]（{3}）类型不匹配，无法执行，请确认创作流运行资源类型是否已变更并重新选择运行节点
+    const val ERROR_RUNTIME_RESOURCE_NODE_TYPE_MISMATCH = "2101515"
+    // 定时触发选择的运行节点[{0}]（{1}）与运行资源环境[{2}]（{3}）类型不匹配，请重新选择运行节点后再发布
+    const val ERROR_TIMER_TRIGGER_NODE_TYPE_MISMATCH = "2101516"
 
     // 批量任务
     const val ERROR_PIPELINE_BATCH_TASK_NOT_EXISTS = "2101650" // 流水线批量任务{0}不存在
@@ -1090,4 +1094,14 @@ object ProcessMessageCode {
     const val BK_BUILD_RUNNING_TRIGGER_TIMER = "bkBuildRunningTriggerTimer"
     // 流水线触发
     const val BK_BUILD_RUNNING_TRIGGER_PIPELINE = "bkBuildRunningTriggerPipeline"
+
+    // ---- 创作流运行资源类型展示名 ----
+    // 数字分身
+    const val BK_RUNTIME_RESOURCE_TYPE_AVATAR = "bkRuntimeResourceTypeAvatar"
+    // 云桌面
+    const val BK_RUNTIME_RESOURCE_TYPE_DESKTOP = "bkRuntimeResourceTypeDesktop"
+    // 数字分身环境
+    const val BK_RUNTIME_RESOURCE_TYPE_AVATAR_GROUP = "bkRuntimeResourceTypeAvatarGroup"
+    // 云桌面环境
+    const val BK_RUNTIME_RESOURCE_TYPE_DESKTOP_GROUP = "bkRuntimeResourceTypeDesktopGroup"
 }

@@ -1,0 +1,13 @@
+{
+  "lists": [
+    {
+      "id": "default",
+      "name": "Changes",
+      "comment": ""
+    }
+  ],
+  "active": "default",
+  "files": {
+    ".openidea/.gitignore": "default"
+  }
+}
