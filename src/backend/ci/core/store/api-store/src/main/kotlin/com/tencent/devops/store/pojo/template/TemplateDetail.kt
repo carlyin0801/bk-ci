@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,55 +27,74 @@
 
 package com.tencent.devops.store.pojo.template
 
-import com.tencent.devops.store.pojo.common.Category
-import com.tencent.devops.store.pojo.common.Label
-import com.tencent.devops.store.pojo.common.StoreUserCommentInfo
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import com.tencent.devops.common.pipeline.template.UpgradeStrategyEnum
+import com.tencent.devops.store.pojo.common.category.Category
+import com.tencent.devops.store.pojo.common.comment.StoreUserCommentInfo
+import com.tencent.devops.store.pojo.common.honor.HonorInfo
+import com.tencent.devops.store.pojo.common.index.StoreIndexInfo
+import com.tencent.devops.store.pojo.common.label.Label
+import com.tencent.devops.store.pojo.common.visible.StoreVisibleDeptResp
+import io.swagger.v3.oas.annotations.media.Schema
 
-@ApiModel("模板详情")
+@Schema(title = "模板详情")
 data class TemplateDetail(
-    @ApiModelProperty("模板ID", required = true)
+    @get:Schema(title = "所属项目CODE", required = true)
+    val projectCode: String?,
+    @get:Schema(title = "所属项目名称", required = true)
+    val projectName: String?,
+    @get:Schema(title = "发布策略-研发商店", required = true)
+    val publishStrategy: UpgradeStrategyEnum? = UpgradeStrategyEnum.AUTO,
+    @get:Schema(title = "模板ID", required = true)
     val templateId: String,
-    @ApiModelProperty("模板代码", required = true)
+    @get:Schema(title = "模板代码", required = true)
     val templateCode: String,
-    @ApiModelProperty("模板名称", required = true)
+    @get:Schema(title = "模板名称", required = true)
     val templateName: String,
-    @ApiModelProperty("模板logo", required = false)
+    @get:Schema(title = "源模板名称", required = true)
+    val sourceTemplateName: String = "",
+    @get:Schema(title = "模板logo", required = false)
     val logoUrl: String?,
-    @ApiModelProperty("所属模板分类代码", required = false)
+    @get:Schema(title = "所属模板分类代码", required = false)
     val classifyCode: String?,
-    @ApiModelProperty("所属模板分类名称", required = false)
+    @get:Schema(title = "所属模板分类名称", required = false)
     val classifyName: String?,
-    @ApiModelProperty("下载量", required = true)
+    @get:Schema(title = "下载量", required = true)
     val downloads: Int,
-    @ApiModelProperty("星级评分", required = false)
+    @get:Schema(title = "星级评分", required = false)
     val score: Double?,
-    @ApiModelProperty("简介", required = false)
+    @get:Schema(title = "简介", required = false)
     val summary: String?,
-    @ApiModelProperty("模板状态，INIT：初始化|AUDITING：审核中|AUDIT_REJECT：审核驳回|RELEASED：已发布|" +
-        "GROUNDING_SUSPENSION：上架中止|UNDERCARRIAGED：已下架", required = true)
+    @get:Schema(
+        title = "模板状态，INIT：初始化|AUDITING：审核中|AUDIT_REJECT：审核驳回|RELEASED：已发布|" +
+            "GROUNDING_SUSPENSION：上架中止|UNDERCARRIAGED：已下架", required = true
+    )
     val templateStatus: String,
-    @ApiModelProperty("模板描述", required = false)
+    @get:Schema(title = "模板描述", required = false)
     val description: String?,
-    @ApiModelProperty("版本号", required = false)
+    @get:Schema(title = "版本号", required = false)
     val version: String?,
-    @ApiModelProperty("模板研发类型，SELF_DEVELOPED：自研 THIRD_PARTY：第三方开发", required = true)
+    @get:Schema(title = "模板研发类型，SELF_DEVELOPED：自研 THIRD_PARTY：第三方开发", required = true)
     val templateRdType: String,
-    @ApiModelProperty("范畴列表", required = false)
+    @get:Schema(title = "范畴列表", required = false)
     val categoryList: List<Category>?,
-    @ApiModelProperty("标签列表", required = false)
+    @get:Schema(title = "标签列表", required = false)
     val labelList: List<Label>?,
-    @ApiModelProperty("是否为最新版本模板 true：最新 false：非最新", required = true)
+    @get:Schema(title = "是否为最新版本模板 true：最新 false：非最新", required = true)
     val latestFlag: Boolean,
-    @ApiModelProperty("发布者", required = false)
+    @get:Schema(title = "发布者", required = false)
     val publisher: String?,
-    @ApiModelProperty("发布者描述", required = false)
+    @get:Schema(title = "发布者描述", required = false)
     val pubDescription: String?,
-    @ApiModelProperty("是否可安装标识", required = false)
+    @get:Schema(title = "是否可安装标识", required = false)
     val flag: Boolean?,
-    @ApiModelProperty("是否有处于上架状态的模板版本", required = true)
+    @get:Schema(title = "是否有处于上架状态的模板版本", required = true)
     val releaseFlag: Boolean,
-    @ApiModelProperty("用户评论信息", required = true)
-    val userCommentInfo: StoreUserCommentInfo
+    @get:Schema(title = "用户评论信息", required = true)
+    val userCommentInfo: StoreUserCommentInfo,
+    @get:Schema(title = "荣誉信息", required = false)
+    val honorInfos: List<HonorInfo>? = null,
+    @get:Schema(title = "指标信息", required = false)
+    val indexInfos: List<StoreIndexInfo>? = null,
+    @get:Schema(title = "可见范围", required = false)
+    val storeVisibleDept: StoreVisibleDeptResp? = null
 )

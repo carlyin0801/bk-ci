@@ -1,12 +1,39 @@
 <template>
     <portal to="atom-selector-popup">
         <transition name="selector-slide">
-            <div v-if="showAtomSelectorPopup" class="atom-selector-popup">
+            <div
+                v-if="showAtomSelectorPopup"
+                class="atom-selector-popup"
+            >
                 <header class="atom-selector-header">
-                    <h3>{{ $t('editPage.chooseAtom') }}<i @click="freshAtomList(searchKey)" class="devops-icon icon-refresh atom-fresh" :class="fetchingAtomList ? &quot;spin-icon&quot; : &quot;&quot;" /></h3>
-                    <bk-input class="atom-search-input" ref="searchStr" :clearable="true" :placeholder="$t('editPage.searchTips')" right-icon="icon-search" :value="searchKey" @input="handleClear" @enter="handleSearch"></bk-input>
+                    <h3>
+                        {{ $t('editPage.chooseAtom') }}<i
+                            @click="freshAtomList"
+                            class="devops-icon icon-refresh atom-fresh"
+                            :class="fetchingAtomList ? 'spin-icon' : ''"
+                        />
+                    </h3>
+                    <bk-input
+                        class="atom-search-input"
+                        ref="searchStr"
+                        :clearable="true"
+                        :placeholder="$t('editPage.searchTips')"
+                        right-icon="icon-search"
+                        :value="searchKey"
+                        @input="handleClear"
+                        @right-icon-click="handleSearch"
+                        @enter="handleSearch"
+                    ></bk-input>
                 </header>
-                <bk-tab v-if="!searchKey" class="atom-tab" size="small" ref="tab" :active.sync="classifyCode" type="unborder-card" v-bkloading="{ isLoading: fetchingAtomList }">
+                <bk-tab
+                    v-if="!searchKey"
+                    class="atom-tab"
+                    size="small"
+                    ref="tab"
+                    :active.sync="classifyCode"
+                    type="unborder-card"
+                    v-bkloading="{ isLoading: fetchingAtomList }"
+                >
                     <bk-tab-panel
                         ref="atomListDom"
                         v-for="classify in classifyCodeList"
@@ -17,7 +44,8 @@
                         render-directive="if"
                         :class="[{ [getClassifyCls(classify)]: true }, 'tab-section']"
                     >
-                        <atom-card v-for="(atom) in curTabList"
+                        <atom-card
+                            v-for="(atom) in curTabList"
                             :key="atom.atomCode"
                             :atom="atom"
                             :container="container"
@@ -31,16 +59,30 @@
                                 [getAtomClass(atom.atomCode)]: true
                             }"
                         ></atom-card>
-                        <div class="empty-atom-list" v-if="curTabList.length <= 0 && !fetchingAtomList">
+                        <div
+                            class="empty-atom-list"
+                            v-if="curTabList.length <= 0 && !fetchingAtomList"
+                        >
                             <empty-tips type="no-result"></empty-tips>
                         </div>
                     </bk-tab-panel>
                 </bk-tab>
-                <section v-else class="search-result" ref="searchResult" v-bkloading="{ isLoading: fetchingAtomList }">
-                    <h3 v-if="installArr.length" class="search-title">{{ $t('newlist.installed') }}（{{installArr.length}}）</h3>
-                    <atom-card v-for="atom in installArr"
+                <section
+                    v-else
+                    class="search-result"
+                    ref="searchResult"
+                    v-bkloading="{ isLoading: fetchingAtomList }"
+                    @scroll="handleSearchScroll"
+                >
+                    <h3
+                        v-if="installArr.length"
+                        class="search-title"
+                    >
+                        {{ $t('newlist.installed') }}（{{ searchAtomState.installed.count }}）
+                    </h3>
+                    <atom-card
+                        v-for="atom in installArr"
                         :key="atom.atomCode"
-                        :disabled="atom.disabled"
                         :atom="atom"
                         :container="container"
                         :element-index="elementIndex"
@@ -53,10 +95,15 @@
                         }"
                     ></atom-card>
 
-                    <h3 v-if="uninstallArr.length" class="search-title gap-border">{{ $t('editPage.notInstall') }}（{{uninstallArr.length}}）</h3>
-                    <atom-card v-for="atom in uninstallArr"
+                    <h3
+                        v-if="uninstallArr.length"
+                        class="search-title gap-border"
+                    >
+                        {{ $t('editPage.notInstall') }}（{{ searchAtomState.uninstalled.count }}）
+                    </h3>
+                    <atom-card
+                        v-for="atom in uninstallArr"
                         :key="atom.atomCode"
-                        :disabled="atom.disabled"
                         :atom="atom"
                         :container="container"
                         :element-index="elementIndex"
@@ -69,7 +116,10 @@
                             selected: atom.atomCode === atomCode
                         }"
                     ></atom-card>
-                    <div class="empty-atom-list" v-if="curTabList.length <= 0 && !fetchingAtomList">
+                    <div
+                        class="empty-atom-list"
+                        v-if="(!searchKey && curTabList.length <= 0 && !fetchingAtomList) || (searchKey && searchAtomState.installed.count + searchAtomState.uninstalled.count <= 0 && !isSearchLoading)"
+                    >
                         <empty-tips type="no-result"></empty-tips>
                     </div>
                 </section>
@@ -79,9 +129,10 @@
 </template>
 
 <script>
-    import { mapGetters, mapActions, mapState } from 'vuex'
-    import atomCard from './atomCard'
+    import { mapActions, mapGetters, mapState } from 'vuex'
     import EmptyTips from '../common/empty'
+    import atomCard from './atomCard'
+    import { FETCHING_ATOM_LIST } from '@/store/modules/atom/constants'
 
     const RD_STORE_CODE = 'rdStore'
 
@@ -92,6 +143,8 @@
             EmptyTips
         },
         props: {
+            showAtomYaml: Boolean,
+            atomYaml: String,
             container: {
                 type: Object,
                 default: () => ({})
@@ -99,6 +152,9 @@
             element: {
                 type: Object,
                 default: () => ({})
+            },
+            beforeClose: {
+                type: Function
             },
             elementIndex: Number
         },
@@ -110,7 +166,26 @@
                 curTabList: [],
                 installArr: [],
                 uninstallArr: [],
-                isThrottled: false
+                isThrottled: false,
+                searchAtomState: {
+                    installed: {
+                        page: 1,
+                        pageSize: 100,
+                        totalPages: 0,
+                        count: 0,
+                        loading: false,
+                        isOver: false
+                    },
+                    uninstalled: {
+                        page: 1,
+                        pageSize: 100,
+                        totalPages: 0,
+                        count: 0,
+                        loading: false,
+                        isOver: false
+                    }
+                },
+                searchScrollTimer: null
             }
         },
 
@@ -180,13 +255,15 @@
                     if (visible) {
                         this.classifyCode = atomMap[atomCode] ? atomMap[atomCode].classifyCode : firstClassify
                         this.activeAtomCode = atomCode
+                        // 收起变量侧栏
+                        this.setShowVariable(false)
                         this.fetchClassify()
                         this.fetchAtomList()
                         setTimeout(() => {
-                            this.$refs.searchStr.focus()
+                            this.$refs.searchStr?.focus?.()
                         }, 0)
                     } else {
-                        this.clearSearch()
+                        this.clearSearch(false)
                     }
                 },
                 immediate: true
@@ -202,9 +279,17 @@
             atomList: {
                 handler (val) {
                     this.curTabList = val
-                    if (this.searchKey) {
-                        this.uninstallArr = val.filter(item => (!item.defaultFlag && !item.installed && item.recommendFlag !== false))
-                        this.installArr = val.filter(item => (item.defaultFlag || (item.installed && item.recommendFlag !== false)))
+                    if (this.category === 'TRIGGER') {
+                        const uniqueAtomMap = this.container.elements.reduce((acc, ele) => {
+                            const atomCode = ele.atomCode || ele['@type']
+                            if (atomCode === 'manualTrigger' || atomCode === 'remoteTrigger') {
+                                acc[atomCode] = true
+                            }
+                            return acc
+                        }, {})
+                        this.curTabList.forEach(atom => {
+                            atom.existed = uniqueAtomMap[atom.atomCode]
+                        })
                     }
                 },
                 immediate: true
@@ -212,6 +297,7 @@
 
             fetchingAtomList: {
                 handler () {
+                    if (this.searchKey) return
                     // 如果获取完可用插件, 就请求一页不可用插件数据
                     if (this.isCommendAtomPageOver) {
                         this.fetchAtomList()
@@ -225,29 +311,37 @@
             ...mapActions('atom', [
                 'toggleAtomSelectorPopup',
                 'setRequestAtomData',
+                'setShowVariable',
                 'fetchAtoms',
                 'fetchClassify',
                 'setAtomPageOver',
-                'clearAtomData'
+                'clearAtomData',
+                'fetchSearchAtoms'
             ]),
 
             /**
              * 获取插件列表数据
              */
             fetchAtomList () {
+                if (this.searchKey) {
+                    this.fetchSearchAtomList()
+                    return
+                }
                 if (!this.fetchingAtomMoreLoading && !this.isThrottled && !this.isAtomPageOver) {
                     this.isThrottled = true
                     this.timer = setTimeout(async () => {
                         this.isThrottled = false
-                        const queryProjectAtomFlag = this.classifyCode !== 'rdStore' // 是否查询项目插件标识
-        
+                        let queryProjectAtomFlag = this.classifyCode !== 'rdStore' // 是否查询项目插件标识
+
                         let jobType // job类型 => 触发器插件无需传jobType
                         if (this.category === 'TRIGGER') {
                             jobType = undefined
+                            queryProjectAtomFlag = false
                         } else {
                             jobType = ['WINDOWS', 'MACOS', 'LINUX'].includes(this.baseOS) ? 'AGENT' : 'AGENT_LESS'
                         }
-                        
+
+
                         await this.fetchAtoms({
                             projectCode: this.projectCode,
                             category: this.category,
@@ -258,6 +352,82 @@
                             queryProjectAtomFlag
                         })
                     }, 100)
+                }
+            },
+
+            /**
+             * 搜索模式：按顺序加载已安装/未安装插件列表
+             */
+            async fetchSearchAtomList () {
+                // 确定当前应加载的类型：已安装优先
+                let type = 'installed'
+                if (this.searchAtomState.installed.isOver) {
+                    type = 'uninstalled'
+                }
+                const state = this.searchAtomState[type]
+                if (state.loading || state.isOver) return
+
+                state.loading = true
+                try {
+                    const res = await this.fetchSearchAtoms({
+                        projectCode: this.projectCode,
+                        category: this.category,
+                        searchKey: this.searchKey,
+                        os: this.baseOS,
+                        installed: type === 'installed',
+                        page: state.page,
+                        pageSize: state.pageSize
+                    })
+                    const records = res.records || []
+                    if (type === 'installed') {
+                        this.installArr.push(...records)
+                    } else {
+                        this.uninstallArr.push(...records)
+                    }
+                    // 更新分页状态
+                    state.totalPages = res.totalPages || 0
+                    state.count = res.count || 0
+                    state.page++
+                    if (state.page > state.totalPages) {
+                        state.isOver = true
+                        // 如果已安装结束，自动开始加载未安装
+                        if (type === 'installed' && !this.searchAtomState.uninstalled.isOver) {
+                            state.loading = false
+                            this.fetchSearchAtomList()
+                            return
+                        }
+                    }
+                } catch (e) {
+                    console.error('fetchSearchAtomList error', e)
+                } finally {
+                    this.$store.commit(`atom/${FETCHING_ATOM_LIST}`, false)
+                    state.loading = false
+                }
+            },
+
+            /**
+             * 重置搜索分页状态
+             */
+            resetSearchAtomState () {
+                this.installArr = []
+                this.uninstallArr = []
+                this.searchAtomState = {
+                    installed: {
+                        page: 1,
+                        pageSize: 100,
+                        totalPages: 0,
+                        count: 0,
+                        loading: false,
+                        isOver: false
+                    },
+                    uninstalled: {
+                        page: 1,
+                        pageSize: 100,
+                        totalPages: 0,
+                        count: 0,
+                        loading: false,
+                        isOver: false
+                    }
                 }
             },
 
@@ -272,8 +442,10 @@
                 this.activeAtomCode = code
             },
             handleSearch (value) {
+                if (this.fetchingAtomList) return
                 this.searchKey = value.trim()
                 this.freshRequestAtomData()
+                this.resetSearchAtomState()
                 this.fetchAtomList()
             },
 
@@ -293,26 +465,29 @@
                 })
                 this.clearAtomData()
             },
-            clearSearch () {
+            clearSearch (refetch = true) {
                 const input = this.$refs.searchStr || {}
                 input.curValue = ''
                 this.searchKey = ''
-                this.setAtomPageOver()
                 this.freshRequestAtomData()
-                this.fetchAtomList()
+                this.resetSearchAtomState()
+                if (refetch) {
+                    this.fetchAtomList()
+                }
             },
             close () {
+                this.beforeClose?.()
                 this.toggleAtomSelectorPopup(false)
                 this.clearSearch()
             },
 
-            freshAtomList (searchKey) {
-                if (this.fetchingAtomList) return
+            freshAtomList () {
                 if (this.searchKey) {
-                    this.$refs.searchResult.scrollTo(0, 0)
+                    this.$refs.searchResult && this.$refs.searchResult.scrollTo(0, 0)
+                    this.resetSearchAtomState()
                 } else {
                     const curDom = this.$refs.atomListDom.find(item => item.name === this.classifyCode)
-                    !this.searchKey && curDom.$el.scrollTo(0, 0)
+                    curDom && curDom.$el.scrollTo(0, 0)
                 }
                 this.freshRequestAtomData()
                 this.fetchAtomList()
@@ -325,10 +500,34 @@
             },
 
             installAtomSuccess (atom) {
-                const curAtom = this.curTabList.find(item => item.atomCode === atom.atomCode)
-                this.installArr.push(curAtom)
-                this.uninstallArr = this.uninstallArr.filter(item => item.atomCode !== atom.atomCode)
-            }
+                if (this.searchKey) {
+                    // 搜索模式下，从未安装移到已安装
+                    const idx = this.uninstallArr.findIndex(item => item.atomCode === atom.atomCode)
+                    if (idx > -1) {
+                        const [installedAtom] = this.uninstallArr.splice(idx, 1)
+                        installedAtom.installed = true
+                        this.installArr.push(installedAtom)
+                    }
+                } else {
+                    const curAtom = this.curTabList.find(item => item.atomCode === atom.atomCode)
+                    this.installArr.push(curAtom)
+                    this.uninstallArr = this.uninstallArr.filter(item => item.atomCode !== atom.atomCode)
+                }
+            },
+
+            /**
+             * 搜索区域滚动防抖处理，触底时加载下一页
+             */
+            handleSearchScroll (e) {
+                if (this.searchScrollTimer) clearTimeout(this.searchScrollTimer)
+                this.searchScrollTimer = setTimeout(() => {
+                    const target = e.target
+                    const bottomDis = target.scrollHeight - target.clientHeight - target.scrollTop
+                    if (bottomDis <= 600) {
+                        this.fetchAtomList()
+                    }
+                }, 200)
+            },
         }
     }
 </script>
@@ -339,13 +538,12 @@
         right: 660px;
         position: absolute;
         width: 600px;
-        height: calc(100% - 20px);
+        height: calc(100% - 80px);
         background: white;
         z-index: 10000;
         border: 1px solid $borderColor;
         border-radius: 5px;
-        top: 0;
-        margin: 10px 0;
+        top: 64px;
         &:before {
             content: '';
             display: block;
@@ -360,6 +558,7 @@
             right: -6px;
             top: 136px;
         }
+
         .not-recommend {
             text-decoration: line-through;
         }
@@ -470,6 +669,9 @@
                 line-height: 50px;
                 margin-right: 15px;
                 color: $fontLighterColor;
+                display: flex;
+                align-items: center;
+                justify-content: center;
                 .devops-icon {
                     fill: currentColor
                 }
@@ -487,6 +689,8 @@
                 display: flex;
                 flex-direction: column;
                 justify-content: space-between;
+                width: calc(100% - 143px);
+                max-width: 345px;
                 .atom-name {
                     display: flex;
                     align-items: center;
@@ -515,11 +719,12 @@
                 }
             }
             .atom-operate {
-                width: 60px;
+                width: 88px;
                 display: flex;
                 flex-direction: column;
                 justify-content: space-between;
                 position: relative;
+
                 button.select-atom-btn[disabled] {
                     cursor: not-allowed !important;
                     background-color: #fff;
@@ -530,6 +735,7 @@
                 }
                 .select-atom-btn:hover {
                     background-color: $primaryColor;
+                    border-color: $primaryColor;
                     color: white;
                 }
                 .atom-link {

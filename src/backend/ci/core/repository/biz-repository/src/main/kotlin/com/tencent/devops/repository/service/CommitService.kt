@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,6 +28,7 @@
 package com.tencent.devops.repository.service
 
 import com.tencent.devops.common.api.enums.RepositoryType
+import com.tencent.devops.common.api.enums.ScmType
 import com.tencent.devops.common.api.util.HashUtil
 import com.tencent.devops.common.api.util.timestampmilli
 import com.tencent.devops.repository.dao.CommitDao
@@ -68,7 +69,7 @@ class CommitService @Autowired constructor(
         )?.map { it.aliasName.toString() to it }?.toMap() ?: mapOf()
 
         return commits.map {
-            val repoUrl = idRepos[it.repoId.toString()]?.url ?: nameRepos[it.repoName]?.url
+            val repoUrl = it.url ?: idRepos[it.repoId.toString()]?.url ?: nameRepos[it.repoName]?.url
             CommitData(
                 type = it.type,
                 pipelineId = it.pipelineId,
@@ -80,19 +81,27 @@ class CommitService @Autowired constructor(
                 repoId = it.repoId?.toString(),
                 repoName = it.repoName,
                 elementId = it.elementId,
+                // 代码库为工蜂时，封装提交链接信息
                 url = if (it.type.toInt() == 2 && repoUrl != null) {
                     val urlAndRepo = GitUtils.getDomainAndRepoName(repoUrl)
                     "https://${urlAndRepo.first}/${urlAndRepo.second}/commit/${it.commit}"
-                } else null
+                } else null,
+                repoUrl = it.url
             )
         }?.groupBy { it.elementId }?.map { a ->
             val elementId = a.value[0].elementId
             val repoId = a.value[0].repoId
             val repoName = a.value[0].repoName
+            // 代码库URL
+            val repoUrl = a.value[0].repoUrl
+            // 代码库URL
+            val scmType = ScmType.parseShort(a.value[0].type ?: 0)
             CommitResponse(
-                name = (idRepos[repoId]?.aliasName ?: nameRepos[repoName]?.aliasName ?: "unknown repo"),
+                name = (idRepos[repoId]?.aliasName ?: nameRepos[repoName]?.aliasName ?: repoUrl ?: "unknown repo"),
                 elementId = elementId,
-                records = a.value.filter { it.commit.isNotBlank() })
+                records = a.value.filter { it.commit.isNotBlank() }.distinctBy { it.commit },
+                scmType = scmType
+            )
         } ?: listOf()
     }
 
@@ -118,7 +127,8 @@ class CommitService @Autowired constructor(
                 elementId = elementId,
                 repoId = repoId,
                 page = page,
-                pageSize = pageSize) ?: return listOf()
+                pageSize = pageSize
+            ) ?: return listOf()
         } else {
             commitDao.getLatestCommitByName(
                 dslContext = dslContext,
@@ -126,7 +136,8 @@ class CommitService @Autowired constructor(
                 elementId = elementId,
                 repoName = repositoryId,
                 page = page,
-                pageSize = pageSize) ?: return listOf()
+                pageSize = pageSize
+            ) ?: return listOf()
         }
         return commitList.map { data ->
             CommitData(
@@ -143,4 +154,10 @@ class CommitService @Autowired constructor(
             )
         }
     }
+
+    fun list(
+        buildId: String,
+        pipelineId: String,
+        elementId: String
+    ) = commitDao.list(dslContext, buildId, pipelineId, elementId)
 }

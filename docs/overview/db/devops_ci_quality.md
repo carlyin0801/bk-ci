@@ -2,36 +2,36 @@
 
 **数据库名：** devops_ci_quality
 
-**文档版本：** 1.0.0
+**文档版本：** 1.0.28
 
 **文档描述：** devops_ci_quality的数据库文档
-
 | 表名                  | 说明       |
 | :---: | :---: |
-| [T_CONTROL_POINT](#T_CONTROL_POINT) |  |
-| [T_CONTROL_POINT_METADATA](#T_CONTROL_POINT_METADATA) |  |
-| [T_CONTROL_POINT_TASK](#T_CONTROL_POINT_TASK) |  |
-| [T_COUNT_INTERCEPT](#T_COUNT_INTERCEPT) |  |
-| [T_COUNT_PIPELINE](#T_COUNT_PIPELINE) |  |
-| [T_COUNT_RULE](#T_COUNT_RULE) |  |
-| [T_GROUP](#T_GROUP) |  |
-| [T_HISTORY](#T_HISTORY) |  |
-| [T_QUALITY_CONTROL_POINT](#T_QUALITY_CONTROL_POINT) | 质量红线控制点表 |
-| [T_QUALITY_HIS_DETAIL_METADATA](#T_QUALITY_HIS_DETAIL_METADATA) | 执行结果详细基础数据表 |
-| [T_QUALITY_HIS_ORIGIN_METADATA](#T_QUALITY_HIS_ORIGIN_METADATA) | 执行结果基础数据表 |
-| [T_QUALITY_INDICATOR](#T_QUALITY_INDICATOR) | 质量红线指标表 |
-| [T_QUALITY_METADATA](#T_QUALITY_METADATA) | 质量红线基础数据表 |
-| [T_QUALITY_RULE](#T_QUALITY_RULE) |  |
-| [T_QUALITY_RULE_BUILD_HIS](#T_QUALITY_RULE_BUILD_HIS) |  |
-| [T_QUALITY_RULE_BUILD_HIS_OPERATION](#T_QUALITY_RULE_BUILD_HIS_OPERATION) |  |
-| [T_QUALITY_RULE_MAP](#T_QUALITY_RULE_MAP) |  |
-| [T_QUALITY_RULE_OPERATION](#T_QUALITY_RULE_OPERATION) |  |
-| [T_QUALITY_RULE_TEMPLATE](#T_QUALITY_RULE_TEMPLATE) | 质量红线模板表 |
-| [T_QUALITY_TEMPLATE_INDICATOR_MAP](#T_QUALITY_TEMPLATE_INDICATOR_MAP) | 模板-指标关系表 |
-| [T_RULE](#T_RULE) |  |
-| [T_TASK](#T_TASK) |  |
+| T_CONTROL_POINT |  |
+| T_CONTROL_POINT_METADATA |  |
+| T_CONTROL_POINT_TASK |  |
+| T_COUNT_INTERCEPT |  |
+| T_COUNT_PIPELINE |  |
+| T_COUNT_RULE |  |
+| T_GROUP |  |
+| T_HISTORY |  |
+| T_QUALITY_CONTROL_POINT | 质量红线控制点表 |
+| T_QUALITY_HIS_DETAIL_METADATA | 执行结果详细基础数据表 |
+| T_QUALITY_HIS_ORIGIN_METADATA | 执行结果基础数据表 |
+| T_QUALITY_INDICATOR | 质量红线指标表 |
+| T_QUALITY_METADATA | 质量红线基础数据表 |
+| T_QUALITY_RULE |  |
+| T_QUALITY_RULE_BUILD_HIS |  |
+| T_QUALITY_RULE_BUILD_HIS_OPERATION |  |
+| T_QUALITY_RULE_MAP |  |
+| T_QUALITY_RULE_OPERATION |  |
+| T_QUALITY_RULE_REVIEWER | 红线审核人 |
+| T_QUALITY_RULE_TEMPLATE | 质量红线模板表 |
+| T_QUALITY_TEMPLATE_INDICATOR_MAP | 模板-指标关系表 |
+| T_RULE |  |
+| T_TASK |  |
 
-**表名：** <a id="T_CONTROL_POINT">T_CONTROL_POINT</a>
+**表名：** <a>T_CONTROL_POINT</a>
 
 **说明：** 
 
@@ -46,7 +46,7 @@
 |  5   | CREATE_TIME |   datetime   | 19 |   0    |    N     |  N   |       | 创建时间  |
 |  6   | UPDATE_TIME |   datetime   | 19 |   0    |    N     |  N   |       | 更新时间  |
 
-**表名：** <a id="T_CONTROL_POINT_METADATA">T_CONTROL_POINT_METADATA</a>
+**表名：** <a>T_CONTROL_POINT_METADATA</a>
 
 **说明：** 
 
@@ -62,7 +62,7 @@
 |  6   | CREATE_TIME |   datetime   | 19 |   0    |    N     |  N   |       | 创建时间  |
 |  7   | UPDATE_TIME |   datetime   | 19 |   0    |    N     |  N   |       | 更新时间  |
 
-**表名：** <a id="T_CONTROL_POINT_TASK">T_CONTROL_POINT_TASK</a>
+**表名：** <a>T_CONTROL_POINT_TASK</a>
 
 **说明：** 
 
@@ -75,7 +75,7 @@
 |  3   | CREATE_TIME |   datetime   | 19 |   0    |    N     |  N   |       | 创建时间  |
 |  4   | UPDATE_TIME |   datetime   | 19 |   0    |    N     |  N   |       | 更新时间  |
 
-**表名：** <a id="T_COUNT_INTERCEPT">T_COUNT_INTERCEPT</a>
+**表名：** <a>T_COUNT_INTERCEPT</a>
 
 **说明：** 
 
@@ -92,7 +92,7 @@
 |  7   | INTERCEPT_COUNT |   int   | 10 |   0    |    N     |  N   |   0    | 拦截数  |
 |  8   | RULE_INTERCEPT_COUNT |   int   | 10 |   0    |    N     |  N   |   0    | RULE_INTERCEPT_COUNT+count)  |
 
-**表名：** <a id="T_COUNT_PIPELINE">T_COUNT_PIPELINE</a>
+**表名：** <a>T_COUNT_PIPELINE</a>
 
 **说明：** 
 
@@ -110,7 +110,7 @@
 |  8   | UPDATE_TIME |   datetime   | 19 |   0    |    N     |  N   |       | 更新时间  |
 |  9   | INTERCEPT_COUNT |   int   | 10 |   0    |    N     |  N   |   0    | 拦截数  |
 
-**表名：** <a id="T_COUNT_RULE">T_COUNT_RULE</a>
+**表名：** <a>T_COUNT_RULE</a>
 
 **说明：** 
 
@@ -128,7 +128,7 @@
 |  8   | CREATE_TIME |   datetime   | 19 |   0    |    N     |  N   |       | 创建时间  |
 |  9   | UPDATE_TIME |   datetime   | 19 |   0    |    N     |  N   |       | 更新时间  |
 
-**表名：** <a id="T_GROUP">T_GROUP</a>
+**表名：** <a>T_GROUP</a>
 
 **说明：** 
 
@@ -149,7 +149,7 @@
 |  11   | CREATE_TIME |   datetime   | 19 |   0    |    N     |  N   |       | 创建时间  |
 |  12   | UPDATE_TIME |   datetime   | 19 |   0    |    N     |  N   |       | 更新时间  |
 
-**表名：** <a id="T_HISTORY">T_HISTORY</a>
+**表名：** <a>T_HISTORY</a>
 
 **说明：** 
 
@@ -169,7 +169,7 @@
 |  10   | PROJECT_NUM |   bigint   | 20 |   0    |    N     |  N   |   0    | 项目数量  |
 |  11   | CHECK_TIMES |   int   | 10 |   0    |    Y     |  N   |   1    | 第几次检查  |
 
-**表名：** <a id="T_QUALITY_CONTROL_POINT">T_QUALITY_CONTROL_POINT</a>
+**表名：** <a>T_QUALITY_CONTROL_POINT</a>
 
 **说明：** 质量红线控制点表
 
@@ -188,11 +188,12 @@
 |  9   | UPDATE_USER |   varchar   | 64 |   0    |    Y     |  N   |       | 更新用户  |
 |  10   | CREATE_TIME |   datetime   | 19 |   0    |    Y     |  N   |       | 创建时间  |
 |  11   | UPDATE_TIME |   datetime   | 19 |   0    |    Y     |  N   |       | 更新时间  |
-|  12   | ATOM_VERSION |   varchar   | 16 |   0    |    Y     |  N   |   1.0.0    | 插件版本  |
+|  12   | ATOM_VERSION |   varchar   | 30 |   0    |    Y     |  N   |   1.0.0    | 插件版本  |
 |  13   | TEST_PROJECT |   varchar   | 64 |   0    |    N     |  N   |       | 测试的项目  |
-|  14   | TAG |   varchar   | 64 |   0    |    Y     |  N   |       |   |
+|  14   | CONTROL_POINT_HASH_ID |   varchar   | 64 |   0    |    Y     |  N   |       | 哈希ID  |
+|  15   | TAG |   varchar   | 64 |   0    |    Y     |  N   |       |   |
 
-**表名：** <a id="T_QUALITY_HIS_DETAIL_METADATA">T_QUALITY_HIS_DETAIL_METADATA</a>
+**表名：** <a>T_QUALITY_HIS_DETAIL_METADATA</a>
 
 **说明：** 执行结果详细基础数据表
 
@@ -214,8 +215,10 @@
 |  12   | BUILD_NO |   varchar   | 64 |   0    |    Y     |  N   |       | 构建号  |
 |  13   | CREATE_TIME |   bigint   | 20 |   0    |    Y     |  N   |       | 创建时间  |
 |  14   | EXTRA |   text   | 65535 |   0    |    Y     |  N   |       | 额外信息  |
+|  15   | TASK_ID |   varchar   | 34 |   0    |    Y     |  N   |       | 任务节点id  |
+|  16   | TASK_NAME |   varchar   | 128 |   0    |    Y     |  N   |       | 任务节点名  |
 
-**表名：** <a id="T_QUALITY_HIS_ORIGIN_METADATA">T_QUALITY_HIS_ORIGIN_METADATA</a>
+**表名：** <a>T_QUALITY_HIS_ORIGIN_METADATA</a>
 
 **说明：** 执行结果基础数据表
 
@@ -231,7 +234,7 @@
 |  6   | RESULT_DATA |   text   | 65535 |   0    |    Y     |  N   |       | 返回数据  |
 |  7   | CREATE_TIME |   bigint   | 20 |   0    |    Y     |  N   |       | 创建时间  |
 
-**表名：** <a id="T_QUALITY_INDICATOR">T_QUALITY_INDICATOR</a>
+**表名：** <a>T_QUALITY_INDICATOR</a>
 
 **说明：** 质量红线指标表
 
@@ -261,10 +264,10 @@
 |  20   | UPDATE_USER |   varchar   | 64 |   0    |    Y     |  N   |       | 更新用户  |
 |  21   | CREATE_TIME |   datetime   | 19 |   0    |    Y     |  N   |       | 创建时间  |
 |  22   | UPDATE_TIME |   datetime   | 19 |   0    |    Y     |  N   |       | 更新时间  |
-|  23   | ATOM_VERSION |   varchar   | 16 |   0    |    N     |  N   |   1.0.0    | 插件版本号  |
+|  23   | ATOM_VERSION |   varchar   | 30 |   0    |    N     |  N   |   1.0.0    | 插件版本号  |
 |  24   | LOG_PROMPT |   varchar   | 1024 |   0    |    N     |  N   |       | 日志提示  |
 
-**表名：** <a id="T_QUALITY_METADATA">T_QUALITY_METADATA</a>
+**表名：** <a>T_QUALITY_METADATA</a>
 
 **说明：** 质量红线基础数据表
 
@@ -286,7 +289,7 @@
 |  12   | create_time |   datetime   | 19 |   0    |    Y     |  N   |       | 创建时间  |
 |  13   | UPDATE_TIME |   datetime   | 19 |   0    |    Y     |  N   |       | 更新时间  |
 
-**表名：** <a id="T_QUALITY_RULE">T_QUALITY_RULE</a>
+**表名：** <a>T_QUALITY_RULE</a>
 
 **说明：** 
 
@@ -309,9 +312,10 @@
 |  13   | INTERCEPT_TIMES |   int   | 10 |   0    |    Y     |  N   |   0    | 拦截次数  |
 |  14   | EXECUTE_COUNT |   int   | 10 |   0    |    Y     |  N   |   0    | 生效流水线执行数  |
 |  15   | PIPELINE_TEMPLATE_RANGE |   text   | 65535 |   0    |    Y     |  N   |       | 流水线模板生效范围  |
-|  16   | GATEWAY_ID |   varchar   | 128 |   0    |    N     |  N   |       | 红线匹配的id  |
+|  16   | QUALITY_RULE_HASH_ID |   varchar   | 64 |   0    |    Y     |  N   |       | 质量规则哈希ID  |
+|  17   | GATEWAY_ID |   varchar   | 128 |   0    |    N     |  N   |       | 红线匹配的id  |
 
-**表名：** <a id="T_QUALITY_RULE_BUILD_HIS">T_QUALITY_RULE_BUILD_HIS</a>
+**表名：** <a>T_QUALITY_RULE_BUILD_HIS</a>
 
 **说明：** 
 
@@ -333,13 +337,15 @@
 |  12   | INDICATOR_OPERATIONS |   text   | 65535 |   0    |    Y     |  N   |       | 指标操作  |
 |  13   | INDICATOR_THRESHOLDS |   text   | 65535 |   0    |    Y     |  N   |       | 指标阈值  |
 |  14   | OPERATION_LIST |   text   | 65535 |   0    |    Y     |  N   |       | 操作清单  |
-|  15   | CREATE_TIME |   datetime   | 19 |   0    |    Y     |  N   |       | 创建时间  |
-|  16   | CREATE_USER |   varchar   | 32 |   0    |    Y     |  N   |       | 创建人  |
-|  17   | STAGE_ID |   varchar   | 40 |   0    |    N     |  N   |   1    | stage_id  |
-|  18   | STATUS |   varchar   | 20 |   0    |    Y     |  N   |       | 红线状态  |
-|  19   | GATE_KEEPERS |   varchar   | 1024 |   0    |    Y     |  N   |       | 红线把关人  |
+|  15   | QUALITY_RULE_HIS_HASH_ID |   varchar   | 64 |   0    |    Y     |  N   |       | 质量规则构建历史哈希ID  |
+|  16   | CREATE_TIME |   datetime   | 19 |   0    |    Y     |  N   |       | 创建时间  |
+|  17   | CREATE_USER |   varchar   | 32 |   0    |    Y     |  N   |       | 创建人  |
+|  18   | STAGE_ID |   varchar   | 40 |   0    |    N     |  N   |   1    | stage_id  |
+|  19   | STATUS |   varchar   | 20 |   0    |    Y     |  N   |       | 红线状态  |
+|  20   | GATE_KEEPERS |   varchar   | 1024 |   0    |    Y     |  N   |       | 红线把关人  |
+|  21   | TASK_STEPS |   text   | 65535 |   0    |    Y     |  N   |       | 红线指定的任务节点  |
 
-**表名：** <a id="T_QUALITY_RULE_BUILD_HIS_OPERATION">T_QUALITY_RULE_BUILD_HIS_OPERATION</a>
+**表名：** <a>T_QUALITY_RULE_BUILD_HIS_OPERATION</a>
 
 **说明：** 
 
@@ -353,7 +359,7 @@
 |  4   | GATE_OPT_USER |   varchar   | 32 |   0    |    Y     |  N   |       |   |
 |  5   | GATE_OPT_TIME |   datetime   | 19 |   0    |    Y     |  N   |       |   |
 
-**表名：** <a id="T_QUALITY_RULE_MAP">T_QUALITY_RULE_MAP</a>
+**表名：** <a>T_QUALITY_RULE_MAP</a>
 
 **说明：** 
 
@@ -367,7 +373,7 @@
 |  4   | INDICATOR_OPERATIONS |   text   | 65535 |   0    |    Y     |  N   |       | 指标操作  |
 |  5   | INDICATOR_THRESHOLDS |   text   | 65535 |   0    |    Y     |  N   |       | 指标阈值  |
 
-**表名：** <a id="T_QUALITY_RULE_OPERATION">T_QUALITY_RULE_OPERATION</a>
+**表名：** <a>T_QUALITY_RULE_OPERATION</a>
 
 **说明：** 
 
@@ -384,7 +390,23 @@
 |  7   | AUDIT_USER |   text   | 65535 |   0    |    Y     |  N   |       | 审核人员  |
 |  8   | AUDIT_TIMEOUT |   int   | 10 |   0    |    Y     |  N   |       | 审核超时时间  |
 
-**表名：** <a id="T_QUALITY_RULE_TEMPLATE">T_QUALITY_RULE_TEMPLATE</a>
+**表名：** <a>T_QUALITY_RULE_REVIEWER</a>
+
+**说明：** 红线审核人
+
+**数据列：**
+
+| 序号 | 名称 | 数据类型 |  长度  | 小数位 | 允许空值 | 主键 | 默认值 | 说明 |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+|  1   | ID |   bigint   | 20 |   0    |    N     |  Y   |       | 主键ID  |
+|  2   | PROJECT_ID |   varchar   | 64 |   0    |    N     |  N   |       | 项目ID  |
+|  3   | RULE_ID |   bigint   | 20 |   0    |    N     |  N   |       | 规则ID  |
+|  4   | PIPELINE_ID |   varchar   | 64 |   0    |    N     |  N   |       | 流水线ID  |
+|  5   | BUILD_ID |   varchar   | 64 |   0    |    N     |  N   |       | 构建ID  |
+|  6   | REVIEWER |   varchar   | 32 |   0    |    N     |  N   |       | 实际审核人  |
+|  7   | REVIEW_TIME |   datetime   | 19 |   0    |    Y     |  N   |       | 审核时间  |
+
+**表名：** <a>T_QUALITY_RULE_TEMPLATE</a>
 
 **说明：** 质量红线模板表
 
@@ -405,7 +427,7 @@
 |  11   | UPDATE_TIME |   datetime   | 19 |   0    |    Y     |  N   |       | 更新时间  |
 |  12   | ENABLE |   bit   | 1 |   0    |    Y     |  N   |   b'1'    | 是否启用  |
 
-**表名：** <a id="T_QUALITY_TEMPLATE_INDICATOR_MAP">T_QUALITY_TEMPLATE_INDICATOR_MAP</a>
+**表名：** <a>T_QUALITY_TEMPLATE_INDICATOR_MAP</a>
 
 **说明：** 模板-指标关系表
 
@@ -419,7 +441,7 @@
 |  4   | OPERATION |   varchar   | 32 |   0    |    Y     |  N   |       | 可选操作  |
 |  5   | THRESHOLD |   varchar   | 64 |   0    |    Y     |  N   |       | 默认阈值  |
 
-**表名：** <a id="T_RULE">T_RULE</a>
+**表名：** <a>T_RULE</a>
 
 **说明：** 
 
@@ -451,7 +473,7 @@
 |  22   | IS_DELETED |   bit   | 1 |   0    |    N     |  N   |       | 是否删除0可用1删除  |
 |  23   | OPERATION_AUDIT_TIMEOUT_MINUTES |   int   | 10 |   0    |    Y     |  N   |       | 审核超时时间  |
 
-**表名：** <a id="T_TASK">T_TASK</a>
+**表名：** <a>T_TASK</a>
 
 **说明：** 
 

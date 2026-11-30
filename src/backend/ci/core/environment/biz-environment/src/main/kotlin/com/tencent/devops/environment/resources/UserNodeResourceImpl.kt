@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,18 +27,33 @@
 
 package com.tencent.devops.environment.resources
 
+import com.tencent.bk.audit.annotations.AuditEntry
+import com.tencent.devops.common.api.pojo.Page
 import com.tencent.devops.common.api.pojo.Result
+import com.tencent.devops.common.api.util.HashUtil
+import com.tencent.devops.common.auth.api.ActionId
+import com.tencent.devops.common.auth.api.AuthResourceType
+import com.tencent.devops.common.auth.api.pojo.ResourceAuthorizationHandoverDTO
 import com.tencent.devops.common.service.prometheus.BkTimed
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.environment.api.UserNodeResource
+import com.tencent.devops.environment.permission.EnvNodeAuthorizationService
 import com.tencent.devops.environment.pojo.DisplayName
+import com.tencent.devops.environment.pojo.NodeFetchReq
 import com.tencent.devops.environment.pojo.NodeWithPermission
+import com.tencent.devops.environment.pojo.enums.NodeOperatorStatus
+import com.tencent.devops.environment.pojo.enums.NodeStatus
+import com.tencent.devops.environment.pojo.enums.NodeType
 import com.tencent.devops.environment.service.NodeService
 import com.tencent.devops.environment.utils.NodeUtils
+import jakarta.servlet.http.HttpServletResponse
 import org.springframework.beans.factory.annotation.Autowired
 
 @RestResource
-class UserNodeResourceImpl @Autowired constructor(private val nodeService: NodeService) : UserNodeResource {
+class UserNodeResourceImpl @Autowired constructor(
+    private val nodeService: NodeService,
+    private val authorizationService: EnvNodeAuthorizationService
+) : UserNodeResource {
 
     @BkTimed(extraTags = ["operate", "getNode"])
     override fun listUsableServerNodes(userId: String, projectId: String): Result<List<NodeWithPermission>> {
@@ -49,8 +64,9 @@ class UserNodeResourceImpl @Autowired constructor(private val nodeService: NodeS
         return Result(nodeService.hasCreatePermission(userId, projectId))
     }
 
+    @AuditEntry(actionId = ActionId.ENV_NODE_DELETE)
     override fun deleteNodes(userId: String, projectId: String, nodeHashIds: List<String>): Result<Boolean> {
-        nodeService.deleteNodes(userId, projectId, nodeHashIds)
+        nodeService.deleteNodes(userId, projectId, nodeHashIds.map { HashUtil.decodeIdToLong(it) })
         return Result(true)
     }
 
@@ -59,11 +75,189 @@ class UserNodeResourceImpl @Autowired constructor(private val nodeService: NodeS
         return Result(NodeUtils.sortByUser(nodeService.list(userId, projectId), userId))
     }
 
+    @BkTimed(extraTags = ["operate", "getNode"])
+    override fun listNew(
+        userId: String,
+        projectId: String,
+        page: Int?,
+        pageSize: Int?,
+        nodeIp: String?,
+        displayName: String?,
+        createdUser: String?,
+        lastModifiedUser: String?,
+        keywords: String?,
+        nodeType: NodeType?,
+        nodeStatus: NodeStatus?,
+        agentVersion: String?,
+        osName: String?,
+        latestBuildPipelineId: String?,
+        latestBuildTimeStart: Long?,
+        latestBuildTimeEnd: Long?,
+        sortType: String?,
+        collation: String?,
+        createMode: Boolean?
+    ): Result<Page<NodeWithPermission>> {
+        return Result(
+            nodeService.listNew(
+                userId = userId,
+                projectId = projectId,
+                page = page,
+                pageSize = pageSize,
+                nodeIp = nodeIp,
+                displayName = displayName,
+                createdUser = createdUser,
+                lastModifiedUser = lastModifiedUser,
+                keywords = keywords,
+                nodeType = nodeType,
+                nodeStatus = nodeStatus,
+                operatorStatus = null,
+                agentVersion = agentVersion,
+                osName = osName,
+                latestBuildPipelineId = latestBuildPipelineId,
+                latestBuildTimeStart = latestBuildTimeStart,
+                latestBuildTimeEnd = latestBuildTimeEnd,
+                sortType = sortType,
+                collation = collation,
+                createMode = createMode,
+                data = null
+            )
+        )
+    }
+
+    override fun fetchNodes(
+        userId: String,
+        projectId: String,
+        page: Int?,
+        pageSize: Int?,
+        nodeIp: String?,
+        displayName: String?,
+        createdUser: String?,
+        lastModifiedUser: String?,
+        keywords: String?,
+        nodeType: NodeType?,
+        nodeStatus: NodeStatus?,
+        operatorStatus: NodeOperatorStatus?,
+        agentVersion: String?,
+        osName: String?,
+        latestBuildPipelineId: String?,
+        latestBuildTimeStart: Long?,
+        latestBuildTimeEnd: Long?,
+        sortType: String?,
+        collation: String?,
+        createMode: Boolean?,
+        data: NodeFetchReq?
+    ): Result<Page<NodeWithPermission>> {
+        return Result(
+            nodeService.listNew(
+                userId = userId,
+                projectId = projectId,
+                page = page,
+                pageSize = pageSize,
+                nodeIp = nodeIp,
+                displayName = displayName,
+                createdUser = createdUser,
+                lastModifiedUser = lastModifiedUser,
+                keywords = keywords,
+                nodeType = nodeType,
+                nodeStatus = nodeStatus,
+                operatorStatus = operatorStatus,
+                agentVersion = agentVersion,
+                osName = osName,
+                latestBuildPipelineId = latestBuildPipelineId,
+                latestBuildTimeStart = latestBuildTimeStart,
+                latestBuildTimeEnd = latestBuildTimeEnd,
+                sortType = sortType,
+                collation = collation,
+                createMode = createMode,
+                data = data
+            )
+        )
+    }
+
+    override fun fetchNodesCount(userId: String, projectId: String): Result<Map<NodeType, Int>> {
+        return Result(nodeService.fetchNodesCount(userId, projectId))
+    }
+
+    override fun listNewExport(
+        userId: String,
+        projectId: String,
+        nodeIp: String?,
+        displayName: String?,
+        createdUser: String?,
+        lastModifiedUser: String?,
+        keywords: String?,
+        nodeType: NodeType?,
+        nodeStatus: NodeStatus?,
+        agentVersion: String?,
+        osName: String?,
+        latestBuildPipelineId: String?,
+        latestBuildTimeStart: Long?,
+        latestBuildTimeEnd: Long?,
+        sortType: String?,
+        collation: String?,
+        createMode: Boolean?,
+        data: NodeFetchReq?,
+        response: HttpServletResponse
+    ) {
+        nodeService.listNewExport(
+            userId = userId,
+            projectId = projectId,
+            nodeIp = nodeIp,
+            displayName = displayName,
+            createdUser = createdUser,
+            lastModifiedUser = lastModifiedUser,
+            keywords = keywords,
+            nodeType = nodeType,
+            nodeStatus = nodeStatus,
+            agentVersion = agentVersion,
+            osName = osName,
+            latestBuildPipelineId = latestBuildPipelineId,
+            latestBuildTimeStart = latestBuildTimeStart,
+            latestBuildTimeEnd = latestBuildTimeEnd,
+            sortType = sortType,
+            collation = collation,
+            response = response,
+            createMode = createMode,
+            data = data
+        )
+    }
+
     override fun changeCreatedUser(userId: String, projectId: String, nodeHashId: String): Result<Boolean> {
-        nodeService.changeCreatedUser(userId, projectId, nodeHashId)
+        val nodeDisplayName = nodeService.changeCreatedUser(userId, projectId, nodeHashId)
+        authorizationService.batchModifyHandoverFrom(
+            projectId = projectId,
+            resourceAuthorizationHandoverList = listOf(
+                ResourceAuthorizationHandoverDTO(
+                    projectCode = projectId,
+                    resourceType = AuthResourceType.ENVIRONMENT_ENV_NODE.value,
+                    resourceName = nodeDisplayName,
+                    resourceCode = nodeHashId,
+                    handoverTo = userId
+                )
+            )
+        )
         return Result(true)
     }
 
+    override fun batchChangeImportUser(userId: String, projectId: String, nodeHashIds: List<String>): Result<Boolean> {
+        val hashIdDisplayNameList = nodeService.batchChangeCreateUser(userId, projectId, nodeHashIds)
+        val resourceAuthorizationHandoverList = hashIdDisplayNameList.map { it ->
+            ResourceAuthorizationHandoverDTO(
+                projectCode = projectId,
+                resourceType = AuthResourceType.ENVIRONMENT_ENV_NODE.value,
+                resourceName = it.second,
+                resourceCode = it.first,
+                handoverTo = userId
+            )
+        }
+        authorizationService.batchModifyHandoverFrom(
+            projectId = projectId,
+            resourceAuthorizationHandoverList = resourceAuthorizationHandoverList
+        )
+        return Result(true)
+    }
+
+    @AuditEntry(actionId = ActionId.ENV_NODE_EDIT)
     override fun updateDisplayName(
         userId: String,
         projectId: String,

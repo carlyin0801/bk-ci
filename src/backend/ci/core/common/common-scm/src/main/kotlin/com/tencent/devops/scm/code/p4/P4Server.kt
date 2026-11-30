@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -54,6 +54,10 @@ class P4Server(
     val password: String
 ) : AutoCloseable {
 
+    companion object {
+        private const val MAX_CHANGE_LIST_FILES = 1000
+    }
+
     private val server = if (p4port.startsWith("ssl:")) {
         getOptionsServer("p4javassl://${p4port.substring(4)}", null)
     } else {
@@ -68,7 +72,7 @@ class P4Server(
                 }
                 server.connect()
                 server.userName = userName
-                server.login(password)
+                server.login(password, true)
             }
         }, retryTime = 3)
     }
@@ -136,11 +140,11 @@ class P4Server(
     }
 
     fun getChangelistFiles(change: Int): List<IFileSpec> {
-        return server.getChangelistFiles(change)
+        return server.getChangelistFiles(change, MAX_CHANGE_LIST_FILES)
     }
 
     fun getShelvedFiles(change: Int): List<IFileSpec> {
-        return server.getShelvedFiles(change)
+        return server.getShelvedFiles(change, MAX_CHANGE_LIST_FILES)
     }
 
     fun getFileContent(filePath: String, reversion: Int): String {

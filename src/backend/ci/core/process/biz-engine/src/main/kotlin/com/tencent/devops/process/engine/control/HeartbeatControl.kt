@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -32,17 +32,22 @@ import com.tencent.devops.common.api.pojo.ErrorType
 import com.tencent.devops.common.event.dispatcher.pipeline.PipelineEventDispatcher
 import com.tencent.devops.common.event.enums.ActionType
 import com.tencent.devops.common.log.utils.BuildLogPrinter
+import com.tencent.devops.common.pipeline.pojo.BuildEndInfo
+import com.tencent.devops.common.pipeline.pojo.EndPosition
 import com.tencent.devops.common.pipeline.utils.HeartBeatUtils
 import com.tencent.devops.common.redis.RedisOperation
-import com.tencent.devops.common.service.utils.MessageCodeUtil
-import com.tencent.devops.process.constant.ProcessMessageCode.BUILD_WORKER_DEAD_ERROR
+import com.tencent.devops.common.web.utils.I18nUtil
+import com.tencent.devops.process.constant.ProcessMessageCode.BK_BUILD_CANCEL_SYSTEM_HEARTBEAT_TIMEOUT
+import com.tencent.devops.process.constant.ProcessMessageCode.BK_TIP_MESSAGE
 import com.tencent.devops.process.engine.common.BS_CANCEL_BUILD_SOURCE
 import com.tencent.devops.process.engine.common.VMUtils
+import com.tencent.devops.process.engine.pojo.BuildInfo
+import com.tencent.devops.process.engine.pojo.PipelineBuildContainer
 import com.tencent.devops.process.engine.pojo.event.PipelineBuildContainerEvent
 import com.tencent.devops.process.engine.pojo.event.PipelineContainerAgentHeartBeatEvent
 import com.tencent.devops.process.engine.service.PipelineContainerService
 import com.tencent.devops.process.engine.service.PipelineRuntimeService
-import com.tencent.devops.process.engine.service.PipelineTaskService
+import com.tencent.devops.process.engine.service.record.PipelineBuildRecordService
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
@@ -53,9 +58,9 @@ class HeartbeatControl @Autowired constructor(
     private val buildLogPrinter: BuildLogPrinter,
     private val redisOperation: RedisOperation,
     private val pipelineEventDispatcher: PipelineEventDispatcher,
-    private val pipelineTaskService: PipelineTaskService,
     private val pipelineContainerService: PipelineContainerService,
-    private val pipelineRuntimeService: PipelineRuntimeService
+    private val pipelineRuntimeService: PipelineRuntimeService,
+    private val pipelineBuildRecordService: PipelineBuildRecordService
 ) {
 
     companion object {
@@ -114,42 +119,23 @@ class HeartbeatControl @Autowired constructor(
                 "executeCount(${event.executeCount} != ${container.executeCount})")
             return
         }
-        var found = false
 
         // # 5806 完善构建进程超时提示信息
-        val tipMessage = "构建进程心跳超时/builder's heartbeat lost(${TimeUnit.MILLISECONDS.toSeconds(elapse)} sec)" +
-            "\n 可能原因(Maybe):" +
-            "\n 1. 构建机网络不通，检查构建机网络代理、或所在企业安全鉴权会话是否过期。(Network or proxy not working properly.)" +
-            "\n 2. 业务构建进程进程被操作系统或其他程序杀掉，需自查并降低负载后重试。(Builder process was killed.)" +
-            "\n 3. 其他参考链接[Link] ${MessageCodeUtil.getCodeLanMessage(BUILD_WORKER_DEAD_ERROR)}" +
-            "\n 4. 平台级故障导致大面积超时。(System error, please wait)"
+        val tipMessage = I18nUtil.getCodeLanMessage(
+            messageCode = BK_TIP_MESSAGE,
+            params = arrayOf("${TimeUnit.MILLISECONDS.toSeconds(elapse)}")
+        )
 
-        // #2365 在运行中的插件中记录心跳超时信息
-        val runningTask = pipelineTaskService.getRunningTask(container.projectId, container.buildId)
-        runningTask.forEach { taskMap ->
-            if (container.containerId == taskMap["containerId"] && taskMap["taskId"] != null) {
-                found = true
-                val executeCount = taskMap["executeCount"]?.toString()?.toInt() ?: 1
-                buildLogPrinter.addRedLine(
-                    buildId = container.buildId,
-                    message = tipMessage,
-                    tag = taskMap["taskId"].toString(),
-                    jobId = container.containerHashId,
-                    executeCount = executeCount
-                )
-            }
-        }
-
-        if (!found) {
-            // #2365 在Set Up Job位置记录心跳超时信息
-            buildLogPrinter.addRedLine(
-                buildId = container.buildId,
-                message = tipMessage,
-                tag = VMUtils.genStartVMTaskId(container.containerId),
-                jobId = container.containerHashId,
-                executeCount = container.executeCount
-            )
-        }
+        // #2365 在Set Up Job位置记录心跳超时信息
+        buildLogPrinter.addRedLine(
+            buildId = container.buildId,
+            message = tipMessage,
+            tag = VMUtils.genStartVMTaskId(container.containerId),
+            containerHashId = container.containerHashId,
+            executeCount = container.executeCount,
+            jobId = null,
+            stepId = VMUtils.genStartVMTaskId(container.containerId)
+        )
         // 终止当前容器下的任务
         pipelineEventDispatcher.dispatch(
             PipelineBuildContainerEvent(
@@ -163,10 +149,52 @@ class HeartbeatControl @Autowired constructor(
                 containerHashId = container.containerHashId,
                 containerType = container.containerType,
                 actionType = ActionType.TERMINATE,
+                executeCount = container.executeCount,
                 reason = tipMessage,
-                errorTypeName = ErrorType.THIRD_PARTY.name,
+                errorTypeName = ErrorType.BUILD_MACHINE.name,
                 errorCode = ErrorCode.THIRD_PARTY_BUILD_ENV_ERROR
             )
+        )
+
+        // 保存构建级别的终态信息（含受影响容器位置），仅在尚未存在时写入
+        try {
+            val endPositions = resolveEndPositionsFromModel(buildInfo, container)
+            // Agent失联对用户而言是构建被系统中断，归为系统取消；具体成因由 reason 表达
+            val buildEndInfo = BuildEndInfo.ofCancelSystem(
+                reasonCode = BK_BUILD_CANCEL_SYSTEM_HEARTBEAT_TIMEOUT
+            ).withPositions(endPositions)
+            pipelineBuildRecordService.saveBuildEndInfoIfAbsent(
+                projectId = container.projectId,
+                pipelineId = container.pipelineId,
+                buildId = container.buildId,
+                executeCount = container.executeCount,
+                buildEndInfo = buildEndInfo
+            )
+        } catch (ignored: Throwable) {
+            LOG.warn("ENGINE|${event.buildId}|HEARTBEAT_TIMEOUT|save buildEndInfo failed", ignored)
+        }
+    }
+
+    /**
+     * 从 Model 中定位超时容器，生成终态位置信息（支持 task 级粒度）。
+     * 超时是低频事件，加载一次 model 代价可接受。
+     */
+    private fun resolveEndPositionsFromModel(
+        buildInfo: BuildInfo,
+        container: PipelineBuildContainer
+    ): List<EndPosition> {
+        val model = pipelineBuildRecordService.getRecordModel(
+            projectId = container.projectId,
+            pipelineId = container.pipelineId,
+            version = buildInfo.version,
+            buildId = container.buildId,
+            executeCount = container.executeCount,
+            debug = buildInfo.debug
+        ) ?: return emptyList()
+        return EndPositionUtils.resolveEndPositions(
+            model = model,
+            targetStageId = container.stageId,
+            targetContainerId = container.containerId
         )
     }
 }

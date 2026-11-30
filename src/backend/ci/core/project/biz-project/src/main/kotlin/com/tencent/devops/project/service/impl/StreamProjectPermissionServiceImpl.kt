@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -32,7 +32,8 @@ import com.tencent.devops.common.auth.api.AuthPermission
 import com.tencent.devops.common.auth.api.pojo.ResourceRegisterInfo
 import com.tencent.devops.common.client.Client
 import com.tencent.devops.common.client.ClientTokenService
-import com.tencent.devops.project.pojo.user.UserDeptDetail
+import com.tencent.devops.project.pojo.AuthProjectCreateInfo
+import com.tencent.devops.project.pojo.ResourceUpdateInfo
 import com.tencent.devops.project.service.ProjectPermissionService
 import org.springframework.beans.factory.annotation.Autowired
 
@@ -41,22 +42,19 @@ class StreamProjectPermissionServiceImpl @Autowired constructor(
     val tokenService: ClientTokenService
 ) : ProjectPermissionService {
     override fun verifyUserProjectPermission(
-        accessToken: String?,
         projectCode: String,
         userId: String
     ): Boolean {
         return client.get(ServiceProjectAuthResource::class).isProjectUser(
-            token = tokenService.getSystemToken(null)!!,
+            token = tokenService.getSystemToken()!!,
             userId = userId,
             projectCode = projectCode
         ).data ?: false
     }
 
     override fun createResources(
-        userId: String,
-        accessToken: String?,
         resourceRegisterInfo: ResourceRegisterInfo,
-        userDeptDetail: UserDeptDetail?
+        authProjectCreateInfo: AuthProjectCreateInfo
     ): String {
         return ""
     }
@@ -65,12 +63,14 @@ class StreamProjectPermissionServiceImpl @Autowired constructor(
         return
     }
 
-    override fun modifyResource(projectCode: String, projectName: String) {
+    override fun modifyResource(
+        resourceUpdateInfo: ResourceUpdateInfo
+    ) {
         return
     }
 
     override fun getUserProjects(userId: String): List<String> {
-        return emptyList()
+        return listOf("demo")
     }
 
     override fun getUserProjectsAvailable(userId: String): Map<String, String> {
@@ -78,7 +78,6 @@ class StreamProjectPermissionServiceImpl @Autowired constructor(
     }
 
     override fun verifyUserProjectPermission(
-        accessToken: String?,
         projectCode: String,
         userId: String,
         permission: AuthPermission
@@ -87,13 +86,27 @@ class StreamProjectPermissionServiceImpl @Autowired constructor(
             return client.get(ServiceProjectAuthResource::class).checkProjectManager(
                 userId = userId,
                 projectCode = projectCode,
-                token = tokenService.getSystemToken(null)!!
+                token = tokenService.getSystemToken()!!
             ).data ?: false
         }
         return client.get(ServiceProjectAuthResource::class).isProjectUser(
-            token = tokenService.getSystemToken(null)!!,
+            token = tokenService.getSystemToken()!!,
             userId = userId,
             projectCode = projectCode
         ).data ?: false
     }
+
+    override fun cancelCreateAuthProject(userId: String, projectCode: String) = Unit
+
+    override fun cancelUpdateAuthProject(userId: String, projectCode: String) = Unit
+
+    override fun needApproval(needApproval: Boolean?, projectScope: Int) = false
+
+    override fun isShowUserManageIcon(): Boolean = false
+
+    override fun filterProjects(
+        userId: String,
+        permission: AuthPermission,
+        resourceType: String?
+    ): List<String>? = null
 }

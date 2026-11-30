@@ -1,9 +1,10 @@
 <template>
     <section>
-        <section v-if="!connectError" style="height: 100%" v-bkloading="{
-            isLoading,
-            title: loadingTitle
-        }">
+        <section
+            v-if="!connectError" style="height: 100%" v-bkloading="{
+                isLoading,
+                title: loadingTitle
+            }">
             <div class="console-header">
                 <bk-button class="debug-btn" theme="danger" @click="stopDebug">{{$t('pipeline.stopDebug')}}</bk-button>
                 <p class="debug-tips" v-show="isRunning">{{ fromRunningTips }}</p>
@@ -25,13 +26,13 @@
 <script>
     import { mapState } from 'vuex'
     import { pipelines } from '@/http'
-    import Console from '@/components/Xterm/Console'
+    import MyTerminal from '@/components/Xterm/Console'
     import emptyTips from '@/components/empty-tips'
 
     export default {
         name: 'WebSSH',
         components: {
-            'my-terminal': Console,
+            MyTerminal,
             emptyTips
         },
         data () {
@@ -68,8 +69,8 @@
             vmSeqId () {
                 return this.$route.query.vmSeqId
             },
-            cmd () {
-                return this.$route.query.cmd
+            dispatchType () {
+                return this.$route.query.dispatchType
             }
         },
         async created () {
@@ -83,21 +84,21 @@
         },
         methods: {
             linkConsole () {
-                const { projectId, pipelineId, buildId, vmSeqId, cmd } = this
+                const { projectId, pipelineId, buildId, vmSeqId, dispatchType } = this
                 pipelines.startDebugDocker(
                     {
                         projectId,
                         pipelineId,
                         buildId,
                         vmSeqId,
-                        cmd
+                        dispatchType
                     }
                 ).then((res) => {
-                    this.url = res
+                    this.url = res.websocketUrl || ''
                 }).catch((err) => {
                     console.log(err)
                     this.connectError = true
-                    err.message && (this.config.desc = err.message)
+                    this.config.desc = err.message || this.$t('editPage.docker.failDesc')
                 })
             },
             async stopDebug () {
@@ -109,7 +110,7 @@
                     confirmLoading: true,
                     confirmFn: async () => {
                         try {
-                            await pipelines.stopDebugDocker(this.projectId, this.pipelineId, this.vmSeqId)
+                            await pipelines.stopDebugDocker(this.projectId, this.pipelineId, this.vmSeqId, this.dispatchType)
                             this.$router.push({
                                 name: 'pipelineDetail',
                                 params: {

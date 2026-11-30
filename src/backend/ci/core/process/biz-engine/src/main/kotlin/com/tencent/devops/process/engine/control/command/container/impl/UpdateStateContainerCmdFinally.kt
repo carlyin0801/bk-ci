@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,10 +27,18 @@
 
 package com.tencent.devops.process.engine.control.command.container.impl
 
+import com.fasterxml.jackson.core.type.TypeReference
+import com.tencent.devops.common.api.util.JsonUtil
+import com.tencent.devops.common.api.util.timestamp
 import com.tencent.devops.common.event.dispatcher.pipeline.PipelineEventDispatcher
 import com.tencent.devops.common.event.enums.ActionType
+import com.tencent.devops.common.event.enums.PipelineBuildStatusBroadCastEventType
+import com.tencent.devops.common.event.pojo.pipeline.PipelineBuildStatusBroadCastEvent
 import com.tencent.devops.common.log.utils.BuildLogPrinter
+import com.tencent.devops.common.pipeline.container.Container
 import com.tencent.devops.common.pipeline.enums.BuildStatus
+import com.tencent.devops.common.pipeline.pojo.time.BuildRecordTimeCost
+import com.tencent.devops.common.redis.RedisOperation
 import com.tencent.devops.process.engine.common.VMUtils
 import com.tencent.devops.process.engine.control.DispatchQueueControl
 import com.tencent.devops.process.engine.control.MutexControl
@@ -40,20 +48,23 @@ import com.tencent.devops.process.engine.control.command.container.ContainerCont
 import com.tencent.devops.process.engine.pojo.event.PipelineBuildStageEvent
 import com.tencent.devops.process.engine.service.PipelineContainerService
 import com.tencent.devops.process.engine.service.PipelineTaskService
-import com.tencent.devops.process.engine.service.detail.ContainerBuildDetailService
+import com.tencent.devops.process.engine.service.record.ContainerBuildRecordService
+import com.tencent.devops.process.engine.utils.BuildUtils
+import com.tencent.devops.process.util.TaskUtils
+import java.time.LocalDateTime
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
-import java.time.LocalDateTime
 
 @Service
 class UpdateStateContainerCmdFinally(
     private val mutexControl: MutexControl,
     private val pipelineContainerService: PipelineContainerService,
     private val pipelineTaskService: PipelineTaskService,
-    private val containerBuildDetailService: ContainerBuildDetailService,
+    private val containerBuildRecordService: ContainerBuildRecordService,
     private val pipelineEventDispatcher: PipelineEventDispatcher,
     private val buildLogPrinter: BuildLogPrinter,
-    private val dispatchQueueControl: DispatchQueueControl
+    private val dispatchQueueControl: DispatchQueueControl,
+    private val redisOperation: RedisOperation
 ) : ContainerCmd {
     override fun canExecute(commandContext: ContainerContext): Boolean {
         return commandContext.cmdFlowState == CmdFlowState.FINALLY && !commandContext.container.status.isFinish()
@@ -69,6 +80,8 @@ class UpdateStateContainerCmdFinally(
             mutexRelease(commandContext = commandContext)
             // 释放互斥组
             dispatchDequeue(commandContext = commandContext)
+            // 释放redis中取消任务的缓存
+            canceledTaskCacheRelease(commandContext = commandContext)
         }
         // 发送回Stage
         if (commandContext.buildStatus.isFinish() || commandContext.buildStatus == BuildStatus.UNKNOWN) {
@@ -85,16 +98,60 @@ class UpdateStateContainerCmdFinally(
             if (matrixGroupId.isNullOrBlank()) {
                 sendBackStage(commandContext = commandContext)
             } else {
-                pipelineEventDispatcher.dispatch(
-                    commandContext.event.copy(
-                        actionType = ActionType.REFRESH,
-                        containerId = matrixGroupId,
-                        containerHashId = null,
-                        source = commandContext.latestSummary,
-                        reason = "Matrix(${commandContext.container.containerId}) inner container finished"
+                with(commandContext.event) {
+                    pipelineEventDispatcher.dispatch(
+                        commandContext.event.copy(
+                            actionType = ActionType.REFRESH,
+                            containerId = matrixGroupId,
+                            containerHashId = null,
+                            source = commandContext.latestSummary,
+                            reason = "Matrix(${commandContext.container.containerId}) inner container finished"
+                        ),
+                        // matrix job 结束
+                        PipelineBuildStatusBroadCastEvent(
+                            source = "StartActionTaskContainerCmd",
+                            projectId = projectId,
+                            pipelineId = pipelineId,
+                            userId = userId,
+                            buildId = buildId,
+                            actionType = ActionType.END,
+                            stageId = stageId,
+                            containerHashId = containerHashId,
+                            jobId = commandContext.container.jobId,
+                            stepId = null,
+                            executeCount = executeCount,
+                            buildStatus = commandContext.buildStatus.name,
+                            type = PipelineBuildStatusBroadCastEventType.BUILD_JOB_END,
+                            labels = loadLabels(commandContext)
+                        )
                     )
-                )
+                }
             }
+        }
+    }
+
+    private fun loadLabels(commandContext: ContainerContext): Map<String, Any?>? {
+        with(commandContext) {
+            val record = containerBuildRecordService.getRecord(
+                transactionContext = null, projectId = container.projectId, pipelineId = container.pipelineId,
+                buildId = container.buildId, containerId = container.containerId, executeCount = container.executeCount
+            ) ?: return null
+            val timeCost = JsonUtil.anyToOrNull(
+                record.containerVar[Container::timeCost.name],
+                object : TypeReference<BuildRecordTimeCost>() {})
+            val map = mutableMapOf<String, Any?>()
+            map[PipelineBuildStatusBroadCastEvent.Labels::startTime.name] = record.startTime?.timestamp()
+            map[PipelineBuildStatusBroadCastEvent.Labels::duration.name] = timeCost?.totalCost
+            map[PipelineBuildStatusBroadCastEvent.Labels::executeDuration.name] = timeCost?.executeCost
+            map[PipelineBuildStatusBroadCastEvent.Labels::systemDuration.name] = timeCost?.systemCost
+            map[PipelineBuildStatusBroadCastEvent.Labels::queueDuration.name] = timeCost?.queueCost
+            map[PipelineBuildStatusBroadCastEvent.Labels::reviewDuration.name] = timeCost?.waitCost
+            if (container.status.isFailure()) {
+                map[PipelineBuildStatusBroadCastEvent.Labels::errorCode.name] = event.errorCode
+                map[PipelineBuildStatusBroadCastEvent.Labels::errorType.name] = event.errorTypeName
+                map[PipelineBuildStatusBroadCastEvent.Labels::errorMessage.name] = event.reason
+            }
+            return map
         }
     }
 
@@ -102,15 +159,18 @@ class UpdateStateContainerCmdFinally(
      * 释放[commandContext]中指定的互斥组
      */
     private fun mutexRelease(commandContext: ContainerContext) {
+        commandContext.container.controlOption.mutexGroup?.let { mutexGroup ->
+            mutexControl.releaseContainerMutex(
+                projectId = commandContext.event.projectId,
+                pipelineId = commandContext.event.pipelineId,
+                buildId = commandContext.event.buildId,
+                stageId = commandContext.event.stageId,
+                containerId = commandContext.event.containerId,
+                mutexGroup = mutexGroup,
+                executeCount = commandContext.container.executeCount
+            )
+        }
         // 返回stage的时候，需要解锁
-        mutexControl.releaseContainerMutex(
-            projectId = commandContext.event.projectId,
-            buildId = commandContext.event.buildId,
-            stageId = commandContext.event.stageId,
-            containerId = commandContext.event.containerId,
-            mutexGroup = commandContext.mutexGroup,
-            executeCount = commandContext.container.executeCount
-        )
     }
 
     /**
@@ -119,6 +179,18 @@ class UpdateStateContainerCmdFinally(
     private fun dispatchDequeue(commandContext: ContainerContext) {
         // 返回stage的时候，需要解锁
         dispatchQueueControl.dequeueDispatch(commandContext.container)
+    }
+
+    /**
+     * 清除redis中取消任务的缓存
+     */
+    private fun canceledTaskCacheRelease(commandContext: ContainerContext) {
+        // 清除redis中取消任务的缓存
+        val buildId = commandContext.event.buildId
+        val containerId = commandContext.event.containerId
+        redisOperation.delete(BuildUtils.getCancelActionBuildKey(buildId))
+        redisOperation.delete(TaskUtils.getCancelTaskIdRedisKey(buildId, containerId, false))
+        redisOperation.delete(TaskUtils.getCancelTaskIdRedisKey(buildId, containerId))
     }
 
     /**
@@ -138,34 +210,41 @@ class UpdateStateContainerCmdFinally(
             endTime = LocalDateTime.now()
         }
 
+        if (buildStatus == BuildStatus.SKIP) {
+            commandContext.containerTasks.forEach { task ->
+                pipelineTaskService.updateTaskStatus(task = task, userId = task.starter, buildStatus = buildStatus)
+            }
+            // 刷新Model状态为SKIP，包含containerId下的所有插件任务
+            containerBuildRecordService.containerSkip(
+                projectId = event.projectId,
+                pipelineId = event.pipelineId,
+                buildId = event.buildId,
+                containerId = event.containerId,
+                executeCount = commandContext.executeCount
+            )
+        } else if (commandContext.container.status.isReadyToRun() || buildStatus.isFinish()) {
+            // 刷新Model状态-仅更新container状态
+            containerBuildRecordService.updateContainerStatus(
+                projectId = event.projectId,
+                pipelineId = event.pipelineId,
+                buildId = event.buildId,
+                containerId = event.containerId,
+                buildStatus = buildStatus,
+                executeCount = commandContext.executeCount,
+                operation = "updateContainerCmdFinally#${event.containerId}"
+            )
+        }
+
         pipelineContainerService.updateContainerStatus(
             projectId = event.projectId,
             buildId = event.buildId,
             stageId = event.stageId,
             containerId = event.containerId,
             buildStatus = buildStatus,
+            controlOption = commandContext.needUpdateControlOption,
             startTime = startTime,
             endTime = endTime
         )
-
-        if (buildStatus == BuildStatus.SKIP) {
-            commandContext.containerTasks.forEach { task ->
-                pipelineTaskService.updateTaskStatus(task = task, userId = task.starter, buildStatus = buildStatus)
-            }
-            // 刷新Model状态为SKIP，包含containerId下的所有插件任务
-            containerBuildDetailService.containerSkip(
-                projectId = event.projectId, buildId = event.buildId, containerId = event.containerId
-            )
-        } else if (commandContext.container.status.isReadyToRun() || buildStatus.isFinish()) {
-            // 刷新Model状态-仅更新container状态
-            containerBuildDetailService.updateContainerStatus(
-                projectId = event.projectId,
-                buildId = event.buildId,
-                containerId = event.containerId,
-                buildStatus = buildStatus,
-                executeCount = commandContext.executeCount
-            )
-        }
     }
 
     /**
@@ -183,6 +262,23 @@ class UpdateStateContainerCmdFinally(
                     buildId = buildId,
                     stageId = stageId,
                     actionType = ActionType.REFRESH
+                ),
+                // job 结束
+                PipelineBuildStatusBroadCastEvent(
+                    source = "StartActionTaskContainerCmd",
+                    projectId = projectId,
+                    pipelineId = pipelineId,
+                    userId = userId,
+                    buildId = buildId,
+                    actionType = ActionType.END,
+                    stageId = stageId,
+                    containerHashId = containerHashId,
+                    jobId = commandContext.container.jobId,
+                    stepId = null,
+                    executeCount = executeCount,
+                    buildStatus = commandContext.buildStatus.name,
+                    type = PipelineBuildStatusBroadCastEventType.BUILD_JOB_END,
+                    labels = loadLabels(commandContext)
                 )
             )
 
@@ -190,8 +286,10 @@ class UpdateStateContainerCmdFinally(
                 buildId = buildId,
                 message = "[$executeCount]| Finish Job#${this.containerId}| ${commandContext.latestSummary}",
                 tag = VMUtils.genStartVMTaskId(containerId),
-                jobId = containerHashId ?: "",
-                executeCount = executeCount
+                containerHashId = containerHashId ?: "",
+                executeCount = executeCount,
+                jobId = null,
+                stepId = VMUtils.genStartVMTaskId(containerId)
             )
         }
     }

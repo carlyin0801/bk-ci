@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,116 +27,85 @@
 
 package com.tencent.devops.dispatch.configuration
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.tencent.devops.common.event.dispatcher.pipeline.mq.MQ
-import com.tencent.devops.common.event.dispatcher.pipeline.mq.Tools
-import com.tencent.devops.dispatch.listener.ThirdPartyAgentListener
-import org.springframework.amqp.core.Binding
-import org.springframework.amqp.core.BindingBuilder
-import org.springframework.amqp.core.DirectExchange
-import org.springframework.amqp.core.Queue
-import org.springframework.amqp.rabbit.connection.ConnectionFactory
-import org.springframework.amqp.rabbit.core.RabbitAdmin
-import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer
-import org.springframework.amqp.rabbit.listener.adapter.MessageListenerAdapter
-import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter
+import com.tencent.devops.common.event.annotation.EventConsumer
+import com.tencent.devops.common.stream.ScsConsumerBuilder
+import com.tencent.devops.dispatch.listener.ThirdPartyBuildListener
+import com.tencent.devops.process.pojo.mq.PipelineAgentShutdownDemoteEvent
+import com.tencent.devops.process.pojo.mq.PipelineAgentShutdownEvent
+import com.tencent.devops.process.pojo.mq.PipelineAgentStartupDemoteEvent
+import com.tencent.devops.process.pojo.mq.PipelineAgentStartupEvent
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 
 @Configuration
-class DispatchMQConfiguration @Autowired constructor() {
+class DispatchMQConfiguration {
+    @EventConsumer
+    fun thirdAgentDispatchStartConsumer(
+        @Autowired thirdPartyAgentListener: ThirdPartyBuildListener
+    ) = ScsConsumerBuilder.build<PipelineAgentStartupEvent> { thirdPartyAgentListener.handleStartup(it) }
 
-    @Bean
-    fun rabbitAdmin(connectionFactory: ConnectionFactory): RabbitAdmin {
-        return RabbitAdmin(connectionFactory)
+    @EventConsumer
+    fun thirdAgentDispatchShutdownConsumer(
+        @Autowired thirdPartyAgentListener: ThirdPartyBuildListener
+    ) = ScsConsumerBuilder.build<PipelineAgentShutdownEvent> { thirdPartyAgentListener.handleShutdownMessage(it) }
+
+    @EventConsumer
+    fun startDemoteThirdAgentDispatchConsumer(
+        @Autowired thirdPartyAgentListener: ThirdPartyBuildListener
+    ) = ScsConsumerBuilder.build<PipelineAgentStartupDemoteEvent> {
+        with(it) {
+            thirdPartyAgentListener.handleStartup(
+                PipelineAgentStartupEvent(
+                    source = source,
+                    projectId = projectId,
+                    pipelineId = pipelineId,
+                    userId = userId,
+                    pipelineName = pipelineName,
+                    buildId = buildId,
+                    buildNo = buildNo,
+                    vmSeqId = vmSeqId,
+                    taskName = taskName,
+                    os = os,
+                    vmNames = vmNames,
+                    channelCode = channelCode,
+                    dispatchType = dispatchType,
+                    containerId = containerId,
+                    containerHashId = containerHashId,
+                    queueTimeoutMinutes = queueTimeoutMinutes,
+                    atoms = atoms,
+                    executeCount = executeCount,
+                    customBuildEnv = customBuildEnv,
+                    dockerRoutingType = dockerRoutingType,
+                    routeKeySuffix = routeKeySuffix,
+                    actionType = actionType,
+                    delayMills = delayMills
+                )
+            )
+        }
     }
 
-    @Bean
-    fun messageConverter(objectMapper: ObjectMapper) = Jackson2JsonMessageConverter(objectMapper)
-
-    /**
-     * 第三方构建机启动交换机
-     */
-    @Bean
-    fun thirdAgentDispatchExchange(): DirectExchange {
-        val directExchange = DirectExchange(MQ.EXCHANGE_AGENT_LISTENER_DIRECT, true, false)
-        directExchange.isDelayed = true
-        return directExchange
-    }
-
-    @Bean
-    fun thirdAgentDispatchStartQueue() = Queue(MQ.QUEUE_AGENT_STARTUP)
-
-    @Bean
-    fun thirdAgentDispatchStartQueueBind(
-        @Autowired thirdAgentDispatchStartQueue: Queue,
-        @Autowired thirdAgentDispatchExchange: DirectExchange
-    ): Binding {
-        return BindingBuilder.bind(thirdAgentDispatchStartQueue).to(thirdAgentDispatchExchange)
-            .with(MQ.ROUTE_AGENT_STARTUP)
-    }
-
-    @Bean
-    fun thirdAgentDispatchStartListenerContainer(
-        @Autowired connectionFactory: ConnectionFactory,
-        @Autowired thirdAgentDispatchStartQueue: Queue,
-        @Autowired rabbitAdmin: RabbitAdmin,
-        @Autowired thirdPartyAgentListener: ThirdPartyAgentListener,
-        @Autowired messageConverter: Jackson2JsonMessageConverter
-    ): SimpleMessageListenerContainer {
-        val adapter = MessageListenerAdapter(
-            thirdPartyAgentListener,
-            thirdPartyAgentListener::listenAgentStartUpEvent.name
-        )
-        adapter.setMessageConverter(messageConverter)
-        return Tools.createSimpleMessageListenerContainerByAdapter(
-            connectionFactory = connectionFactory,
-            queue = thirdAgentDispatchStartQueue,
-            rabbitAdmin = rabbitAdmin,
-            startConsumerMinInterval = 10000,
-            consecutiveActiveTrigger = 5,
-            concurrency = 50,
-            maxConcurrency = 100,
-            adapter = adapter,
-            prefetchCount = 1
-        )
-    }
-
-    @Bean
-    fun thirdAgentDispatchShutdownQueue() = Queue(MQ.QUEUE_AGENT_SHUTDOWN)
-
-    @Bean
-    fun thirdAgentDispatchShutdownQueueBind(
-        @Autowired thirdAgentDispatchShutdownQueue: Queue,
-        @Autowired thirdAgentDispatchExchange: DirectExchange
-    ): Binding {
-        return BindingBuilder.bind(thirdAgentDispatchShutdownQueue).to(thirdAgentDispatchExchange)
-            .with(MQ.ROUTE_AGENT_SHUTDOWN)
-    }
-
-    @Bean
-    fun thirdAgentDispatchShutdownListenerContainer(
-        @Autowired connectionFactory: ConnectionFactory,
-        @Autowired thirdAgentDispatchShutdownQueue: Queue,
-        @Autowired rabbitAdmin: RabbitAdmin,
-        @Autowired thirdPartyAgentListener: ThirdPartyAgentListener,
-        @Autowired messageConverter: Jackson2JsonMessageConverter
-    ): SimpleMessageListenerContainer {
-        val adapter = MessageListenerAdapter(
-            thirdPartyAgentListener,
-            thirdPartyAgentListener::listenAgentShutdownEvent.name)
-        adapter.setMessageConverter(messageConverter)
-        return Tools.createSimpleMessageListenerContainerByAdapter(
-            connectionFactory = connectionFactory,
-            queue = thirdAgentDispatchShutdownQueue,
-            rabbitAdmin = rabbitAdmin,
-            startConsumerMinInterval = 10000,
-            consecutiveActiveTrigger = 5,
-            concurrency = 50,
-            maxConcurrency = 100,
-            adapter = adapter,
-            prefetchCount = 1
-        )
+    @EventConsumer
+    fun shutdownDemoteThirdAgentDispatchConsumer(
+        @Autowired thirdPartyAgentListener: ThirdPartyBuildListener
+    ) = ScsConsumerBuilder.build<PipelineAgentShutdownDemoteEvent> {
+        with(it) {
+            thirdPartyAgentListener.handleShutdownMessage(
+                PipelineAgentShutdownEvent(
+                    source = source,
+                    projectId = projectId,
+                    pipelineId = pipelineId,
+                    userId = userId,
+                    buildId = buildId,
+                    vmSeqId = vmSeqId,
+                    buildResult = buildResult,
+                    executeCount = executeCount,
+                    dockerRoutingType = dockerRoutingType,
+                    dispatchType = dispatchType,
+                    routeKeySuffix = routeKeySuffix,
+                    actionType = actionType,
+                    delayMills = delayMills
+                )
+            )
+        }
     }
 }

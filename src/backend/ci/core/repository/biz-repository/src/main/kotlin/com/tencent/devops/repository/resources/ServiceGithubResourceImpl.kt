@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -36,6 +36,7 @@ import com.tencent.devops.repository.pojo.github.GithubAppUrl
 import com.tencent.devops.repository.pojo.github.GithubBranch
 import com.tencent.devops.repository.pojo.github.GithubTag
 import com.tencent.devops.repository.pojo.github.GithubToken
+import com.tencent.devops.repository.pojo.oauth.GithubTokenType
 import com.tencent.devops.repository.service.github.GithubOAuthService
 import com.tencent.devops.repository.service.github.GithubTokenService
 import com.tencent.devops.repository.service.github.IGithubService
@@ -51,14 +52,15 @@ class ServiceGithubResourceImpl @Autowired constructor(
         userId: String,
         accessToken: String,
         tokenType: String,
-        scope: String
+        scope: String,
+        operator: String?
     ): Result<Boolean> {
-        githubTokenService.createAccessToken(userId, accessToken, tokenType, scope)
+        githubTokenService.createAccessToken(userId, accessToken, tokenType, scope, operator = operator ?: userId)
         return Result(true)
     }
 
-    override fun getAccessToken(userId: String): Result<GithubToken?> {
-        return Result(githubTokenService.getAccessToken(userId))
+    override fun getAccessToken(userId: String, tokenType: GithubTokenType?): Result<GithubToken?> {
+        return Result(githubTokenService.getAccessToken(userId, tokenType ?: GithubTokenType.GITHUB_APP))
     }
 
     override fun getFileContent(projectName: String, ref: String, filePath: String): Result<String> {

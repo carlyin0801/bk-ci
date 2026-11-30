@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -36,6 +36,7 @@ enum class BuildFormPropertyType(val value: String) {
     BOOLEAN("boolean"),
     SVN_TAG("svn_tag"),
     GIT_REF("git_ref"),
+    REPO_REF("repo_ref"),
     MULTIPLE("multiple"),
     CODE_LIB("code_lib"),
     CONTAINER_TYPE("container_type"), // 构建机类型(公共构建机，第三方构建机，PCG构建机等)
@@ -43,7 +44,8 @@ enum class BuildFormPropertyType(val value: String) {
     SUB_PIPELINE("sub_pipeline"), // 子流水线
     CUSTOM_FILE("custom_file"), // 自定义仓库文件
     PASSWORD("password"),
-    TEMPORARY("do not storage in database");
+    TEMPORARY("do not storage in database"),
+    FORM_LIST("form_list"); // 自定义复杂参数
 
     override fun toString() = value
 }

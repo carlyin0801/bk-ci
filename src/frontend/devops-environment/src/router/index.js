@@ -2,7 +2,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -22,80 +22,80 @@
 const envHome = () => import(/* webpackChunkName: 'envHome' */ '../views/index.vue')
 
 // 环境列表
-const envList = () => import(/* webpackChunkName: 'envList' */ '../views/env_list')
+const envEntry = () => import(/* webpackChunkName: 'envList' */ '../views/env/index.vue')
+const envDetail = () => import(/* webpackChunkName: 'envList' */ '../views/env/env_detail.vue')
 
-// 新增环境
-const createEnv = () => import(/* webpackChunkName: 'createEnv' */ '../views/create_env')
-
-// 环境详情
-const envDetail = () => import(/* webpackChunkName: 'envDetail' */ '../views/env_detail')
-
+// 节点入口
+const nodeEntry = () => import(/* webpackChunkName: 'nodeEntry' */ '../views/node/index')
 // 节点列表
-const nodeList = () => import(/* webpackChunkName: 'nodeList' */ '../views/node_list')
+const nodeList = () => import(/* webpackChunkName: 'nodeList' */ '../views/node/node_list')
 
-// 节点详情
-const nodeDetail = () => import(/* webpackChunkName: 'nodeDetail' */ '../views/node_detail')
+// 批量设置节点标签
+const setNodeTag = () => import(/* webpackChunkName: 'setNodeTag' */ '../views/node/set_node_tag')
 
 const routes = [
     {
-        path: 'environment/:projectId?',
+        path: 'environment/:projectId?/:resType?',
         component: envHome,
         children: [
             {
-                path: '',
+                path: 'env',
                 name: 'envList',
-                component: envList,
-                meta: {
-                    title: 'environmentList',
-                    logo: 'environment',
-                    header: 'environmentManage',
-                    to: 'envList'
-                }
+                component: envEntry,
+                children: [
+                    {
+                        path: ':envType/:envId?/:tabName?',
+                        name: 'envDetail',
+                        component: envDetail,
+                        meta: {
+                            // collapsePageName 用于页面左侧aside展开时，缓存页面状态
+                            collapsePageName: 'envList',
+                        }
+                    }
+                ]
             },
+           
             {
-                path: 'createEnv',
-                name: 'createEnv',
-                component: createEnv,
-                meta: {
-                    title: 'createEnvrionment',
-                    logo: 'environment',
-                    header: 'environmentManage',
-                    to: 'envList'
-                }
-            },
-            {
-                path: 'envDetail/:envId',
-                name: 'envDetail',
-                component: envDetail,
-                meta: {
-                    title: 'environmentDetail',
-                    logo: 'environment',
-                    header: 'environmentManage',
-                    to: 'envList'
-                }
-            },
-            {
-                path: 'nodeList',
-                name: 'nodeList',
-                component: nodeList,
-                meta: {
-                    title: 'nodeList',
-                    logo: 'environment',
-                    header: 'environmentManage',
-                    to: 'envList',
-                    webSocket: ['^\/console\/environment\/[^\/]+\/nodeList$']
-                }
-            },
-            {
-                path: 'nodeDetail/:nodeHashId',
-                name: 'nodeDetail',
-                component: nodeDetail,
-                meta: {
-                    title: 'nodeDetail',
-                    logo: 'environment',
-                    header: 'environmentManage',
-                    to: 'envList'
-                }
+                path: 'node',
+                component: nodeEntry,
+                children: [
+                    {
+                        path: ':nodeType',
+                        name: 'nodeList',
+                        component: nodeList,
+                        children: [
+                            {
+                                path: 'setNodeTag',
+                                name: 'setNodeTag',
+                                component: setNodeTag,
+                                meta: {
+                                    collapsePageName: 'nodeList',
+                                }
+                            },
+                        ],
+                        meta: {
+                            title: 'nodeList',
+                            logo: 'environment',
+                            header: 'environmentManage',
+                            collapsePageName: 'nodeList',
+                            to: 'envList',
+                            webSocket: ['^\/console\/environment\/[^\/]+\/node/allNode$']
+                        },
+                        beforeEnter (to, from, next) {
+                            if (!to.params.nodeType) {
+                                next({
+                                    name: to.name,
+                                    params: {
+                                        ...to.params,
+                                        nodeType: 'allNode'
+                                    }
+                                })
+                            } else {
+                                next(true)
+                            }
+                        }
+                    }
+                ]
             }
         ]
     }

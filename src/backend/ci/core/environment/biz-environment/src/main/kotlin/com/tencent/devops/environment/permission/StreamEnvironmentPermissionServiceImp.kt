@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -30,10 +30,13 @@ package com.tencent.devops.environment.permission
 import com.tencent.devops.auth.api.service.ServicePermissionAuthResource
 import com.tencent.devops.common.api.util.HashUtil
 import com.tencent.devops.common.auth.api.AuthPermission
+import com.tencent.devops.common.auth.api.AuthResourceType
 import com.tencent.devops.common.client.Client
 import com.tencent.devops.common.client.ClientTokenService
 import com.tencent.devops.environment.dao.EnvDao
 import com.tencent.devops.environment.dao.NodeDao
+import com.tencent.devops.model.environment.tables.records.TEnvRecord
+import com.tencent.devops.model.environment.tables.records.TNodeRecord
 import org.jooq.DSLContext
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
@@ -53,6 +56,13 @@ class StreamEnvironmentPermissionServiceImp @Autowired constructor(
         return getAllEnvInstance(projectId).map { HashUtil.decodeIdToLong(it) }.toSet()
     }
 
+    override fun listEnvByViewPermission(
+        userId: String,
+        projectId: String
+    ): Set<Long> {
+        return listEnvByPermission(userId, projectId, AuthPermission.USE)
+    }
+
     override fun listEnvByPermissions(
         userId: String,
         projectId: String,
@@ -68,6 +78,10 @@ class StreamEnvironmentPermissionServiceImp @Autowired constructor(
             resultMap[it] = instances
         }
         return resultMap
+    }
+
+    override fun getEnvListResult(canListEnv: List<TEnvRecord>, envRecordList: List<TEnvRecord>): List<TEnvRecord> {
+        return envRecordList
     }
 
     override fun checkEnvPermission(
@@ -95,19 +109,26 @@ class StreamEnvironmentPermissionServiceImp @Autowired constructor(
         return
     }
 
-    override fun listNodeByPermission(userId: String, projectId: String, permission: AuthPermission): Set<Long> {
+    override fun listNodeByPermission(
+        userId: String,
+        projectId: String,
+        permission: AuthPermission,
+        resourceType: AuthResourceType
+    ): Set<Long> {
         if (!checkPermission(userId, projectId)) {
             return emptySet()
         }
-        return getAllNodeInstance(projectId).map { HashUtil.decodeIdToLong(it) }.toSet()
+        return getAllNodeInstance(projectId).map {
+            HashUtil.decodeIdToLong(it)
+        }.toSet()
     }
 
     override fun listNodeByPermissions(
         userId: String,
         projectId: String,
-        permissions: Set<AuthPermission>
+        permissions: Set<AuthPermission>,
+        resourceType: AuthResourceType
     ): Map<AuthPermission, List<String>> {
-        // 后续如果产品侧调整, view不按操作类校验,此处需要调整为对应的AuthPermission
         if (!checkPermission(userId, projectId)) {
             return emptyMap()
         }
@@ -119,28 +140,62 @@ class StreamEnvironmentPermissionServiceImp @Autowired constructor(
         return resultMap
     }
 
+    override fun listNodePermission(
+        userId: String,
+        projectId: String,
+        nodeRecordList: List<TNodeRecord>,
+        authPermission: AuthPermission,
+        resourceType: AuthResourceType
+    ): List<TNodeRecord> {
+        return nodeRecordList
+    }
+
     override fun checkNodePermission(
         userId: String,
         projectId: String,
         nodeId: Long,
-        permission: AuthPermission
+        permission: AuthPermission,
+        resourceType: AuthResourceType
+    ): Boolean {
+        if (permission == AuthPermission.VIEW)
+            return true
+        return checkPermission(userId, projectId)
+    }
+
+    override fun checkNodePermission(
+        userId: String,
+        projectId: String,
+        permission: AuthPermission,
+        resourceType: AuthResourceType
     ): Boolean {
         return checkPermission(userId, projectId)
     }
 
-    override fun checkNodePermission(userId: String, projectId: String, permission: AuthPermission): Boolean {
-        return checkPermission(userId, projectId)
-    }
-
-    override fun createNode(userId: String, projectId: String, nodeId: Long, nodeName: String) {
+    override fun createNode(
+        userId: String,
+        projectId: String,
+        nodeId: Long,
+        nodeName: String,
+        resourceType: AuthResourceType
+    ) {
         return
     }
 
-    override fun updateNode(userId: String, projectId: String, nodeId: Long, nodeName: String) {
+    override fun updateNode(
+        userId: String,
+        projectId: String,
+        nodeId: Long,
+        nodeName: String,
+        resourceType: AuthResourceType
+    ) {
         return
     }
 
-    override fun deleteNode(projectId: String, nodeId: Long) {
+    override fun deleteNode(
+        projectId: String,
+        nodeId: Long,
+        resourceType: AuthResourceType
+    ) {
         return
     }
 
@@ -148,7 +203,7 @@ class StreamEnvironmentPermissionServiceImp @Autowired constructor(
         logger.info("StreamEnvironmentPermissionServiceImp user:$userId projectId: $projectId ")
         return client.get(ServicePermissionAuthResource::class).validateUserResourcePermission(
             userId = userId,
-            token = tokenCheckService.getSystemToken(null) ?: "",
+            token = tokenCheckService.getSystemToken() ?: "",
             action = AuthPermission.ENABLE.value, // 环境,节点类的校验都需要按操作类的校验方式校验。即便是view类型也按操作类
             projectCode = projectId,
             resourceCode = ""

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,9 +27,12 @@
 
 package com.tencent.devops.worker.common.task.script
 
+import com.tencent.bkrepo.repository.pojo.token.TokenType
 import com.tencent.devops.common.api.exception.TaskExecuteException
 import com.tencent.devops.common.api.pojo.ErrorCode
+import com.tencent.devops.common.api.pojo.ErrorCode.USER_SCRIPT_TASK_FAIL
 import com.tencent.devops.common.api.pojo.ErrorType
+import com.tencent.devops.common.api.util.MessageUtil
 import com.tencent.devops.common.pipeline.pojo.element.agent.LinuxScriptElement
 import com.tencent.devops.common.pipeline.pojo.element.agent.WindowsScriptElement
 import com.tencent.devops.process.pojo.BuildTask
@@ -37,27 +40,35 @@ import com.tencent.devops.process.pojo.BuildVariables
 import com.tencent.devops.process.utils.PIPELINE_START_USER_ID
 import com.tencent.devops.store.pojo.app.BuildEnv
 import com.tencent.devops.worker.common.api.ApiFactory
-import com.tencent.devops.worker.common.api.archive.pojo.TokenType
+import com.tencent.devops.worker.common.api.archive.ArchiveSDKApi
 import com.tencent.devops.worker.common.api.quality.QualityGatewaySDKApi
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.BK_MULTILINE_OUTPUT_CONTEXT_MISSING
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.BK_MULTILINE_OUTPUT_KEY_INVALID
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.BK_MULTILINE_OUTPUT_LINE_INVALID
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.BK_NO_FILES_TO_ARCHIVE
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.BK_USER_SET_ERROR_FAILED
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.BK_VARIABLE_PARAM_MAX_LENGTH
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.SCRIPT_EXECUTION_FAIL
 import com.tencent.devops.worker.common.env.AgentEnv
 import com.tencent.devops.worker.common.logger.LoggerService
-import com.tencent.devops.worker.common.service.RepoServiceFactory
 import com.tencent.devops.worker.common.task.ITask
+import com.tencent.devops.worker.common.task.TaskDaemon.Companion.PARAM_MAX_LENGTH
 import com.tencent.devops.worker.common.task.script.bat.WindowsScriptTask
 import com.tencent.devops.worker.common.utils.ArchiveUtils
 import com.tencent.devops.worker.common.utils.CredentialUtils.parseCredentialValue
 import com.tencent.devops.worker.common.utils.TaskUtil
-import org.slf4j.LoggerFactory
 import java.io.File
 import java.net.URLDecoder
+import org.slf4j.LoggerFactory
 
 /**
  * 构建脚本任务
  */
-@Suppress("LongMethod")
+@Suppress("LongMethod", "ComplexMethod")
 open class ScriptTask : ITask() {
 
     private val gatewayResourceApi = ApiFactory.create(QualityGatewaySDKApi::class)
+    private val archiveApi = ApiFactory.create(ArchiveSDKApi::class)
 
     override fun execute(buildTask: BuildTask, buildVariables: BuildVariables, workspace: File) {
         val taskParams = buildTask.params ?: mapOf()
@@ -73,21 +84,29 @@ open class ScriptTask : ITask() {
         val continueNoneZero = taskParams["continueNoneZero"] ?: "false"
         // 如果脚本执行失败之后可以选择归档这个问题
         val archiveFileIfExecFail = taskParams["archiveFile"]
+        val enableArchiveFile = taskParams["enableArchiveFile"]?.toBooleanStrictOrNull()
         val script = URLDecoder.decode(
             taskParams["script"]
                 ?: throw TaskExecuteException(
                     errorMsg = "Empty build script content",
                     errorType = ErrorType.USER,
                     errorCode = ErrorCode.USER_INPUT_INVAILD
-                ), "UTF-8"
+                ),
+            "UTF-8"
         ).replace("\r", "")
         logger.info("Start to execute the script task($scriptType) ($script)")
         val command = CommandFactory.create(scriptType)
         val buildId = buildVariables.buildId
-        val runtimeVariables = buildVariables.variables.map {
-            it.key to it.value.parseCredentialValue(buildTask.buildVariable)
-        }.toMap()
-            .plus(buildTask.buildVariable ?: emptyMap())
+        val runtimeVariables = buildVariables.variables.plus(buildTask.buildVariable ?: emptyMap()).let { vars ->
+            if (buildVariables.pipelineAsCodeSettings?.enable == true) {
+                vars.map {
+                    it.key to it.value.parseCredentialValue(buildTask.buildVariable)
+                }.toMap()
+            } else vars
+        }
+        val failIfVariableInvalid = runtimeVariables["BK_CI_FAIL_IF_VARIABLE_INVALID_FLAG"]
+            ?.toBooleanStrictOrNull() == true
+        var failIfVariableInvalidCheckFlag = true
         val projectId = buildVariables.projectId
 
         ScriptEnvUtils.cleanEnv(buildId, workspace)
@@ -113,9 +132,15 @@ open class ScriptTask : ITask() {
             )
         } catch (ignore: Throwable) {
             logger.warn("Fail to run the script task", ignore)
-            if (!archiveFileIfExecFail.isNullOrBlank()) {
-                LoggerService.addErrorLine("脚本执行失败， 归档${archiveFileIfExecFail}文件")
-                val token = RepoServiceFactory.getInstance().getRepoToken(
+            if (enableArchiveFile == true && !archiveFileIfExecFail.isNullOrBlank()) {
+                LoggerService.addErrorLine(
+                    MessageUtil.getMessageByLocale(
+                        SCRIPT_EXECUTION_FAIL,
+                        AgentEnv.getLocaleLanguage(),
+                        arrayOf(archiveFileIfExecFail)
+                    )
+                )
+                val token = archiveApi.getRepoToken(
                     userId = buildVariables.variables[PIPELINE_START_USER_ID] ?: "",
                     projectId = buildVariables.projectId,
                     repoName = "pipeline",
@@ -130,15 +155,23 @@ open class ScriptTask : ITask() {
                     token = token
                 )
                 if (count == 0) {
-                    LoggerService.addErrorLine("脚本执行失败之后没有匹配到任何待归档文件")
+                    LoggerService.addErrorLine(
+                        MessageUtil.getMessageByLocale(BK_NO_FILES_TO_ARCHIVE, AgentEnv.getLocaleLanguage())
+                    )
                 }
             }
-            val errorMsg = "脚本执行失败" +
-                "\n======问题排查指引======\n" +
-                "当脚本退出码非0时，执行失败。可以从以下路径进行分析：\n" +
-                "1. 根据错误日志排查\n" +
-                "2. 在本地手动执行脚本。如果本地执行也失败，很可能是脚本逻辑问题；" +
-                "如果本地OK，排查构建环境（比如环境依赖、或者代码变更等）"
+            val errorMsg = (
+                if (ignore is TaskExecuteException) {
+                    ignore.errorMsg
+                } else ""
+                ) + MessageUtil.getMessageByLocale(
+                messageCode = "$USER_SCRIPT_TASK_FAIL",
+                language = AgentEnv.getLocaleLanguage(),
+                checkUrlDecoder = true
+            )
+
+            val userSetError = ScriptEnvUtils.getSetError(buildId, workspace)
+            checkUserSetError(userSetError)
             throw TaskExecuteException(
                 errorMsg = errorMsg,
                 errorType = ErrorType.USER,
@@ -146,8 +179,50 @@ open class ScriptTask : ITask() {
             )
         } finally {
             // 成功失败都写入全局变量
-            addEnv(ScriptEnvUtils.getEnv(buildId, workspace))
-            addEnv(ScriptEnvUtils.getContext(buildId, workspace))
+            val envs = ScriptEnvUtils.getEnv(buildId, workspace)
+            val context = ScriptEnvUtils.getContext(buildId, workspace)
+            // 读取多行输出（format_multiple_lines），合并到 context
+            val multiLineLines = ScriptEnvUtils.getMultipleLines(buildId, workspace)
+            if (multiLineLines.isNotEmpty() &&
+                (buildVariables.jobId.isNullOrBlank() || buildTask.stepId.isNullOrBlank())
+            ) {
+                LoggerService.addWarnLine(
+                    MessageUtil.getMessageByLocale(
+                        messageCode = BK_MULTILINE_OUTPUT_CONTEXT_MISSING,
+                        language = AgentEnv.getLocaleLanguage()
+                    )
+                )
+            }
+            val multiLineContext = decodeMultipleLines(
+                lines = multiLineLines,
+                jobId = buildVariables.jobId,
+                stepId = buildTask.stepId,
+                onInvalidKey = { key ->
+                    LoggerService.addWarnLine(
+                        MessageUtil.getMessageByLocale(
+                            messageCode = BK_MULTILINE_OUTPUT_KEY_INVALID,
+                            language = AgentEnv.getLocaleLanguage(),
+                            params = arrayOf(key)
+                        )
+                    )
+                },
+                onInvalidLine = { line ->
+                    LoggerService.addWarnLine(
+                        MessageUtil.getMessageByLocale(
+                            messageCode = BK_MULTILINE_OUTPUT_LINE_INVALID,
+                            language = AgentEnv.getLocaleLanguage(),
+                            params = arrayOf(line)
+                        )
+                    )
+                }
+            )
+            val envsCheck = failIfVariableInvalidCheck(failIfVariableInvalid, envs)
+            val contextCheck = failIfVariableInvalidCheck(failIfVariableInvalid, context)
+            val multiLineCheck = failIfVariableInvalidCheck(failIfVariableInvalid, multiLineContext)
+            failIfVariableInvalidCheckFlag = envsCheck && contextCheck && multiLineCheck
+            addEnv(envs)
+            addEnv(context)
+            addEnv(multiLineContext)
 
             // 增加操作系统类型的输出
             buildVariables.jobId?.let { addEnv(mapOf("jobs.$it.os" to AgentEnv.getOS().name)) }
@@ -158,6 +233,64 @@ open class ScriptTask : ITask() {
             // 清理所有执行的中间输出文件
             ScriptEnvUtils.cleanWhenEnd(buildId, workspace)
         }
+
+        if (!failIfVariableInvalidCheckFlag) {
+            throw TaskExecuteException(
+                errorMsg = "[Finish task] status: false, errorType: ${ErrorType.USER.num}, " +
+                    "errorCode: ${ErrorCode.USER_INPUT_INVAILD}, message: variable length is illegal.",
+                errorType = ErrorType.USER,
+                errorCode = ErrorCode.USER_INPUT_INVAILD
+            )
+        }
+    }
+
+    private fun checkUserSetError(errors: Map<String, String>) {
+        var error: TaskExecuteException? = null
+        errors.forEach { (key, value) ->
+            if (!key.startsWith("8") ||
+                key.length != 6 ||
+                key.toIntOrNull() == null
+            ) {
+                LoggerService.addWarnLine(
+                    MessageUtil.getMessageByLocale(
+                        messageCode = BK_USER_SET_ERROR_FAILED,
+                        language = AgentEnv.getLocaleLanguage(),
+                        params = arrayOf(key)
+                    )
+                )
+                return@forEach
+            }
+            error = TaskExecuteException(
+                errorMsg = value,
+                errorType = ErrorType.USER,
+                errorCode = key.toInt()
+            )
+        }
+        if (error != null) {
+            throw error!!
+        }
+    }
+
+    private fun failIfVariableInvalidCheck(
+        failIfVariableInvalid: Boolean,
+        it: Map<String, String>
+    ): Boolean {
+        var res = true
+        if (failIfVariableInvalid) {
+            it.forEach { (key, value) ->
+                if (value.length > PARAM_MAX_LENGTH) {
+                    LoggerService.addErrorLine(
+                        MessageUtil.getMessageByLocale(
+                            messageCode = BK_VARIABLE_PARAM_MAX_LENGTH,
+                            language = AgentEnv.getLocaleLanguage(),
+                            params = arrayOf(key, PARAM_MAX_LENGTH.toString(), value.length.toString())
+                        )
+                    )
+                    res = false
+                }
+            }
+        }
+        return res
     }
 
     open fun takeBuildEnvs(
@@ -198,5 +331,48 @@ open class ScriptTask : ITask() {
 
     companion object {
         private val logger = LoggerFactory.getLogger(ScriptTask::class.java)
+
+        /**
+         * 解码 format_multiple_lines 写入的多行输出内容
+         * 格式: ::set-output name=KEY::VALUE (VALUE 中换行/回车/百分号经 URL 编码)
+         * 变量名不合法或缺少 :: 分隔符的行通过 onInvalidKey 回调，缺少输出前缀的行通过 onInvalidLine 回调
+         * （回调入参均截断至 100 字符）
+         */
+        fun decodeMultipleLines(
+            lines: List<String>,
+            jobId: String?,
+            stepId: String?,
+            onInvalidKey: ((String) -> Unit)? = null,
+            onInvalidLine: ((String) -> Unit)? = null
+        ): Map<String, String> {
+            if (lines.isEmpty() || jobId.isNullOrBlank() || stepId.isNullOrBlank()) return emptyMap()
+            val prefixOutput = "::set-output name="
+            val result = mutableMapOf<String, String>()
+            for (line in lines) {
+                if (!line.startsWith(prefixOutput)) {
+                    onInvalidLine?.invoke(line.take(100))
+                    continue
+                }
+                val value = line.removePrefix(prefixOutput)
+                val firstColonIndex = value.indexOf("::")
+                val key = if (firstColonIndex >= 0) value.substring(0, firstColonIndex) else value
+                if (firstColonIndex < 0 || key.isBlank() || !key.matches(ScriptEnvUtils.varNameRegex)) {
+                    onInvalidKey?.invoke(key.take(100))
+                    continue
+                }
+                /*
+                 * 解码顺序必须与编码逆序：
+                 * 编码: % → %25(先)  \n → %0A  \r → %0D(后)
+                 * 解码: %0D → \r(先)  %0A → \n  %25 → %(后)
+                 * %25 必须最后还原，否则 %25 后面的 "0A" 会拼出假的 %0A 导致数据损坏
+                 */
+                val outputValue = value.substring(firstColonIndex + 2)
+                    .replace("%0D", "\r")
+                    .replace("%0A", "\n")
+                    .replace("%25", "%")
+                result["jobs.$jobId.steps.$stepId.outputs.$key"] = outputValue
+            }
+            return result
+        }
     }
 }

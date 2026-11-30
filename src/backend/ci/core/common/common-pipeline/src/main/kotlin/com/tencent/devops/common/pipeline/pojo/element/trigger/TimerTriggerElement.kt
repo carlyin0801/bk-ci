@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -31,33 +31,58 @@ import com.cronutils.mapper.CronMapper
 import com.cronutils.model.CronType
 import com.cronutils.model.definition.CronDefinitionBuilder
 import com.cronutils.parser.CronParser
+import com.fasterxml.jackson.core.type.TypeReference
+import com.tencent.devops.common.api.enums.TriggerRepositoryType
 import com.tencent.devops.common.api.util.EnvUtils
+import com.tencent.devops.common.api.util.JsonUtil
 import com.tencent.devops.common.pipeline.enums.StartType
 import com.tencent.devops.common.pipeline.pojo.element.Element
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import com.tencent.devops.common.pipeline.pojo.element.trigger.enums.TimerNodeType
+import io.swagger.v3.oas.annotations.media.Schema
+import org.slf4j.LoggerFactory
 
-@ApiModel("定时触发")
+@Schema(title = "定时触发")
 data class TimerTriggerElement(
-    @ApiModelProperty("任务名称", required = true)
+    @get:Schema(title = "任务名称", required = true)
     override val name: String = "定时触发",
-    @ApiModelProperty("id", required = false)
+    @get:Schema(title = "id", required = false)
     override var id: String? = null,
-    @ApiModelProperty("状态", required = false)
+    @get:Schema(title = "状态", required = false)
     override var status: String? = null,
+    @get:Schema(title = "插件版本", required = false)
+    override var version: String = "1.*",
+    @get:Schema(title = "插件用户ID", required = false)
+    override var stepId: String? = null,
     // express是老的接口数据， 后面要废弃掉
-    @ApiModelProperty("定时表达式", required = false)
+    @get:Schema(title = "定时表达式", required = false)
     @Deprecated(message = "@see advanceExpression")
     val expression: String? = null,
-    @ApiModelProperty("改进后的表达式", required = false)
+    @get:Schema(title = "改进后的表达式", required = false)
     val newExpression: List<String>? = null,
-    @ApiModelProperty("高级定时表达式", required = false)
+    @get:Schema(title = "高级定时表达式", required = false)
     val advanceExpression: List<String>? = null,
-    @ApiModelProperty("源代码未更新则不触发构建", required = false)
-    val noScm: Boolean? = false
+    @get:Schema(title = "源代码未更新则不触发构建", required = false)
+    val noScm: Boolean? = false,
+    @get:Schema(title = "指定代码库分支", required = false)
+    val branches: List<String>? = null,
+    @get:Schema(title = "yaml-branch，非默认分支按该分支 YAML 执行", required = false)
+    val yamlBranch: String? = null,
+    @get:Schema(title = "代码库类型", required = false)
+    val repositoryType: TriggerRepositoryType? = null,
+    @get:Schema(title = "代码库HashId", required = false)
+    val repoHashId: String? = null,
+    @get:Schema(title = "指定代码库别名", required = false)
+    val repoName: String? = null,
+    @get:Schema(title = "定时启动参数,格式: [{key:'id',value:1},{key:'name',value:'xxx'}]", required = false)
+    val startParams: String? = null,
+    @get:Schema(title = "启动节点类型（仅创作流通道使用）", required = false)
+    val nodeType: TimerNodeType? = null,
+    @get:Schema(title = "启动节点 agentHashId 列表（仅当 nodeType=NODE_LIST 时生效）", required = false)
+    val nodes: List<String>? = null
 ) : Element(name, id, status) {
     companion object {
         const val classType = "timerTrigger"
+        val logger = LoggerFactory.getLogger(TimerTriggerElement::class.java)
     }
 
     override fun getClassType() = classType
@@ -79,6 +104,7 @@ data class TimerTriggerElement(
         }
     }
 
+    @SuppressWarnings("NestedBlockDepth")
     fun convertExpressions(params: Map<String, String>): Set<String> {
         return if (isOldExpress()) {
             if (expression != null) {
@@ -95,7 +121,11 @@ data class TimerTriggerElement(
             }
             if (advanceExpression != null && advanceExpression.isNotEmpty()) {
                 advanceExpression.forEach { expression ->
-                    expressions.add(convertExpression(EnvUtils.parseEnv(command = expression, data = params)))
+                    EnvUtils.parseEnv(command = expression, data = params)
+                        .split("\n")
+                        .forEach { expr ->
+                            expressions.add(convertExpression(expr))
+                        }
                 }
             }
             expressions
@@ -120,5 +150,38 @@ data class TimerTriggerElement(
         } else {
             super.findFirstTaskIdByStartType(startType)
         }
+    }
+
+    fun enableRepoConfig(): Boolean {
+        return repositoryType == TriggerRepositoryType.SELF ||
+                repositoryType == TriggerRepositoryType.ID && !repoHashId.isNullOrBlank() ||
+                repositoryType == TriggerRepositoryType.NAME && !repoName.isNullOrBlank()
+    }
+
+    /**
+     * 启动参数
+     */
+    fun convertStartParams() = if (startParams.isNullOrBlank()) {
+        null
+    } else {
+        try {
+            JsonUtil.to(startParams, object : TypeReference<List<Map<String, Any>>>() {})
+        } catch (ignored: Exception) {
+            // 跳过，存在异常启动参数
+            logger.warn("startParams is not a valid json, skip it: $startParams")
+            listOf()
+        }.filter { it.containsKey("key") }
+                .associate { it["key"].toString() to convertStartParamValue(it["value"]) }
+    }
+
+    /**
+     * 转换启动参数值
+     * 复选框等多选类型的值会存成数组(如 [1])，需转为逗号分隔字符串(如 "1")，
+     * 避免直接 toString 得到 "[1]"
+     */
+    private fun convertStartParamValue(value: Any?): String = when (value) {
+        null -> ""
+        is Collection<*> -> value.joinToString(",") { it?.toString() ?: "" }
+        else -> value.toString()
     }
 }

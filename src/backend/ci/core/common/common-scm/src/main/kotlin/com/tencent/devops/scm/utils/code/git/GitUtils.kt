@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,8 +27,13 @@
 
 package com.tencent.devops.scm.utils.code.git
 
+import com.tencent.devops.common.api.constant.CommonMessageCode.CALL_REPO_ERROR
+import com.tencent.devops.common.api.constant.CommonMessageCode.GIT_INVALID_PRIVATE_KEY
+import com.tencent.devops.common.api.constant.CommonMessageCode.GIT_LOGIN_FAIL
+import com.tencent.devops.common.api.constant.CommonMessageCode.GIT_SERCRT_WRONG
 import com.tencent.devops.common.api.enums.ScmType
 import com.tencent.devops.scm.exception.ScmException
+import org.slf4j.LoggerFactory
 import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -38,21 +43,38 @@ object GitUtils {
     // 工蜂pre-push虚拟分支
     private const val PRE_PUSH_BRANCH_NAME_PREFIX = "refs/for/"
 
+    private val logger = LoggerFactory.getLogger(GitUtils::class.java)
+
+    private val GIT_URL_REGEX_LIST = listOf(
+        Regex("git@([-.a-z0-9A-Z]+):([0-9]+/)?(.*)\\.git"),
+        Regex("http[s]?://([-.a-z0-9A-Z]+)(:[0-9]+)?/(.*)\\.git"),
+        Regex("http[s]?://([-.a-z0-9A-Z]+)(:[0-9]+)?/(.*)")
+    )
+
     fun urlDecode(s: String): String = URLDecoder.decode(s, "UTF-8")
 
     fun urlEncode(s: String): String = URLEncoder.encode(s, "UTF-8")
+
+    /**
+     * 编码url路径片段,空格编码为%20而不是+
+     */
+    fun urlEncodePathSegment(s: String): String = urlEncode(s).replace("+", "%20")
+
+    /**
+     * 按"/"分段编码url路径,保留路径分隔符
+     */
+    fun urlEncodePath(path: String): String = path.split("/").joinToString("/") { urlEncodePathSegment(it) }
 
     fun getProjectName(gitUrl: String) = getDomainAndRepoName(gitUrl).second
 
     fun getDomainAndRepoName(gitUrl: String): Pair<String/*domain*/, String/*repoName*/> {
         // 兼容http存在端口的情況 http://gitlab.xx:8888/xx.git
-        val groups = Regex("git@([-.a-z0-9A-Z]+):([0-9]+/)?(.*).git").find(gitUrl)?.groups
-            ?: Regex("http[s]?://([-.a-z0-9A-Z]+)(:[0-9]+)?/(.*).git").find(gitUrl)?.groups
-            ?: Regex("http[s]?://([-.a-z0-9A-Z]+)(:[0-9]+)?/(.*)").find(gitUrl)?.groups
-            ?: throw ScmException("Invalid git url $gitUrl", ScmType.CODE_GIT.name)
+        // [.git] 后缀小数点需转义, 否则会匹配失败
+        val groups = GIT_URL_REGEX_LIST.firstNotNullOfOrNull { regex -> regex.find(gitUrl)?.groups }
+            ?: throw ScmException("Git error, invalid field [http_url]:$gitUrl", ScmType.CODE_GIT.name)
 
         if (groups.size < 3) {
-            throw ScmException("Invalid git url $gitUrl", ScmType.CODE_GIT.name)
+            throw ScmException("Git error, invalid field [http_url]:$gitUrl", ScmType.CODE_GIT.name)
         }
 
         if (gitUrl.startsWith("http")) {
@@ -132,5 +154,92 @@ object GitUtils {
         } else {
             commitId.substring(0, 8)
         }
+    }
+
+    /**
+     * 校验代码库url
+     */
+    fun diffRepoUrl(
+        sourceRepoUrl: String,
+        targetRepoUrl: String
+    ): Boolean {
+        val sourceRepoInfo = GitUtils.getDomainAndRepoName(sourceRepoUrl)
+        val targetRepoInfo = GitUtils.getDomainAndRepoName(targetRepoUrl)
+        return sourceRepoInfo.first != targetRepoInfo.first ||
+                sourceRepoInfo.second != targetRepoInfo.second
+    }
+
+    /**
+     * 匹配异常状态码
+     */
+    fun matchExceptionCode(message: String) = when {
+        Regex("Git repository not found").containsMatchIn(message) -> GIT_SERCRT_WRONG
+        Regex("invalid privatekey").containsMatchIn(message) -> GIT_INVALID_PRIVATE_KEY
+        Regex("connection failed").containsMatchIn(message) ||
+                Regex("connection is closed by foreign host").containsMatchIn(message) -> CALL_REPO_ERROR
+        Regex("not authorized").containsMatchIn(message) -> GIT_LOGIN_FAIL
+        else -> null
+    }
+
+    fun getHttpUrl(sshUrl: String) = when {
+        sshUrl.startsWith("http://") || sshUrl.startsWith("https://") -> sshUrl
+        sshUrl.startsWith("git@") -> {
+            val (domain, repoName) = getDomainAndRepoName(sshUrl)
+            "https://$domain/$repoName"
+        }
+        else -> throw IllegalArgumentException("Unknown code repository URL")
+    }
+
+    /**
+     * 判断是否需要过滤当前提交信息
+     * @param message 提交信息原文
+     * @param prefixes 需过滤的前缀
+     * @param keywords 需过滤的关键词
+     * @return true：需要过滤该提交；false：保留该提交
+     */
+    fun isFilterCommitMessage(message: String?, prefixes: String?, keywords: String?): Boolean {
+        val trimmedMessage = message?.takeIf { it.isNotBlank() }?.trimStart() ?: return false
+        val prefixList = prefixes
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?: emptyList()
+
+        val keywordList = keywords
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?: emptyList()
+        // 判断是否匹配前缀
+        val matchesPrefix = prefixList.any { trimmedMessage.startsWith(it, ignoreCase = true) }
+
+        // 判断是否匹配关键词
+        val containsKeyword = keywordList.any { trimmedMessage.contains(it, ignoreCase = true) }
+
+        return matchesPrefix || containsKeyword
+    }
+
+    /**
+     * 获取仓库名称, 如果获取失败，返回原始字符串
+     */
+    fun tryGetRepoName(url: String?) = if (isValidGitUrl(url)) {
+        try {
+            getDomainAndRepoName(url!!).second
+        } catch (ignored: Exception) {
+            logger.warn("failed to get domain and repo name: $url, use source string", ignored)
+            url
+        }
+    } else {
+        url
+    }
+
+    /**
+     * 判断字符串是否为有效的git仓库地址
+     * @param url 待验证的字符串
+     */
+    fun isValidGitUrl(url: String?) = if (url.isNullOrBlank()) {
+        false
+    } else {
+        GIT_URL_REGEX_LIST.any { regex -> regex.matches(url) }
     }
 }

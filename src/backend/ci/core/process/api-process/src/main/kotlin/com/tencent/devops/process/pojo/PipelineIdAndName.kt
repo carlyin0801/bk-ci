@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,13 +27,15 @@
 
 package com.tencent.devops.process.pojo
 
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import com.tencent.devops.common.pipeline.enums.ChannelCode
+import io.swagger.v3.oas.annotations.media.Schema
 
-@ApiModel("流水线名称与Id")
+@Schema(title = "流水线名称与Id")
 data class PipelineIdAndName(
-    @ApiModelProperty("流水线Id")
+    @get:Schema(title = "流水线Id")
     val pipelineId: String,
-    @ApiModelProperty("流水线名称")
-    val pipelineName: String
+    @get:Schema(title = "流水线名称")
+    val pipelineName: String,
+    @get:Schema(title = "流水线的来源渠道")
+    val channelCode: ChannelCode? = null
 )

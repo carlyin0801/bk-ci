@@ -2,7 +2,7 @@
 * Tencent is pleased to support the open source community by making
 * 蓝鲸智云PaaS平台社区版 (BlueKing PaaS Community Edition) available.
 *
-* Copyright (C) 2021 THL A29 Limited, a Tencent company.  All rights reserved.
+* Copyright (C) 2021 Tencent.  All rights reserved.
 *
 * 蓝鲸智云PaaS平台社区版 (BlueKing PaaS Community Edition) is licensed under the MIT License.
 *
@@ -140,7 +140,6 @@ export default defineComponent({
       activeOperation(operation, version, () => {
         switch (operation.id) {
           case OperateName.DELETE:
-            debugger;
             versionList.value = versionList.value.filter(v => v.name !== version.name);
             if (routeParams.value.version === version.name) { // 删除的是当前版本，切换到最新版本
               switchVersion(versionList.value[0]?.name);

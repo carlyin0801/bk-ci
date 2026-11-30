@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,14 +29,19 @@ package com.tencent.devops.process.service
 
 import com.tencent.bk.sdk.iam.constants.CallbackMethodEnum
 import com.tencent.bk.sdk.iam.dto.callback.request.CallbackRequestDTO
+import com.tencent.bk.sdk.iam.dto.callback.response.BaseDataResponseDTO
 import com.tencent.bk.sdk.iam.dto.callback.response.CallbackBaseResponseDTO
 import com.tencent.bk.sdk.iam.dto.callback.response.FetchInstanceInfoResponseDTO
 import com.tencent.bk.sdk.iam.dto.callback.response.InstanceInfoDTO
 import com.tencent.bk.sdk.iam.dto.callback.response.ListInstanceResponseDTO
+import com.tencent.devops.common.auth.api.AuthResourceType
 import com.tencent.devops.common.auth.api.AuthTokenApi
+import com.tencent.devops.common.auth.api.pojo.ResourceAuthorizationResponse
 import com.tencent.devops.common.auth.callback.FetchInstanceInfo
 import com.tencent.devops.common.auth.callback.ListInstanceInfo
+import com.tencent.devops.common.auth.callback.ListResourcesAuthorizationDTO
 import com.tencent.devops.common.auth.callback.SearchInstanceInfo
+import com.tencent.devops.common.pipeline.enums.ChannelCode
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
@@ -54,9 +59,9 @@ class AuthPipelineService @Autowired constructor(
         val method = callBackInfo.method
         val page = callBackInfo.page
         val projectId = callBackInfo.filter.parent?.id ?: "" // FETCH_INSTANCE_INFO场景下iam不会传parentId
-        when (method) {
+        return when (method) {
             CallbackMethodEnum.LIST_INSTANCE -> {
-                return getPipeline(
+                getPipeline(
                     projectId = projectId,
                     offset = page.offset.toInt(),
                     limit = page.limit.toInt(),
@@ -64,12 +69,14 @@ class AuthPipelineService @Autowired constructor(
                     returnPipelineId = returnPipelineId!!
                 )
             }
+
             CallbackMethodEnum.FETCH_INSTANCE_INFO -> {
                 val ids = callBackInfo.filter.idList.map { it.toString() }
-                return getPipelineInfo(ids, token, returnPipelineId!!)
+                getPipelineInfo(ids, token, returnPipelineId!!)
             }
+
             CallbackMethodEnum.SEARCH_INSTANCE -> {
-                return searchPipeline(
+                searchPipeline(
                     projectId = projectId,
                     keyword = callBackInfo.filter.keyword,
                     limit = page.limit.toInt(),
@@ -78,8 +85,16 @@ class AuthPipelineService @Autowired constructor(
                     returnPipelineId = returnPipelineId!!
                 )
             }
+            CallbackMethodEnum.LIST_RESOURCE_AUTHORIZATION -> {
+                getPipelineAuthorization(
+                    projectId = projectId,
+                    limit = page.limit.toInt(),
+                    offset = page.offset.toInt(),
+                    token = token
+                )
+            }
+            else -> null
         }
-        return null
     }
 
     private fun searchPipeline(
@@ -98,12 +113,12 @@ class AuthPipelineService @Autowired constructor(
             offset = offset
         )
         val result = SearchInstanceInfo()
-        if (pipelineInfos?.records == null) {
-            logger.info("$projectId 项目下无流水线")
+        if (pipelineInfos.records.isEmpty()) {
+            logger.info("project $projectId no pipeline")
             return result.buildSearchInstanceFailResult()
         }
         val entityInfo = mutableListOf<InstanceInfoDTO>()
-        pipelineInfos?.records?.map {
+        pipelineInfos.records.map {
             val entityId = if (returnPipelineId) {
                 it.pipelineId
             } else {
@@ -114,8 +129,45 @@ class AuthPipelineService @Autowired constructor(
             entity.displayName = it.pipelineName
             entityInfo.add(entity)
         }
-        logger.info("entityInfo $entityInfo, count ${pipelineInfos?.count}")
+        logger.info("entityInfo $entityInfo, count ${pipelineInfos.count}")
         return result.buildSearchInstanceResult(entityInfo, pipelineInfos.count)
+    }
+
+    private fun getPipelineAuthorization(
+        projectId: String,
+        offset: Int,
+        limit: Int,
+        token: String
+    ): ListResourcesAuthorizationDTO {
+        authTokenApi.checkToken(token)
+        val pipelineInfos = pipelineListFacadeService.getPipelinePage(
+            projectId = projectId,
+            channelCode = ChannelCode.getRequestChannelCode(),
+            limit = limit,
+            offset = offset
+        )
+        val data = BaseDataResponseDTO<ResourceAuthorizationResponse>()
+        val result = ListResourcesAuthorizationDTO(data)
+        if (pipelineInfos.records.isEmpty()) {
+            logger.info("$projectId There is no assembly line under the project")
+            return result.buildResourcesAuthorizationListResult()
+        }
+        val entityInfos = mutableListOf<ResourceAuthorizationResponse>()
+        pipelineInfos.records.map {
+            val entity = ResourceAuthorizationResponse(
+                projectCode = projectId,
+                resourceType = AuthResourceType.getAuthResourceTypeByChannel(AuthResourceType.PIPELINE_DEFAULT).value,
+                resourceName = it.pipelineName,
+                resourceCode = it.pipelineId,
+                handoverTime = it.updateTime,
+                handoverFrom = it.lastModifyUser
+            )
+            entityInfos.add(entity)
+        }
+        logger.info("entityInfo $entityInfos, count ${pipelineInfos.count}")
+        data.result = entityInfos
+        data.count = pipelineInfos.count
+        return result.buildResourcesAuthorizationListResult()
     }
 
     private fun getPipeline(
@@ -124,7 +176,7 @@ class AuthPipelineService @Autowired constructor(
         limit: Int,
         token: String,
         returnPipelineId: Boolean
-    ): ListInstanceResponseDTO? {
+    ): ListInstanceResponseDTO {
         authTokenApi.checkToken(token)
         val pipelineInfos = pipelineListFacadeService.getPipelinePage(
             projectId = projectId,
@@ -132,12 +184,12 @@ class AuthPipelineService @Autowired constructor(
             offset = offset
         )
         val result = ListInstanceInfo()
-        if (pipelineInfos?.records == null) {
-            logger.info("$projectId 项目下无流水线")
+        if (pipelineInfos.records.isEmpty()) {
+            logger.info("$projectId There is no assembly line under the project")
             return result.buildListInstanceFailResult()
         }
         val entityInfo = mutableListOf<InstanceInfoDTO>()
-        pipelineInfos?.records?.map {
+        pipelineInfos.records.map {
             val entityId = if (returnPipelineId) {
                 it.pipelineId
             } else {
@@ -148,15 +200,15 @@ class AuthPipelineService @Autowired constructor(
             entity.displayName = it.pipelineName
             entityInfo.add(entity)
         }
-        logger.info("entityInfo $entityInfo, count ${pipelineInfos?.count}")
+        logger.info("entityInfo $entityInfo, count ${pipelineInfos.count}")
         return result.buildListInstanceResult(entityInfo, pipelineInfos.count)
     }
 
     private fun getPipelineInfo(
-        ids: List<Any>?,
+        ids: List<String>?,
         token: String,
         returnPipelineId: Boolean
-    ): FetchInstanceInfoResponseDTO? {
+    ): FetchInstanceInfoResponseDTO {
         authTokenApi.checkToken(token)
 
         val pipelineId = ids!!.first().toString()
@@ -164,20 +216,20 @@ class AuthPipelineService @Autowired constructor(
 
         val pipelineInfos = if (idNumType) {
             // 纯数字按自增id获取
-            pipelineListFacadeService.getByAutoIds(ids.map { it.toString().toInt() })
+            pipelineListFacadeService.getByAutoIds(ids.map { it.toLong() })
         } else {
             // 非纯数字按pipelineId获取
-            pipelineListFacadeService.getByPipelineIds(pipelineIds = ids!!.toSet() as Set<String>)
+            pipelineListFacadeService.getByPipelineIds(pipelineIds = ids.toSet())
         }
         val result = FetchInstanceInfo()
 
-        if (pipelineInfos == null || pipelineInfos.isEmpty()) {
-            logger.info("$ids 未匹配到启用流水线")
+        if (pipelineInfos.isEmpty()) {
+            logger.info("$ids does not match to the enable pipeline")
             return result.buildFetchInstanceFailResult()
         }
 
         val entityInfo = mutableListOf<InstanceInfoDTO>()
-        pipelineInfos?.map {
+        pipelineInfos.map {
             val entityId = if (returnPipelineId) {
                 it.pipelineId
             } else {
@@ -194,6 +246,6 @@ class AuthPipelineService @Autowired constructor(
     }
 
     companion object {
-        val logger = LoggerFactory.getLogger(AuthPipelineService::class.java)
+        private val logger = LoggerFactory.getLogger(AuthPipelineService::class.java)
     }
 }

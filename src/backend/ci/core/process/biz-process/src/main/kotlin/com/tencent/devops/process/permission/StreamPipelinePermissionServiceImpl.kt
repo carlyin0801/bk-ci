@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -45,17 +45,22 @@ class StreamPipelinePermissionServiceImpl @Autowired constructor(
     val dslContext: DSLContext,
     val checkTokenService: ClientTokenService
 ) : PipelinePermissionService {
+
     override fun checkPipelinePermission(
         userId: String,
         projectId: String,
-        permission: AuthPermission
+        permission: AuthPermission,
+        authResourceType: AuthResourceType?
     ): Boolean {
+        val finalAuthResourceType =
+            AuthResourceType.getAuthResourceTypeByChannel(authResourceType ?: AuthResourceType.PIPELINE_DEFAULT)
+
         return client.get(ServicePermissionAuthResource::class).validateUserResourcePermission(
             userId = userId,
-            token = checkTokenService.getSystemToken(null) ?: "",
+            token = checkTokenService.getSystemToken(),
             action = permission.value,
             projectCode = projectId,
-            resourceCode = AuthResourceType.PIPELINE_DEFAULT.value
+            resourceCode = finalAuthResourceType.value
         ).data ?: false
     }
 
@@ -63,12 +68,14 @@ class StreamPipelinePermissionServiceImpl @Autowired constructor(
         userId: String,
         projectId: String,
         pipelineId: String,
-        permission: AuthPermission
+        permission: AuthPermission,
+        authResourceType: AuthResourceType?
     ): Boolean {
         return checkPipelinePermission(
             userId = userId,
             projectId = projectId,
-            permission = permission
+            permission = permission,
+            authResourceType = authResourceType
         )
     }
 
@@ -101,6 +108,17 @@ class StreamPipelinePermissionServiceImpl @Autowired constructor(
         return getProjectAllInstance(projectId)
     }
 
+    override fun filterPipelines(
+        userId: String,
+        projectId: String,
+        authPermissions: Set<AuthPermission>,
+        pipelineIds: List<String>
+    ): Map<AuthPermission, List<String>> {
+        return authPermissions.associateWith {
+            pipelineIds
+        }
+    }
+
     override fun createResource(
         userId: String,
         projectId: String,
@@ -128,7 +146,7 @@ class StreamPipelinePermissionServiceImpl @Autowired constructor(
         group: BkAuthGroup?
     ): Boolean {
         return client.get(ServiceProjectAuthResource::class).isProjectUser(
-            token = checkTokenService.getSystemToken(null)!!,
+            token = checkTokenService.getSystemToken(),
             userId = userId,
             projectCode = projectId
         ).data ?: false
@@ -136,11 +154,13 @@ class StreamPipelinePermissionServiceImpl @Autowired constructor(
 
     override fun checkProjectManager(userId: String, projectId: String): Boolean {
         return client.get(ServiceProjectAuthResource::class).checkProjectManager(
-            token = checkTokenService.getSystemToken(null)!!,
+            token = checkTokenService.getSystemToken(),
             userId = userId,
             projectCode = projectId
         ).data ?: false
     }
+
+    override fun isControlPipelineListPermission(projectId: String) = false
 
     private fun getProjectAllInstance(projectId: String): List<String> {
         return pipelineInfoDao.searchByProject(dslContext, projectId)?.map { it.pipelineId } ?: emptyList()

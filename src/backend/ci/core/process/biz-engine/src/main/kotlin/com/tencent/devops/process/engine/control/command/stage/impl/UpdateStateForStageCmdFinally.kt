@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,11 +27,18 @@
 
 package com.tencent.devops.process.engine.control.command.stage.impl
 
+import com.fasterxml.jackson.core.type.TypeReference
+import com.tencent.devops.common.api.util.JsonUtil
+import com.tencent.devops.common.api.util.timestamp
 import com.tencent.devops.common.event.dispatcher.pipeline.PipelineEventDispatcher
 import com.tencent.devops.common.event.enums.ActionType
+import com.tencent.devops.common.event.enums.PipelineBuildStatusBroadCastEventType
 import com.tencent.devops.common.event.pojo.pipeline.PipelineBuildStatusBroadCastEvent
 import com.tencent.devops.common.log.utils.BuildLogPrinter
+import com.tencent.devops.common.pipeline.container.Stage
 import com.tencent.devops.common.pipeline.enums.BuildStatus
+import com.tencent.devops.common.pipeline.pojo.time.BuildRecordTimeCost
+import com.tencent.devops.process.engine.common.BS_CANCEL_BUILD_SOURCE
 import com.tencent.devops.process.engine.common.BS_QUALITY_ABORT_STAGE
 import com.tencent.devops.process.engine.common.BS_QUALITY_PASS_STAGE
 import com.tencent.devops.process.engine.common.BS_STAGE_CANCELED_END_SOURCE
@@ -46,20 +53,21 @@ import com.tencent.devops.process.engine.pojo.event.PipelineBuildStageEvent
 import com.tencent.devops.process.engine.service.PipelineContainerService
 import com.tencent.devops.process.engine.service.PipelineRuntimeService
 import com.tencent.devops.process.engine.service.PipelineStageService
-import com.tencent.devops.process.engine.service.detail.StageBuildDetailService
+import com.tencent.devops.process.engine.service.record.StageBuildRecordService
+import java.time.LocalDateTime
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
-import java.time.LocalDateTime
 
 /**
  * 每一个Stage结束后续命令处理
  */
 @Service
+@Suppress("LongParameterList", "TooManyFunctions")
 class UpdateStateForStageCmdFinally(
     private val pipelineStageService: PipelineStageService,
     private val pipelineRuntimeService: PipelineRuntimeService,
     private val pipelineContainerService: PipelineContainerService,
-    private val stageBuildDetailService: StageBuildDetailService,
+    private val stageBuildRecordService: StageBuildRecordService,
     private val pipelineEventDispatcher: PipelineEventDispatcher,
     private val buildLogPrinter: BuildLogPrinter,
     private val dispatchQueueControl: DispatchQueueControl
@@ -81,34 +89,65 @@ class UpdateStateForStageCmdFinally(
         // #3138 stage cancel 不在此处理 更新状态&模型 @see PipelineStageService.cancelStage
         // #4732 stage 准入准出的质量红线失败时不需要刷新当前 stage 的状态
         if (event.source != BS_STAGE_CANCELED_END_SOURCE &&
-            commandContext.buildStatus != BuildStatus.QUALITY_CHECK_FAIL) {
+            commandContext.buildStatus != BuildStatus.QUALITY_CHECK_FAIL
+        ) {
             updateStageStatus(commandContext = commandContext)
         }
 
         // Stage 暂停或者 插件暂停
         if (commandContext.buildStatus == BuildStatus.STAGE_SUCCESS) {
-            if (event.source != BS_STAGE_CANCELED_END_SOURCE) { // 不是 stage cancel，暂停
-                pipelineStageService.pauseStage(stage)
+            if (event.source != BS_STAGE_CANCELED_END_SOURCE && event.source != BS_CANCEL_BUILD_SOURCE) {
+                // 不是 stage cancel 或取消构建，则进行暂停逻辑
+                pipelineStageService.pauseStage(stage, commandContext.debug)
             } else {
                 nextOrFinish(event, stage, commandContext, false)
-                sendStageEndCallBack(stage, event)
+                sendStageEndCallBack(commandContext)
             }
         } else if (commandContext.buildStatus.isFinish()) { // 当前Stage结束
             if (commandContext.buildStatus == BuildStatus.SKIP) { // 跳过
                 pipelineStageService.skipStage(userId = event.userId, buildStage = stage)
             } else if (commandContext.buildStatus == BuildStatus.QUALITY_CHECK_FAIL) {
-                pipelineStageService.refreshCheckStageStatus(userId = event.userId, buildStage = stage)
+                pipelineStageService.refreshCheckStageStatus(userId = event.userId, buildStage = stage, inOrOut = false)
             }
             nextOrFinish(event, stage, commandContext, commandContext.buildStatus.isSuccess())
-            sendStageEndCallBack(stage, event)
+            sendStageEndCallBack(commandContext)
         }
     }
 
-    private fun sendStageEndCallBack(stage: PipelineBuildStage, event: PipelineBuildStageEvent) {
+    private fun sendStageEndCallBack(commandContext: StageContext) {
+        val event = commandContext.event
+        val stage = commandContext.stage
+        val record = stageBuildRecordService.getRecord(
+            transactionContext = null, projectId = stage.projectId, pipelineId = stage.pipelineId,
+            buildId = stage.buildId, stageId = stage.stageId, executeCount = stage.executeCount
+        ) ?: return
+        val timeCost = JsonUtil.anyToOrNull(
+            record.stageVar[Stage::timeCost.name],
+            object : TypeReference<BuildRecordTimeCost>() {})
+
         pipelineEventDispatcher.dispatch(
+            // stage 结束
             PipelineBuildStatusBroadCastEvent(
                 source = "UpdateStateForStageCmdFinally", projectId = stage.projectId, pipelineId = stage.pipelineId,
-                userId = event.userId, buildId = stage.buildId, stageId = stage.stageId, actionType = ActionType.END
+                userId = event.userId, buildId = stage.buildId, stageId = stage.stageId, actionType = ActionType.END,
+                buildStatus = commandContext.buildStatus.name, executeCount = stage.executeCount,
+                type = PipelineBuildStatusBroadCastEventType.BUILD_STAGE_END,
+                labels = mapOf(
+                    PipelineBuildStatusBroadCastEvent.Labels::startTime.name to
+                        record.startTime?.timestamp(),
+                    PipelineBuildStatusBroadCastEvent.Labels::duration.name to
+                        timeCost?.totalCost,
+                    PipelineBuildStatusBroadCastEvent.Labels::executeDuration.name to
+                        timeCost?.executeCost,
+                    PipelineBuildStatusBroadCastEvent.Labels::systemDuration.name to
+                        timeCost?.systemCost,
+                    PipelineBuildStatusBroadCastEvent.Labels::queueDuration.name to
+                        timeCost?.queueCost,
+                    PipelineBuildStatusBroadCastEvent.Labels::reviewDuration.name to
+                        timeCost?.waitCost,
+                    PipelineBuildStatusBroadCastEvent.Labels::stageSeq.name to
+                        stage.seq
+                )
             )
         )
     }
@@ -138,12 +177,30 @@ class UpdateStateForStageCmdFinally(
             nextStage = pipelineStageService.getLastStage(projectId = event.projectId, buildId = event.buildId)
             if (nextStage == null || nextStage.seq == stage.seq || nextStage.controlOption?.finally != true) {
 
-                LOG.info("ENGINE|${stage.buildId}|${event.source}|END_STAGE|${stage.stageId}|" +
-                    "${commandContext.buildStatus}|${commandContext.latestSummary}")
+                LOG.info(
+                    "ENGINE|${stage.buildId}|${event.source}|END_STAGE|${stage.stageId}|" +
+                        "${commandContext.buildStatus}|${commandContext.latestSummary}"
+                )
 
                 return finishBuild(commandContext = commandContext)
             }
-            event.actionType = ActionType.START // final 需要执行
+            if (nextStage.controlOption?.finally == true) {
+                val pendingStages = pipelineStageService.getPendingStages(event.projectId, event.buildId)
+                    .filter { it.stageId != nextStage.stageId }
+                pendingStages.forEach { pendingStage ->
+                    pendingStage.status = BuildStatus.UNEXEC
+                    stageBuildRecordService.updateStageStatus(
+                        projectId = pendingStage.projectId,
+                        pipelineId = pendingStage.pipelineId,
+                        buildId = pendingStage.buildId,
+                        stageId = pendingStage.stageId,
+                        executeCount = pendingStage.executeCount,
+                        buildStatus = BuildStatus.UNEXEC
+                    )
+                }
+                pipelineStageService.batchUpdate(transactionContext = null, stageList = pendingStages)
+                event.actionType = ActionType.START // final 需要执行
+            }
         } else {
             nextStage = pipelineStageService.getNextStage(
                 projectId = event.projectId,
@@ -153,16 +210,20 @@ class UpdateStateForStageCmdFinally(
         }
 
         if (nextStage != null) {
-            LOG.info("ENGINE|${event.buildId}|${event.source}|NEXT_STAGE|${event.stageId}|gotoFinal=$gotoFinal|" +
-                "next_s(${nextStage.stageId})|e=${stage.executeCount}|summary=${commandContext.latestSummary}")
+            LOG.info(
+                "ENGINE|${event.buildId}|${event.source}|NEXT_STAGE|${event.stageId}|gotoFinal=$gotoFinal|" +
+                    "next_s(${nextStage.stageId})|e=${stage.executeCount}|summary=${commandContext.latestSummary}"
+            )
             event.sendNextStage(source = "From_s(${stage.stageId})", stageId = nextStage.stageId)
         } else {
 
             // 正常完成构建
             finishBuild(commandContext = commandContext)
 
-            LOG.info("ENGINE|${stage.buildId}|${event.source}|STAGE_FINALLY|${stage.stageId}|" +
-                "${commandContext.buildStatus}|${commandContext.latestSummary}")
+            LOG.info(
+                "ENGINE|${stage.buildId}|${event.source}|STAGE_FINALLY|${stage.stageId}|" +
+                    "${commandContext.buildStatus}|${commandContext.latestSummary}"
+            )
         }
     }
 
@@ -175,7 +236,8 @@ class UpdateStateForStageCmdFinally(
         // #5246 只在stage运行成功（不包括被跳过）并配置了红线规则时做准出判断
         if (stage.checkOut?.ruleIds?.isNotEmpty() != true ||
             !commandContext.buildStatus.isSuccess() ||
-            commandContext.buildStatus == BuildStatus.SKIP) {
+            commandContext.buildStatus == BuildStatus.SKIP
+        ) {
             return false
         }
 
@@ -184,9 +246,11 @@ class UpdateStateForStageCmdFinally(
             event.source == BS_QUALITY_PASS_STAGE -> {
                 qualityCheckOutPass(commandContext)
             }
+
             event.source == BS_QUALITY_ABORT_STAGE || event.actionType.isEnd() -> {
                 qualityCheckOutFailed(commandContext)
             }
+
             else -> {
                 val checkStatus = pipelineStageService.checkStageQuality(
                     event = event,
@@ -198,11 +262,13 @@ class UpdateStateForStageCmdFinally(
                     BuildStatus.QUALITY_CHECK_PASS -> {
                         qualityCheckOutPass(commandContext)
                     }
+
                     BuildStatus.QUALITY_CHECK_WAIT -> {
                         // #5246 如果设置了把关人则卡在运行状态等待审核
                         qualityCheckOutNeedReview(commandContext)
                         needBreak = true
                     }
+
                     else -> {
                         qualityCheckOutFailed(commandContext)
                     }
@@ -215,13 +281,16 @@ class UpdateStateForStageCmdFinally(
     private fun qualityCheckOutNeedReview(
         commandContext: StageContext
     ) {
-        LOG.info("ENGINE|${commandContext.event.buildId}|${commandContext.event.source}" +
-            "|STAGE_QUALITY_CHECK_OUT_REVIEWING|${commandContext.event.stageId}")
+        LOG.info(
+            "ENGINE|${commandContext.event.buildId}|${commandContext.event.source}" +
+                "|STAGE_QUALITY_CHECK_OUT_REVIEWING|${commandContext.event.stageId}"
+        )
         commandContext.stage.checkOut?.status = BuildStatus.QUALITY_CHECK_WAIT.name
         commandContext.latestSummary = "s(${commandContext.stage.stageId}) need reviewing with QUALITY_CHECK_OUT"
         pipelineStageService.refreshCheckStageStatus(
             userId = commandContext.event.userId,
-            buildStage = commandContext.stage
+            buildStage = commandContext.stage,
+            inOrOut = false
         )
     }
 
@@ -231,18 +300,22 @@ class UpdateStateForStageCmdFinally(
         commandContext.latestSummary = "s(${commandContext.stage.stageId}) failed with QUALITY_CHECK_OUT"
         pipelineStageService.refreshCheckStageStatus(
             userId = commandContext.event.userId,
-            buildStage = commandContext.stage
+            buildStage = commandContext.stage,
+            inOrOut = false
         )
     }
 
     private fun qualityCheckOutPass(commandContext: StageContext) {
-        LOG.info("ENGINE|${commandContext.event.buildId}|${commandContext.event.source}" +
-            "|STAGE_QUALITY_CHECK_OUT_PASSED|${commandContext.event.stageId}")
+        LOG.info(
+            "ENGINE|${commandContext.event.buildId}|${commandContext.event.source}" +
+                "|STAGE_QUALITY_CHECK_OUT_PASSED|${commandContext.event.stageId}"
+        )
         commandContext.stage.checkOut?.status = BuildStatus.QUALITY_CHECK_PASS.name
         commandContext.latestSummary = "s(${commandContext.stage.stageId}) passed with QUALITY_CHECK_OUT"
         pipelineStageService.refreshCheckStageStatus(
             userId = commandContext.event.userId,
-            buildStage = commandContext.stage
+            buildStage = commandContext.stage,
+            inOrOut = false
         )
     }
 
@@ -273,8 +346,9 @@ class UpdateStateForStageCmdFinally(
             if (commandContext.fastKill || commandContext.buildStatus.isFailure()) {
                 commandContext.buildStatus = BuildStatus.FAILED
             }
-            val allStageStatus = stageBuildDetailService.updateStageStatus(
-                projectId = event.projectId, buildId = event.buildId, stageId = event.stageId,
+            val allStageStatus = stageBuildRecordService.updateStageStatus(
+                projectId = event.projectId, pipelineId = event.pipelineId, buildId = event.buildId,
+                stageId = event.stageId, executeCount = commandContext.executeCount,
                 buildStatus = commandContext.buildStatus
             )
             pipelineRuntimeService.updateBuildHistoryStageState(
@@ -310,9 +384,11 @@ class UpdateStateForStageCmdFinally(
                     buildLogPrinter.addYellowLine(
                         buildId = c.buildId,
                         tag = VMUtils.genStartVMTaskId(c.containerId),
-                        jobId = c.containerHashId,
+                        containerHashId = c.containerHashId,
                         executeCount = c.executeCount,
-                        message = "job(${c.containerId}) stop by fast kill"
+                        message = "job(${c.containerId}) stop by fast kill",
+                        jobId = null,
+                        stepId = VMUtils.genStartVMTaskId(c.containerId)
                     )
                 }
             }
@@ -339,7 +415,8 @@ class UpdateStateForStageCmdFinally(
                     // #3138 如果上游流水线STAGE成功，则继承
                     commandContext.buildStatus = BuildStatus.STAGE_SUCCESS
                 } else if (commandContext.previousStageStatus?.isFailure() == true ||
-                    commandContext.previousStageStatus?.isCancel() == true) {
+                    commandContext.previousStageStatus?.isCancel() == true
+                ) {
                     // #3138 如果上游流水线失败/取消，则流水线最终状态为失败/取消， 否则为finallyStage的状态
                     commandContext.buildStatus = commandContext.previousStageStatus!!
                     commandContext.latestSummary += "|previousStageStatus=${commandContext.buildStatus}"

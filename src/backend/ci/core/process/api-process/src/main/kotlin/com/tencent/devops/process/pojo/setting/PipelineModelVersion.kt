@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,19 +27,21 @@
 
 package com.tencent.devops.process.pojo.setting
 
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import com.tencent.devops.common.pipeline.enums.ChannelCode
+import io.swagger.v3.oas.annotations.media.Schema
 
-@ApiModel("流水线模型版本")
+@Schema(title = "流水线模型版本")
 data class PipelineModelVersion(
-    @ApiModelProperty("项目ID", required = true)
+    @get:Schema(title = "项目ID", required = true)
     val projectId: String,
-    @ApiModelProperty("流水线ID", required = true)
+    @get:Schema(title = "流水线ID", required = true)
     val pipelineId: String,
-    @ApiModelProperty("流水线创建人", required = true)
+    @get:Schema(title = "流水线创建人", required = true)
     val creator: String,
-    @ApiModelProperty("流水线模型", required = true)
+    @get:Schema(title = "流水线模型", required = true)
     val model: String,
-    @ApiModelProperty("流水线模型版本", required = false)
+    @get:Schema(title = "流水线渠道", required = true)
+    val channelCode: ChannelCode = ChannelCode.getRequestChannelCode(),
+    @get:Schema(title = "流水线模型版本", required = false)
     val version: Int? = null
 )

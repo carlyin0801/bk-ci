@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,6 +29,7 @@ package com.tencent.devops.process.service
 
 import com.tencent.devops.common.api.constant.CommonMessageCode
 import com.tencent.devops.common.api.constant.HIDDEN_SYMBOL
+import com.tencent.devops.common.api.constant.KEY_VERSION
 import com.tencent.devops.common.api.constant.LATEST_EXECUTE_TIME
 import com.tencent.devops.common.api.constant.LATEST_EXECUTOR
 import com.tencent.devops.common.api.constant.LATEST_MODIFIER
@@ -45,17 +46,25 @@ import com.tencent.devops.common.api.util.PageUtil
 import com.tencent.devops.common.api.util.UUIDUtil
 import com.tencent.devops.common.auth.api.AuthPermission
 import com.tencent.devops.common.client.Client
+import com.tencent.devops.common.pipeline.enums.ChannelCode
+import com.tencent.devops.common.pipeline.pojo.PipelineAtomInfo
+import com.tencent.devops.common.pipeline.utils.ModelUtils
 import com.tencent.devops.common.service.utils.HomeHostUtil
-import com.tencent.devops.common.service.utils.MessageCodeUtil
+import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.process.constant.ProcessMessageCode
+import com.tencent.devops.process.constant.ProcessMessageCode.GET_PIPELINE_ATOM_INFO_NO_PERMISSION
 import com.tencent.devops.process.dao.PipelineAtomReplaceBaseDao
 import com.tencent.devops.process.dao.PipelineAtomReplaceItemDao
+import com.tencent.devops.process.engine.atom.AtomUtils
 import com.tencent.devops.process.engine.dao.PipelineBuildSummaryDao
 import com.tencent.devops.process.engine.dao.PipelineInfoDao
 import com.tencent.devops.process.engine.dao.PipelineModelTaskDao
 import com.tencent.devops.process.engine.service.PipelineRepositoryService
-import com.tencent.devops.process.permission.PipelinePermissionService
 import com.tencent.devops.process.pojo.PipelineAtomRel
+import com.tencent.devops.process.pojo.PipelineAtomRelCount
+import com.tencent.devops.process.strategy.context.UserPipelinePermissionCheckContext
+import com.tencent.devops.process.strategy.factory.UserPipelinePermissionCheckStrategyFactory
+import com.tencent.devops.process.util.PipelineAtomRelCacheUtil
 import com.tencent.devops.process.utils.KEY_PIPELINE_ID
 import com.tencent.devops.process.utils.KEY_PROJECT_ID
 import com.tencent.devops.project.api.service.ServiceProjectResource
@@ -64,8 +73,9 @@ import com.tencent.devops.store.api.common.ServiceStoreResource
 import com.tencent.devops.store.pojo.atom.AtomProp
 import com.tencent.devops.store.pojo.atom.AtomReplaceRequest
 import com.tencent.devops.store.pojo.atom.AtomReplaceRollBack
-import com.tencent.devops.store.pojo.common.KEY_VERSION
 import com.tencent.devops.store.pojo.common.enums.StoreTypeEnum
+import jakarta.servlet.http.HttpServletResponse
+import jakarta.ws.rs.core.Response
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import org.slf4j.LoggerFactory
@@ -75,8 +85,6 @@ import org.springframework.cloud.context.config.annotation.RefreshScope
 import org.springframework.stereotype.Service
 import java.text.MessageFormat
 import java.time.LocalDateTime
-import javax.servlet.http.HttpServletResponse
-import javax.ws.rs.core.Response
 
 @Service
 @RefreshScope
@@ -88,8 +96,8 @@ class PipelineAtomService @Autowired constructor(
     private val pipelineModelTaskDao: PipelineModelTaskDao,
     private val pipelineAtomReplaceBaseDao: PipelineAtomReplaceBaseDao,
     private val pipelineAtomReplaceItemDao: PipelineAtomReplaceItemDao,
-    private val pipelinePermissionService: PipelinePermissionService,
     private val pipelineRepositoryService: PipelineRepositoryService,
+    private val atomPropVersionOsService: AtomPropVersionOsService,
     private val client: Client
 ) {
 
@@ -189,6 +197,7 @@ class PipelineAtomService @Autowired constructor(
         val convertEndUpdateTime = DateTimeUtil.stringToLocalDateTime(endUpdateTime)
         // 校验查询时间范围跨度
         validateQueryTimeRange(convertStartUpdateTime, convertEndUpdateTime)
+
         val pipelineAtomRelCount = pipelineModelTaskDao.countByAtomCode(
             dslContext = dslContext,
             atomCode = atomCode,
@@ -198,31 +207,29 @@ class PipelineAtomService @Autowired constructor(
         )
         val secrecyProjectSet: Set<String>? = getSecrecyProjectSet(pipelineAtomRelCount)
         // 查询使用该插件的流水线信息
-        val pipelineAtomRelList =
-            pipelineModelTaskDao.listByAtomCode(
-                dslContext = dslContext,
-                atomCode = atomCode,
-                version = version,
-                startUpdateTime = convertStartUpdateTime,
-                endUpdateTime = convertEndUpdateTime,
-                page = page,
-                pageSize = pageSize
-            )?.map { pipelineModelTask ->
-                val pipelineId = pipelineModelTask[KEY_PIPELINE_ID] as String
-                val projectId = pipelineModelTask[KEY_PROJECT_ID] as String
-                val pipelineInfoRecord = pipelineInfoDao.getPipelineInfo(dslContext, projectId, pipelineId)
-                val pipelineBuildSummaryRecord = pipelineBuildSummaryDao.get(dslContext, projectId, pipelineId)
-                val secrecyFlag = secrecyProjectSet?.contains(projectId) == true
-                val pipelineUrl = if (secrecyFlag) HIDDEN_SYMBOL else getPipelineUrl(projectId, pipelineId, false)
-                PipelineAtomRel(
-                    pipelineUrl = pipelineUrl,
-                    atomVersion = pipelineModelTask[KEY_VERSION] as? String,
-                    modifier = if (secrecyFlag) HIDDEN_SYMBOL else pipelineInfoRecord!!.lastModifyUser,
-                    updateTime = DateTimeUtil.toDateTime(pipelineInfoRecord!!.updateTime),
-                    executor = if (secrecyFlag) HIDDEN_SYMBOL else pipelineBuildSummaryRecord?.latestStartUser,
-                    executeTime = DateTimeUtil.toDateTime(pipelineBuildSummaryRecord?.latestStartTime)
-                )
-            }
+        val pipelineAtomRelList = buildPipelineAtomRelInfoList(
+            atomCode = atomCode,
+            version = version,
+            startUpdateTime = convertStartUpdateTime,
+            endUpdateTime = convertEndUpdateTime,
+            page = page,
+            pageSize = pageSize
+        ).map { pipelineAtomInfo ->
+            val pipelineId = pipelineAtomInfo.pipelineId
+            val projectId = pipelineAtomInfo.projectId
+            val pipelineInfoRecord = pipelineInfoDao.getPipelineInfo(dslContext, projectId, pipelineId)
+            val pipelineBuildSummaryRecord = pipelineBuildSummaryDao.get(dslContext, projectId, pipelineId)
+            val secrecyFlag = secrecyProjectSet?.contains(projectId) == true
+            val pipelineUrl = if (secrecyFlag) HIDDEN_SYMBOL else getPipelineUrl(projectId, pipelineId, false)
+            PipelineAtomRel(
+                pipelineUrl = pipelineUrl,
+                atomVersion = pipelineAtomInfo.versions,
+                modifier = if (secrecyFlag) HIDDEN_SYMBOL else pipelineInfoRecord!!.lastModifyUser,
+                updateTime = DateTimeUtil.toDateTime(pipelineInfoRecord!!.updateTime),
+                executor = if (secrecyFlag) HIDDEN_SYMBOL else pipelineBuildSummaryRecord?.latestStartUser,
+                executeTime = DateTimeUtil.toDateTime(pipelineBuildSummaryRecord?.latestStartTime)
+            )
+        }
         val totalPages = PageUtil.calTotalPage(pageSize, pipelineAtomRelCount)
         return Result(
             Page(
@@ -230,7 +237,7 @@ class PipelineAtomService @Autowired constructor(
                 page = page,
                 pageSize = pageSize,
                 totalPages = totalPages,
-                records = pipelineAtomRelList ?: listOf()
+                records = pipelineAtomRelList
             )
         )
     }
@@ -293,12 +300,12 @@ class PipelineAtomService @Autowired constructor(
                 params = arrayOf(maxRelQueryNum.toString())
             )
         }
+
         val secrecyProjectSet: Set<String>? = getSecrecyProjectSet(pipelineAtomRelCount)
         val dataList = mutableListOf<Array<String?>>()
         var page = 1
         do {
-            val pipelineAtomRelList = pipelineModelTaskDao.listByAtomCode(
-                dslContext = dslContext,
+            val pipelineAtomInfoList = buildPipelineAtomRelInfoList(
                 atomCode = atomCode,
                 version = version,
                 startUpdateTime = convertStartUpdateTime,
@@ -308,14 +315,14 @@ class PipelineAtomService @Autowired constructor(
             )
             val pageDataList = mutableListOf<Array<String?>>()
             val pagePipelineIdSet = mutableSetOf<String>()
-            pipelineAtomRelList?.forEach { pipelineAtomRel ->
-                val pipelineId = pipelineAtomRel[KEY_PIPELINE_ID] as String
-                val projectId = pipelineAtomRel[KEY_PROJECT_ID] as String
+            pipelineAtomInfoList.forEach { pipelineAtomInfo ->
+                val pipelineId = pipelineAtomInfo.pipelineId
+                val projectId = pipelineAtomInfo.projectId
                 val secrecyFlag = secrecyProjectSet?.contains(projectId) == true
                 pagePipelineIdSet.add(pipelineId)
                 val dataArray = arrayOfNulls<String>(7)
                 dataArray[0] = if (secrecyFlag) HIDDEN_SYMBOL else getPipelineUrl(projectId, pipelineId, true)
-                dataArray[1] = pipelineAtomRel[KEY_VERSION] as? String
+                dataArray[1] = pipelineAtomInfo.versions
                 dataArray[6] = pipelineId
                 pageDataList.add(dataArray)
             }
@@ -350,14 +357,15 @@ class PipelineAtomService @Autowired constructor(
             }
             dataList.addAll(pageDataList)
             page++
-        } while (pipelineAtomRelList?.size == DEFAULT_PAGE_SIZE)
+        } while (pipelineAtomInfoList.size == DEFAULT_PAGE_SIZE)
+
         val headers = arrayOf(
-            MessageCodeUtil.getCodeLanMessage(PIPELINE_URL),
-            MessageCodeUtil.getCodeLanMessage(VERSION),
-            MessageCodeUtil.getCodeLanMessage(LATEST_MODIFIER),
-            MessageCodeUtil.getCodeLanMessage(LATEST_UPDATE_TIME),
-            MessageCodeUtil.getCodeLanMessage(LATEST_EXECUTOR),
-            MessageCodeUtil.getCodeLanMessage(LATEST_EXECUTE_TIME)
+            I18nUtil.getCodeLanMessage(PIPELINE_URL),
+            I18nUtil.getCodeLanMessage(VERSION),
+            I18nUtil.getCodeLanMessage(LATEST_MODIFIER),
+            I18nUtil.getCodeLanMessage(LATEST_UPDATE_TIME),
+            I18nUtil.getCodeLanMessage(LATEST_EXECUTOR),
+            I18nUtil.getCodeLanMessage(LATEST_EXECUTE_TIME)
         )
         val bytes = CsvUtil.writeCsv(headers, dataList)
         CsvUtil.setCsvResponse(atomCode, bytes, response)
@@ -371,7 +379,11 @@ class PipelineAtomService @Autowired constructor(
 
     private fun validateUserAtomPermission(atomCode: String, userId: String) {
         val validateResult =
-            client.get(ServiceStoreResource::class).isStoreMember(atomCode, StoreTypeEnum.ATOM, userId)
+            client.get(ServiceStoreResource::class).validatePipelineUserStorePermission(
+                storeCode = atomCode,
+                storeType = StoreTypeEnum.ATOM,
+                userId = userId
+            )
         if (validateResult.isNotOk()) {
             throw ErrorCodeException(
                 errorCode = validateResult.status.toString(),
@@ -379,7 +391,7 @@ class PipelineAtomService @Autowired constructor(
             )
         } else if (validateResult.isOk() && validateResult.data == false) {
             throw ErrorCodeException(
-                errorCode = CommonMessageCode.PERMISSION_DENIED,
+                errorCode = GET_PIPELINE_ATOM_INFO_NO_PERMISSION,
                 params = arrayOf(atomCode)
             )
         }
@@ -389,31 +401,150 @@ class PipelineAtomService @Autowired constructor(
         userId: String,
         projectId: String,
         pipelineId: String,
-        checkPermission: Boolean = true
+        version: Int?,
+        checkPermission: Boolean = true,
+        archiveFlag: Boolean? = false
     ): Result<Map<String, AtomProp>?> {
         if (checkPermission) {
-            pipelinePermissionService.validPipelinePermission(
+            val userPipelinePermissionCheckStrategy =
+                UserPipelinePermissionCheckStrategyFactory.createUserPipelinePermissionCheckStrategy(archiveFlag)
+            UserPipelinePermissionCheckContext(userPipelinePermissionCheckStrategy).checkUserPipelinePermission(
                 userId = userId,
                 projectId = projectId,
                 pipelineId = pipelineId,
-                permission = AuthPermission.VIEW,
-                message = "用户($userId)无权限在工程($projectId)下获取流水线($pipelineId)"
+                permission = AuthPermission.VIEW
             )
         }
-        val model = pipelineRepositoryService.getModel(projectId, pipelineId)
-            ?: throw ErrorCodeException(
-                statusCode = Response.Status.NOT_FOUND.statusCode,
-                errorCode = ProcessMessageCode.ERROR_PIPELINE_MODEL_NOT_EXISTS
-            )
+        val model = pipelineRepositoryService.getPipelineResourceVersion(
+            projectId = projectId,
+            pipelineId = pipelineId,
+            version = version,
+            includeDraft = true,
+            archiveFlag = archiveFlag
+        )?.model ?: throw ErrorCodeException(
+            statusCode = Response.Status.NOT_FOUND.statusCode,
+            errorCode = ProcessMessageCode.ERROR_PIPELINE_MODEL_NOT_EXISTS
+        )
         // 获取流水线下插件标识集合
-        val atomCodes = mutableSetOf<String>()
-        model.stages.forEach { stage ->
-            stage.containers.forEach { container ->
-                container.elements.forEach { element ->
-                    atomCodes.add(element.getAtomCode())
-                }
+        val atomCodes = ModelUtils.getModelAtoms(model)
+        return atomPropVersionOsService.fillVersionOsMap(
+            projectId = projectId,
+            atomVersions = AtomUtils.getModelAtomVersions(model),
+            atomPropResult = client.get(ServiceAtomResource::class).getAtomProps(atomCodes),
+            // 与保存校验同样以流水线自身记录的渠道为准，两侧口径必须一致，
+            // 取不到记录(如已归档流水线)时才退到请求渠道
+            channelCode = pipelineRepositoryService.getPipelineInfo(
+                projectId = projectId,
+                pipelineId = pipelineId
+            )?.channelCode ?: ChannelCode.getRequestChannelCode()
+        )
+    }
+
+    fun buildPipelineAtomRelInfoList(
+        atomCode: String,
+        version: String? = null,
+        startUpdateTime: LocalDateTime,
+        endUpdateTime: LocalDateTime,
+        page: Int,
+        pageSize: Int
+    ): List<PipelineAtomInfo> {
+        // 获取流水线信息
+        val pipelinesResult = pipelineModelTaskDao.selectPipelineInfosByAtomCode(
+            dslContext = dslContext,
+            atomCode = atomCode,
+            version = version,
+            startUpdateTime = startUpdateTime,
+            endUpdateTime = endUpdateTime,
+            page = page,
+            pageSize = pageSize
+        )
+
+        if (pipelinesResult.isNullOrEmpty()) {
+            return emptyList()
+        }
+
+        val pipelineIds = pipelinesResult.map { it[KEY_PIPELINE_ID] as String }.toSet()
+        val projectIds = pipelinesResult.map { it[KEY_PROJECT_ID] as String }.toSet()
+
+        val missingPipelineIds = mutableListOf<String>()
+        val cachedVersionMap = mutableMapOf<String, String>()
+
+        // 先从本地缓存里面获取到版本信息存放到cachedVersionMap并且将获取不到版本信息的流水线id放入missingPipelineIds
+        pipelineIds.forEach { pipelineId ->
+            val versions = PipelineAtomRelCacheUtil.getPipelineAtomRelVersions(atomCode, pipelineId)
+            if (versions == null) {
+                missingPipelineIds.add(pipelineId)
+            } else {
+                cachedVersionMap[pipelineId] = versions
             }
         }
-        return client.get(ServiceAtomResource::class).getAtomProps(atomCodes)
+
+        // 将获取不到版本信息的流水线id在DB里面查询出具体插件的版本信息再放入缓存 同时更新到cachedVersionMap中供下游业务使用
+        if (missingPipelineIds.isNotEmpty()) {
+            val pipelineAtomVersionInfo = mutableMapOf<String, MutableSet<String>>()
+            val atomVersionsList = pipelineModelTaskDao.selectPipelineAtomVersions(
+                dslContext = dslContext,
+                atomCode = atomCode,
+                version = version,
+                startUpdateTime = startUpdateTime,
+                endUpdateTime = endUpdateTime,
+                pipelineIds = missingPipelineIds.toSet(),
+                projectIds = projectIds.toSet()
+            )
+
+            atomVersionsList?.forEach { record ->
+                val atomVersion = record[KEY_VERSION] as String
+                val key = record[KEY_PIPELINE_ID] as String
+
+                if (pipelineAtomVersionInfo[key] == null) {
+                    pipelineAtomVersionInfo[key] = mutableSetOf()
+                }
+                pipelineAtomVersionInfo[key]?.add(atomVersion)
+            }
+            PipelineAtomRelCacheUtil.batchPutPipelineAtomRelVersions(
+                atomCode = atomCode,
+                pipelineVersionMap = pipelineAtomVersionInfo
+            )
+            pipelineAtomVersionInfo.forEach { (key, value) ->
+                cachedVersionMap[key] = value.joinToString(",")
+            }
+        }
+
+        return pipelinesResult.map { record ->
+            val atomPipelineId = record[KEY_PIPELINE_ID] as String
+            val atomProjectId = record[KEY_PROJECT_ID] as String
+            val versions = cachedVersionMap[atomPipelineId]
+            PipelineAtomInfo(
+                pipelineId = atomPipelineId,
+                projectId = atomProjectId,
+                versions = versions ?: "",
+                atomCode = atomCode
+            )
+        }
+    }
+
+    fun getAtomRelCount(
+        storeCode: String,
+        projectId: String?
+    ): Result<PipelineAtomRelCount> {
+        val pipelineRefCount = pipelineModelTaskDao.countByAtomCode(
+            dslContext = dslContext,
+            atomCode = storeCode,
+            projectId = projectId
+        )
+        val projectRefCount = if (projectId.isNullOrBlank()) {
+            pipelineModelTaskDao.getProjectCountByAtomCode(
+                dslContext = dslContext,
+                atomCode = storeCode
+            )
+        } else {
+            if (pipelineRefCount > 1) 1 else 0
+        }
+        return Result(
+            PipelineAtomRelCount(
+                pipelineCount = pipelineRefCount,
+                projectCount = projectRefCount
+            )
+        )
     }
 }

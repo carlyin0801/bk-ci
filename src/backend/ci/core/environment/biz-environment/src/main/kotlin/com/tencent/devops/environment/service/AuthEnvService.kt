@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -49,7 +49,6 @@ class AuthEnvService @Autowired constructor(
             envService.listEnvironmentByLimit(projectId, offset, limit)
         val result = ListInstanceInfo()
         if (envInfos?.records == null) {
-            logger.info("$projectId 项目下无环境")
             return result.buildListInstanceFailResult()
         }
         val entityInfo = mutableListOf<InstanceInfoDTO>()
@@ -68,7 +67,7 @@ class AuthEnvService @Autowired constructor(
         val envInfos = envService.listRawEnvByHashIdsAllType(hashId as List<String>)
         val result = FetchInstanceInfo()
         if (envInfos == null || envInfos.isEmpty()) {
-            logger.info("$hashId 下无环境")
+            logger.info("$hashId no env")
             return result.buildFetchInstanceFailResult()
         }
         val entityInfo = mutableListOf<InstanceInfoDTO>()
@@ -98,7 +97,7 @@ class AuthEnvService @Autowired constructor(
             envName = keyword)
         val result = SearchInstanceInfo()
         if (envInfos?.records == null) {
-            logger.info("$projectId 项目下无环境")
+            logger.info("There is no environment under the project $projectId ")
             return result.buildSearchInstanceFailResult()
         }
         val entityInfo = mutableListOf<InstanceInfoDTO>()

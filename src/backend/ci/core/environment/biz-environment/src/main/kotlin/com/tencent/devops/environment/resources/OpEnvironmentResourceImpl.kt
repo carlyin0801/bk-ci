@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,18 +27,55 @@
 
 package com.tencent.devops.environment.resources
 
+import com.tencent.devops.common.api.exception.ParamBlankException
 import com.tencent.devops.common.api.pojo.Result
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.environment.api.OpEnvironmentResource
+import com.tencent.devops.environment.service.EnvCopyService
 import com.tencent.devops.environment.service.NodeService
+import com.tencent.devops.environment.service.NodeTagService
 import org.springframework.beans.factory.annotation.Autowired
 
 @RestResource
 class OpEnvironmentResourceImpl @Autowired constructor(
-    private val nodeService: NodeService
+    private val nodeService: NodeService,
+    private val nodeTagService: NodeTagService,
+    private val envCopyService: EnvCopyService
 ) : OpEnvironmentResource {
 
     override fun refreshGateway(oldToNewMap: Map<String, String>): Result<Boolean> {
         return Result(nodeService.refreshGateway(oldToNewMap))
+    }
+
+    override fun addHashId() {
+        nodeService.addHashId()
+    }
+
+    override fun refreshNodeTag(projectId: String?) {
+        nodeTagService.refreshInternalNodeTags(projectId)
+    }
+
+    override fun copyAcrossProject(
+        userId: String,
+        sourceProjectId: String,
+        targetProjectId: String,
+        envHashId: String?
+    ): Result<Boolean> {
+        if (userId.isBlank()) {
+            throw ParamBlankException("Invalid userId")
+        }
+        if (sourceProjectId.isBlank()) {
+            throw ParamBlankException("Invalid sourceProjectId")
+        }
+        if (targetProjectId.isBlank()) {
+            throw ParamBlankException("Invalid targetProjectId")
+        }
+        envCopyService.copyAcrossProject(
+            userId = userId,
+            sourceProjectId = sourceProjectId,
+            targetProjectId = targetProjectId,
+            envHashId = envHashId
+        )
+        return Result(true)
     }
 }

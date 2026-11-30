@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,26 +27,26 @@
 
 package com.tencent.devops.common.webhook.service.code.matcher
 
-import com.nhaarman.mockito_kotlin.mock
 import com.tencent.devops.common.api.enums.RepositoryConfig
 import com.tencent.devops.common.api.enums.RepositoryType
-import com.tencent.devops.common.api.pojo.Result
 import com.tencent.devops.common.api.util.JsonUtil
-import com.tencent.devops.common.client.Client
 import com.tencent.devops.common.pipeline.pojo.element.trigger.enums.CodeEventType
 import com.tencent.devops.common.webhook.pojo.code.WebHookParams
 import com.tencent.devops.common.webhook.pojo.code.p4.P4Event
+import com.tencent.devops.common.webhook.service.code.EventCacheService
 import com.tencent.devops.common.webhook.service.code.handler.p4.P4ChangeTriggerHandler
 import com.tencent.devops.common.webhook.service.code.loader.CodeWebhookHandlerRegistrar
-import com.tencent.devops.repository.api.ServiceP4Resource
 import com.tencent.devops.repository.pojo.CodeP4Repository
+import com.tencent.devops.scm.code.p4.api.P4ChangeList
 import com.tencent.devops.scm.code.p4.api.P4FileSpec
+import com.tencent.devops.scm.code.p4.api.P4ServerInfo
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.jupiter.api.Assertions
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.mockito.Mockito
 import org.springframework.core.io.ClassPathResource
 import java.nio.charset.Charset
-import org.junit.jupiter.api.BeforeEach
 
 class P4WebHookMatcherTest {
     private val repository = CodeP4Repository(
@@ -58,35 +58,38 @@ class P4WebHookMatcherTest {
         projectId = "mht",
         repoHashId = "dfd"
     )
-    private val client: Client = mock()
-    private val serviceP4Resource: ServiceP4Resource = mock()
+    private val eventCacheService: EventCacheService = mockk()
 
     @BeforeEach
     fun setUp() {
-        CodeWebhookHandlerRegistrar.register(P4ChangeTriggerHandler(client))
+        CodeWebhookHandlerRegistrar.register(P4ChangeTriggerHandler(eventCacheService))
     }
 
     @Test
     @SuppressWarnings("LongMethod")
     fun p4CommitChangeEventTrigger() {
-        Mockito.`when`(client.get(ServiceP4Resource::class)).thenReturn(serviceP4Resource)
-        Mockito.`when`(
-            serviceP4Resource.getChangelistFiles(
+        every {
+            eventCacheService.getP4ChangelistFiles(
+                repo = repository,
                 projectId = "mht",
                 repositoryId = "dfd",
                 repositoryType = RepositoryType.ID,
                 change = 1
             )
-        ).thenReturn(
-            Result(
-                listOf(
-                    P4FileSpec(
-                        opStatus = "VALID",
-                        depotPathString = "//demo/tt.txt"
-                    )
-                )
+        } returns (P4ChangeList(
+            description = "",
+            fileList = listOf(P4FileSpec(depotPathString = "//demo/sRc/tt.txt", opStatus = ""))
+        ))
+        every {
+            eventCacheService.getP4ServerInfo(
+                repo = repository,
+                projectId = "mht",
+                repositoryId = "dfd",
+                repositoryType = RepositoryType.ID
             )
-        )
+        } returns (P4ServerInfo(
+            caseSensitive = false
+        ))
         val classPathResource = ClassPathResource(
             "com/tencent/devops/common/webhook/service/code/p4/P4CommitChange.json"
         )
@@ -105,7 +108,7 @@ class P4WebHookMatcherTest {
                 repositoryName = null
             ),
             eventType = CodeEventType.CHANGE_COMMIT,
-            includePaths = "//demo/**",
+            includePaths = "//demo/src/**",
             excludePaths = ""
         )
         Assertions.assertTrue(
@@ -125,6 +128,26 @@ class P4WebHookMatcherTest {
             eventType = CodeEventType.CHANGE_COMMIT,
             includePaths = "//depot/**",
             excludePaths = ""
+        )
+        Assertions.assertFalse(
+            matcher.isMatch(
+                projectId = "mht",
+                pipelineId = "p-8a49b34bfd834adda6e8dbaad01eedea",
+                repository = repository,
+                webHookParams = webHookParams
+            ).isMatch
+        )
+
+        webHookParams = WebHookParams(
+            repositoryConfig = RepositoryConfig(
+                repositoryHashId = "dfd",
+                repositoryType = RepositoryType.ID,
+                repositoryName = null
+            ),
+            eventType = CodeEventType.CHANGE_COMMIT,
+            includePaths = "//depot/**",
+            excludePaths = "",
+            version = "2.0.0"
         )
         Assertions.assertFalse(
             matcher.isMatch(

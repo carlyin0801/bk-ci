@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,16 +27,26 @@
 
 package com.tencent.devops.quality.api.v2.pojo
 
-class ControlPointPosition(
-    val name: String
+import com.tencent.devops.common.web.utils.I18nUtil
+import com.tencent.devops.quality.constant.BK_AFTER_POSITION
+import com.tencent.devops.quality.constant.BK_BEFORE_POSITION
+
+class ControlPointPosition private constructor(
+    val name: String,
+    val cnName: String
 ) {
-    val cnName: String = POSITION_NAME_MAP[name] ?: ""
     companion object {
         const val BEFORE_POSITION = "BEFORE"
         const val AFTER_POSITION = "AFTER"
-        val POSITION_NAME_MAP = mapOf(
-                BEFORE_POSITION to "准入-满足条件才能执行控制点",
-                AFTER_POSITION to "准出-满足条件才能执行后续插件"
+
+        fun create(name: String): ControlPointPosition {
+            val cnName = POSITION_NAME_MAP[name]?.let { I18nUtil.getCodeLanMessage(it) }
+            return ControlPointPosition(name, if (cnName.isNullOrBlank()) name else cnName)
+        }
+
+        private val POSITION_NAME_MAP = mapOf(
+            BEFORE_POSITION to BK_BEFORE_POSITION,
+            AFTER_POSITION to BK_AFTER_POSITION
         )
     }
 }

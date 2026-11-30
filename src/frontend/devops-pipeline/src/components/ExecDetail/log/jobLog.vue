@@ -1,19 +1,53 @@
 <template>
     <section class="job-log">
-        <bk-log-search :execute-count="executeCount" @change-execute="changeExecute" class="log-tools">
+        <bk-log-search
+            ref="logSearch"
+            :execute-count="executeCount"
+            @change-execute="changeExecute"
+            class="log-tools"
+        >
             <template v-slot:tool>
-                <li class="more-button" @click="toggleShowDebugLog">{{ showDebug ? 'Hide Debug Log' : 'Show Debug Log' }}</li>
-                <li class="more-button" @click="downloadLog">Download Log</li>
+                <li
+                    class="more-button"
+                    @click="toggleShowDebugLog"
+                >
+                    {{ showDebug ? $t('hideDebugLog') : $t('showDebugLog') }}
+                </li>
+                <li
+                    class="more-button"
+                    @click="downloadLog"
+                >
+                    {{ $t('downloadLog') }}
+                </li>
             </template>
         </bk-log-search>
-        <bk-multiple-log ref="multipleLog"
+        <div
+            v-if="emptyStatus"
+            class="log-empty"
+        >
+            {{ $t(`logStatus.${emptyStatus}`) }}
+        </div>
+        <bk-multiple-log
+            ref="multipleLog"
             class="bk-log"
             :log-list="pluginList"
+            :enable-a-i="enableAI"
+            :ai-tips="aiTips"
             @open-log="openLog"
             @tag-change="tagChange"
+            @praise-ai="handlePraiseAi"
+            @down-praise-ai="handleDownPraiseAi"
+            @load-ai-message="handleLoadAiMessage"
+            @reload-ai-message="handleReloadAiMessage"
+            @cancel-praise-ai="handleCancelPraiseAI"
+            @cancel-down-praise-ai="handleCancelDownPraiseAI"
         >
             <template slot-scope="log">
-                <status-icon :status="log.data.status" :is-hook="((log.data.additionalOptions || {}).elementPostInfo || false)" class="multiple-log-status"></status-icon>
+                <status-icon
+                    :status="log.data.status"
+                    :is-hook="((log.data.additionalOptions || {}).elementPostInfo || false)"
+                    class="multiple-log-status"
+                ></status-icon>
                 {{ log.data.name }}
             </template>
         </bk-multiple-log>
@@ -45,6 +79,9 @@
             },
             executeCount: {
                 type: Number
+            },
+            activeExecuteCount: {
+                type: Number
             }
         },
 
@@ -52,9 +89,23 @@
             return {
                 logPostData: {},
                 closeIds: [],
-                curExe: this.executeCount,
-                showDebug: false
+                curExe: this.activeExecuteCount ?? this.executeCount,
+                showDebug: false,
+                enableAI: false,
+                aiTips: '',
+                emptyStatus: ''
             }
+        },
+
+        watch: {
+            executeCount (value, oldValue) {
+                if (oldValue === undefined || Number(this.curExe) !== Number(oldValue)) return
+                this.$refs.logSearch?.changeExecute?.(value)
+            }
+        },
+
+        mounted () {
+            this.checkAIStatus()
         },
 
         beforeDestroy () {
@@ -64,8 +115,103 @@
         methods: {
             ...mapActions('atom', [
                 'getInitLog',
-                'getAfterLog'
+                'getAfterLog',
+                'praiseAi',
+                'cancelPraiseAi',
+                'getPraiseAiInfo',
+                'getLogAIMessage',
+                'getAIStatus'
             ]),
+
+            checkAIStatus () {
+                this.getAIStatus().then(res => {
+                    this.enableAI = res.data
+                    this.aiTips = this.$t('details.aiAnalysis', [this.$pipelineDocs.AIAnalysis])
+                })
+            },
+
+            handlePraiseAi ({ id, item }) {
+                this.praiseAi({
+                    ...this.logPostData[id],
+                    score: true
+                }).then(() => {
+                    this.handleGetPraiseAiInfo({ id, item })
+                    this.$bkMessage({ theme: 'success', message: this.$t('successPraise') })
+                })
+            },
+
+            handleDownPraiseAi ({ id, item }) {
+                this.praiseAi({
+                    ...this.logPostData[id],
+                    score: false
+                }).then(() => {
+                    this.handleGetPraiseAiInfo({ id, item })
+                    this.$bkMessage({ theme: 'success', message: this.$t('successDownPraise') })
+                })
+            },
+
+            handleCancelPraiseAI ({ id, item }) {
+                this.cancelPraiseAi({
+                    ...this.logPostData[id],
+                    score: true
+                }).then(() => {
+                    this.handleGetPraiseAiInfo({ id, item })
+                    this.$bkMessage({ theme: 'success', message: this.$t('successCancelPraise') })
+                })
+            },
+
+            handleCancelDownPraiseAI ({ id, item }) {
+                this.cancelPraiseAi({
+                    ...this.logPostData[id],
+                    score: false
+                }).then(() => {
+                    this.handleGetPraiseAiInfo({ id, item })
+                    this.$bkMessage({ theme: 'success', message: this.$t('successCancelDownPraise') })
+                })
+            },
+
+            handleGetPraiseAiInfo ({ id, item }) {
+                const ref = this.$refs.multipleLog
+                this.getPraiseAiInfo({
+                    ...this.logPostData[id]
+                })
+                    .then((res) => {
+                        item.goodUsers = res.data.goodUsers
+                        item.badUsers = res.data.badUsers
+                        ref.setSingleLogData(item, id)
+                    })
+            },
+
+            handleLoadAiMessage ({ id, item }) {
+                item.aiMessage = ''
+                const ref = this.$refs.multipleLog
+                this.handleGetPraiseAiInfo({ id, item })
+                this.getLogAIMessage({
+                    ...this.logPostData[id],
+                    refresh: false,
+                    callBack (val) {
+                        item.aiMessage += val
+                        ref.setSingleLogData(item, id)
+                        ref.scrollAILogToBottom(id)
+                    }
+                })
+            },
+
+            handleReloadAiMessage ({ id, item }) {
+                item.aiMessage = ''
+                const ref = this.$refs.multipleLog
+                this.getLogAIMessage({
+                    ...this.logPostData[id],
+                    refresh: true,
+                    callBack (val) {
+                        item.aiMessage += val
+                        ref.setSingleLogData(item, id)
+                        ref.scrollAILogToBottom(id)
+                    }
+                }).then(() => {
+                    this.handleGetPraiseAiInfo({ id, item })
+                })
+            },
 
             toggleShowDebugLog () {
                 this.showDebug = !this.showDebug
@@ -74,7 +220,10 @@
             },
 
             changeExecute (execute) {
+                this.closeLog()
+                this.emptyStatus = ''
                 this.curExe = execute
+                this.$emit('execute-change', execute)
                 this.clearAllLog()
             },
 
@@ -88,6 +237,8 @@
             },
 
             tagChange (tag, id) {
+                this.closeLog()
+                this.emptyStatus = ''
                 const ref = this.$refs.multipleLog
                 const postData = this.logPostData[id]
                 clearTimeout(postData.timeId)
@@ -128,6 +279,7 @@
 
             getLog (id, postData) {
                 const hashId = postData.hashId = hashID()
+                if (postData.lineNo <= 0) this.emptyStatus = ''
                 let logMethod = this.getAfterLog
                 if (postData.lineNo <= 0) logMethod = this.getInitLog
                 const ref = this.$refs.multipleLog
@@ -136,22 +288,12 @@
                     if (this.closeIds.includes(hashId)) return
 
                     res = res.data || {}
+                    if ([2, 3, '2', '3'].includes(res.status)) {
+                        this.emptyStatus = [2, '2'].includes(res.status) ? 'clean' : 'closed'
+                        return
+                    }
                     if (res.status !== 0) {
-                        let errMessage
-                        switch (res.status) {
-                            case 1:
-                                errMessage = this.$t('history.logEmpty')
-                                break
-                            case 2:
-                                errMessage = this.$t('history.logClear')
-                                break
-                            case 3:
-                                errMessage = this.$t('history.logClose')
-                                break
-                            default:
-                                errMessage = this.$t('history.logErr')
-                                break
-                        }
+                        const errMessage = res.message ?? this.$t('history.logErr')
                         ref.handleApiErr(errMessage, id)
                         return
                     }
@@ -180,6 +322,7 @@
                         postData.timeId = setTimeout(() => this.getLog(id, postData), 1000)
                     }
                 }).catch((err) => {
+                    if (this.closeIds.includes(hashId)) return
                     this.$bkMessage({ theme: 'error', message: err.message || err })
                     if (ref) ref.handleApiErr(err.message, id)
                 })
@@ -196,6 +339,22 @@
 <style lang="scss" scoped>
     .job-log {
         height: calc(100% - 59px);
+        flex: 1 1 auto;
+        min-width: 0;
+        .log-empty {
+            position: absolute;
+            top: 60px;
+            right: 0;
+            bottom: 0;
+            left: 220px;
+            z-index: 2;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #2c2d34;
+            color: #979ba5;
+            font-size: 13px;
+        }
         .log-tools {
             position: absolute;
             right: 20px;

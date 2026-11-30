@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,43 +27,64 @@
 
 package com.tencent.devops.project.pojo
 
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import com.tencent.devops.common.auth.api.pojo.SubjectScopeInfo
+import com.tencent.devops.project.pojo.enums.ProjectAuthSecrecyStatus
+import com.tencent.devops.project.pojo.enums.ProjectLabel
+import com.tencent.devops.project.pojo.enums.ProjectScopeType
+import io.swagger.v3.oas.annotations.media.Schema
 
-@ApiModel("项目-新增模型")
+@Schema(title = "项目-新增模型")
 data class ProjectCreateInfo(
-    @ApiModelProperty("项目名称")
-    // @JsonProperty("project_name")
+    @get:Schema(title = "项目名称")
     val projectName: String,
-    @ApiModelProperty("英文缩写")
-    // @JsonProperty("english_name")
+    @get:Schema(title = "英文缩写")
     val englishName: String,
-    @ApiModelProperty("项目类型")
-    // @JsonProperty("project_type")
+    @get:Schema(title = "项目类型")
     val projectType: Int = 0,
-    @ApiModelProperty("描述")
+    @get:Schema(title = "描述")
     val description: String,
-    @ApiModelProperty("一级部门ID")
-    // @JsonProperty("bg_id")
+    @get:Schema(title = "BGID")
     val bgId: Long = 0,
-    @ApiModelProperty("一级部门名字")
-    // @JsonProperty("bg_name")
+    @get:Schema(title = "BG名称")
     val bgName: String = "",
-    @ApiModelProperty("二级部门ID")
-    // @JsonProperty("dept_id")
+    @get:Schema(title = "业务线ID")
+    val businessLineId: Long? = null,
+    @get:Schema(title = "业务线名称")
+    val businessLineName: String? = "",
+    @get:Schema(title = "部门ID")
     val deptId: Long = 0,
-    @ApiModelProperty("二级部门名称")
-    // @JsonProperty("dept_name")
+    @get:Schema(title = "部门名称")
     val deptName: String = "",
-    @ApiModelProperty("三级部门ID")
-    // @JsonProperty("center_id")
+    @get:Schema(title = "中心ID")
     val centerId: Long = 0,
-    @ApiModelProperty("三级部门名称")
-    // @JsonProperty("center_name")
+    @get:Schema(title = "中心名称")
     val centerName: String = "",
-    @ApiModelProperty("是否保密")
-    // @get:JsonProperty("is_secrecy")
+    @get:Schema(title = "是否保密")
     var secrecy: Boolean = false,
-    @ApiModelProperty("kind")
-    val kind: Int = 0
+    @get:Schema(title = "是否隐藏")
+    val hidden: Boolean = false,
+    @get:Schema(title = "项目组织形态", description = "0 团队项目，1 个人项目，默认团队")
+    val projectScope: Int = ProjectScopeType.TEAM.value,
+    @get:Schema(title = "kind")
+    val kind: Int = 0,
+    @get:Schema(title = "项目相关配置")
+    val properties: ProjectProperties? = null,
+    @get:Schema(title = "项目最大可授权人员范围")
+    var subjectScopes: List<SubjectScopeInfo>? = emptyList(),
+    @get:Schema(title = "logo地址")
+    val logoAddress: String? = null,
+    @get:Schema(title = "项目性质")
+    val authSecrecy: Int? = ProjectAuthSecrecyStatus.PUBLIC.value,
+    @get:Schema(title = "是否可用")
+    val enabled: Boolean = true,
+    @get:Schema(title = "运营产品ID")
+    val productId: Int? = null,
+    @get:Schema(title = "运营产品名称")
+    val productName: String? = null,
+    @get:Schema(title = "KPI代码")
+    val kpiCode: String? = null,
+    @get:Schema(title = "KPI名称")
+    val kpiName: String? = null,
+    @get:Schema(title = "项目标签列表")
+    val labels: List<ProjectLabel>? = null
 )

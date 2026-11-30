@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,7 +27,11 @@
 
 package com.tencent.devops.process.engine.control.command.stage.impl
 
+import com.tencent.devops.common.auth.api.AuthProjectApi
+import com.tencent.devops.common.auth.code.PipelineAuthServiceCode
+import com.tencent.devops.common.pipeline.dialect.PipelineDialectUtil
 import com.tencent.devops.common.pipeline.enums.BuildStatus
+import com.tencent.devops.common.pipeline.pojo.StagePauseCheck
 import com.tencent.devops.process.engine.common.BS_MANUAL_START_STAGE
 import com.tencent.devops.process.engine.common.BS_QUALITY_ABORT_STAGE
 import com.tencent.devops.process.engine.common.BS_QUALITY_PASS_STAGE
@@ -39,7 +43,9 @@ import com.tencent.devops.process.engine.pojo.event.PipelineBuildStageEvent
 import com.tencent.devops.process.engine.service.PipelineStageService
 import com.tencent.devops.process.service.BuildVariableService
 import com.tencent.devops.process.utils.PIPELINE_BUILD_NUM
+import com.tencent.devops.process.utils.PIPELINE_DIALECT
 import com.tencent.devops.process.utils.PIPELINE_NAME
+import com.tencent.devops.process.utils.PIPELINE_START_USER_NAME
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 
@@ -49,7 +55,9 @@ import org.springframework.stereotype.Service
 @Service
 class CheckPauseReviewStageCmd(
     private val buildVariableService: BuildVariableService,
-    private val pipelineStageService: PipelineStageService
+    private val pipelineStageService: PipelineStageService,
+    private val authProjectApi: AuthProjectApi,
+    private val pipelineAuthServiceCode: PipelineAuthServiceCode
 ) : StageCmd {
 
     override fun canExecute(commandContext: StageContext): Boolean {
@@ -63,7 +71,9 @@ class CheckPauseReviewStageCmd(
         val event = commandContext.event
 
         // 处于等待中，遇到停止/取消等行为直接结束，因为本Stage还未进入
-        if (event.actionType.isEnd() && commandContext.buildStatus.isPause()) {
+        if (event.actionType.isEnd() &&
+            (commandContext.buildStatus.isPause() || commandContext.buildStatus.isReadyToRun())
+        ) {
             commandContext.buildStatus = BuildStatus.CANCELED
             commandContext.cmdFlowState = CmdFlowState.FINALLY
             LOG.info("ENGINE|${event.buildId}|${event.source}|STAGE_CANCEL|${event.stageId}")
@@ -87,13 +97,25 @@ class CheckPauseReviewStageCmd(
             if (needPause(event, stage)) {
                 // #3742 进入暂停状态则刷新完状态后直接返回，等待手动触发
                 LOG.info("ENGINE|${event.buildId}|${event.source}|STAGE_PAUSE|${event.stageId}")
+                LOG.info(
+                    "reviewNotifyTrace|hop=engine.pause|" +
+                        "buildId=${event.buildId}|projectId=${event.projectId}|pipelineId=${event.pipelineId}|" +
+                        "stageId=${event.stageId}|userId=${event.userId}|notifyType=${stage.checkIn?.notifyType}|" +
+                        "reviewers=${stage.checkIn?.groupToReview()?.reviewers}"
+                )
 
-                stage.checkIn?.parseReviewVariables(commandContext.variables)
+                val dialect = PipelineDialectUtil.getPipelineDialect(commandContext.variables[PIPELINE_DIALECT])
+                stage.checkIn?.parseReviewVariables(commandContext.variables, dialect = dialect)
+                if (stage.checkIn != null) {
+                    checkReviewGroup(event.projectId, stage.checkIn!!)
+                }
                 pipelineStageService.pauseStageNotify(
                     userId = event.userId,
+                    triggerUserId = commandContext.variables[PIPELINE_START_USER_NAME] ?: event.userId,
                     stage = stage,
                     pipelineName = commandContext.variables[PIPELINE_NAME] ?: stage.pipelineId,
-                    buildNum = commandContext.variables[PIPELINE_BUILD_NUM] ?: "1"
+                    buildNum = commandContext.variables[PIPELINE_BUILD_NUM] ?: "1",
+                    debug = commandContext.debug
                 )
                 commandContext.buildStatus = BuildStatus.STAGE_SUCCESS
                 commandContext.latestSummary = "s(${stage.stageId}) waiting for REVIEW"
@@ -109,6 +131,30 @@ class CheckPauseReviewStageCmd(
         }
     }
 
+    private fun checkReviewGroup(projectId: String, check: StagePauseCheck) {
+        val projectRoleUsers = lazy {
+            authProjectApi.getProjectGroupAndUserList(
+                serviceCode = pipelineAuthServiceCode,
+                projectCode = projectId
+            ).associateBy { it.roleName }
+        }
+        check.reviewGroups?.forEach { review ->
+            if (review.status != null || review.groups.isEmpty()) {
+                return@forEach
+            }
+            if (review.groups.find { it in projectRoleUsers.value.keys } == null) {
+                return@forEach
+            }
+            val realReviewer = review.reviewers.toMutableSet()
+            review.groups.forEach { group ->
+                if (projectRoleUsers.value[group] != null) {
+                    realReviewer.addAll(projectRoleUsers.value[group]!!.userIdList)
+                }
+            }
+            review.reviewers = StagePauseCheck.sanitizeIds(realReviewer)
+        }
+    }
+
     private fun qualityCheckInAndBreak(
         event: PipelineBuildStageEvent,
         commandContext: StageContext,
@@ -117,7 +163,8 @@ class CheckPauseReviewStageCmd(
 
         // #4732 如果是手动触发stage的事件或未配置审核则直接略过
         if (stage.checkIn?.ruleIds?.isNotEmpty() != true ||
-            event.source == BS_MANUAL_START_STAGE) {
+            event.source == BS_MANUAL_START_STAGE
+        ) {
             return false
         }
 
@@ -126,10 +173,12 @@ class CheckPauseReviewStageCmd(
             event.source == BS_QUALITY_PASS_STAGE -> {
                 qualityCheckInPass(commandContext)
             }
+
             event.source == BS_QUALITY_ABORT_STAGE || event.actionType.isEnd() -> {
                 qualityCheckInFailed(commandContext)
                 needBreak = true
             }
+
             else -> {
                 val checkStatus = pipelineStageService.checkStageQuality(
                     event = event,
@@ -141,11 +190,13 @@ class CheckPauseReviewStageCmd(
                     BuildStatus.QUALITY_CHECK_PASS -> {
                         qualityCheckInPass(commandContext)
                     }
+
                     BuildStatus.QUALITY_CHECK_WAIT -> {
                         // #5246 如果设置了把关人则卡在运行状态等待审核
                         qualityCheckInNeedReview(commandContext)
                         needBreak = true
                     }
+
                     else -> {
                         // #4732 优先判断是否能通过质量红线检查
                         qualityCheckInFailed(commandContext)
@@ -158,38 +209,47 @@ class CheckPauseReviewStageCmd(
     }
 
     private fun qualityCheckInFailed(commandContext: StageContext) {
-        LOG.info("ENGINE|${commandContext.event.buildId}|${commandContext.event.source}" +
-            "|STAGE_QUALITY_CHECK_IN_FAILED|${commandContext.event.stageId}")
+        LOG.info(
+            "ENGINE|${commandContext.event.buildId}|${commandContext.event.source}" +
+                "|STAGE_QUALITY_CHECK_IN_FAILED|${commandContext.event.stageId}"
+        )
         commandContext.stage.checkIn?.status = BuildStatus.QUALITY_CHECK_FAIL.name
         commandContext.buildStatus = BuildStatus.QUALITY_CHECK_FAIL
         commandContext.latestSummary = "s(${commandContext.stage.stageId}) failed with QUALITY_CHECK_IN"
         commandContext.cmdFlowState = CmdFlowState.FINALLY
         pipelineStageService.refreshCheckStageStatus(
             userId = commandContext.event.userId,
-            buildStage = commandContext.stage
+            buildStage = commandContext.stage,
+            inOrOut = true
         )
     }
 
     private fun qualityCheckInNeedReview(commandContext: StageContext) {
-        LOG.info("ENGINE|${commandContext.event.buildId}|${commandContext.event.source}" +
-            "|STAGE_QUALITY_CHECK_IN_REVIEWING|${commandContext.event.stageId}")
+        LOG.info(
+            "ENGINE|${commandContext.event.buildId}|${commandContext.event.source}" +
+                "|STAGE_QUALITY_CHECK_IN_REVIEWING|${commandContext.event.stageId}"
+        )
         commandContext.stage.checkIn?.status = BuildStatus.QUALITY_CHECK_WAIT.name
         commandContext.latestSummary = "s(${commandContext.stage.stageId}) need reviewing with QUALITY_CHECK_IN"
         commandContext.cmdFlowState = CmdFlowState.BREAK
         pipelineStageService.refreshCheckStageStatus(
             userId = commandContext.event.userId,
-            buildStage = commandContext.stage
+            buildStage = commandContext.stage,
+            inOrOut = true
         )
     }
 
     private fun qualityCheckInPass(commandContext: StageContext) {
-        LOG.info("ENGINE|${commandContext.event.buildId}|${commandContext.event.source}" +
-            "|STAGE_QUALITY_CHECK_IN_PASSED|${commandContext.event.stageId}")
+        LOG.info(
+            "ENGINE|${commandContext.event.buildId}|${commandContext.event.source}" +
+                "|STAGE_QUALITY_CHECK_IN_PASSED|${commandContext.event.stageId}"
+        )
         commandContext.stage.checkIn?.status = BuildStatus.QUALITY_CHECK_PASS.name
         commandContext.latestSummary = "s(${commandContext.stage.stageId}) passed with QUALITY_CHECK_IN"
         pipelineStageService.refreshCheckStageStatus(
             userId = commandContext.event.userId,
-            buildStage = commandContext.stage
+            buildStage = commandContext.stage,
+            inOrOut = true
         )
     }
 

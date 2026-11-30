@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -31,9 +31,11 @@ import com.tencent.devops.model.quality.tables.THistory
 import com.tencent.devops.model.quality.tables.records.THistoryRecord
 import com.tencent.devops.common.quality.pojo.enums.RuleInterceptResult
 import org.jooq.DSLContext
+import org.jooq.Record2
 import org.jooq.Result
 import org.jooq.impl.DSL.max
 import org.springframework.beans.factory.annotation.Autowired
+import org.jooq.impl.DSL.count
 import org.springframework.stereotype.Repository
 import java.time.LocalDateTime
 
@@ -279,6 +281,18 @@ class HistoryDao @Autowired constructor(
         return count(dslContext, projectId, pipelineId, ruleId, RuleInterceptResult.FAIL.name, startTime, endTime)
     }
 
+    fun batchUpdateHistoryResultById(
+        historyIds: Set<Long>,
+        result: RuleInterceptResult
+    ): Int {
+        return with(THistory.T_HISTORY) {
+            innerDslContext.update(this)
+                .set(RESULT, result.name)
+                .where(ID.`in`(historyIds))
+                .execute()
+        }
+    }
+
     fun batchUpdateHistoryResult(
         projectId: String,
         pipelineId: String,
@@ -300,6 +314,19 @@ class HistoryDao @Autowired constructor(
                 .where(conditions)
                 .and(RESULT.eq(RuleInterceptResult.WAIT.name))
                 .execute()
+        }
+    }
+
+    fun batchDailyTotalCount(
+        dslContext: DSLContext,
+        startTime: LocalDateTime,
+        endTime: LocalDateTime
+    ): Result<Record2<String, Int>> {
+        with(THistory.T_HISTORY) {
+            val sql = dslContext.select(PROJECT_ID, count())
+                .from(this)
+                .where(CREATE_TIME.between(startTime, endTime)).groupBy(PROJECT_ID)
+            return sql.fetch()
         }
     }
 }

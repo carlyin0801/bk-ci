@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,17 +27,18 @@
 
 package com.tencent.devops.store.pojo.atom
 
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import com.tencent.devops.common.api.annotation.BkFieldI18n
+import io.swagger.v3.oas.annotations.media.Schema
 
-@ApiModel("流水线-插件信息")
+@Schema(title = "流水线-插件信息")
 data class MyAtomResp(
-    @ApiModelProperty("总记录数", required = true)
+    @get:Schema(title = "总记录数", required = true)
     val count: Int,
-    @ApiModelProperty("当前页码值", required = false)
+    @get:Schema(title = "当前页码值", required = false)
     val page: Int?,
-    @ApiModelProperty("每页记录大小", required = false)
+    @get:Schema(title = "每页记录大小", required = false)
     val pageSize: Int?,
-    @ApiModelProperty("数据集合", required = false)
+    @get:Schema(title = "数据集合", required = false)
+    @BkFieldI18n
     val records: List<MyAtomRespItem?>
 )

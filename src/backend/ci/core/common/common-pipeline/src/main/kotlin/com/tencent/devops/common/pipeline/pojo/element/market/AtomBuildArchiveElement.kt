@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,25 +28,36 @@
 package com.tencent.devops.common.pipeline.pojo.element.market
 
 import com.tencent.devops.common.pipeline.pojo.element.Element
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import io.swagger.v3.oas.annotations.media.Schema
 
-@ApiModel("插件发布归档", description = AtomBuildArchiveElement.classType)
+@Schema(title = "插件发布归档", description = AtomBuildArchiveElement.classType)
 data class AtomBuildArchiveElement(
-    @ApiModelProperty("任务名称", required = true)
+    @get:Schema(title = "任务名称", required = true)
     override val name: String = "插件发布归档",
-    @ApiModelProperty("id", required = false)
+    @get:Schema(title = "id", required = false)
     override var id: String? = null,
-    @ApiModelProperty("状态", required = false)
+    @get:Schema(title = "状态", required = false)
     override var status: String? = null,
-    @ApiModelProperty("插件发布包所在相对路径", required = true)
-    val filePath: String = "\${filePath}",
-    @ApiModelProperty("插件发布包上传至仓库的目标路径", required = true)
-    val destPath: String = "\${atomCode}/\${version}/\${packageName}",
-    @ApiModelProperty("插件自定义UI前端文件所在相对路径", required = false)
+    @get:Schema(title = "插件发布包名称", required = true)
+    val packageName: String = "\${{steps.scriptStep.outputs.packageName}}",
+    @get:Schema(title = "插件发布包所在相对路径", required = true)
+    val filePath: String = "\${{steps.scriptStep.outputs.filePath}}",
+    @get:Schema(title = "插件发布包上传至仓库的目标路径", required = true)
+    val destPath: String = "\${{variables.atomCode}}/\${{variables.version}}/\${{steps.scriptStep.outputs.packageName}}",
+    @get:Schema(title = "插件自定义UI前端文件所在相对路径", required = false)
     val frontendFilePath: String? = "\${BK_CI_CUSTOM_FRONTEND_DIST_PATH}",
-    @ApiModelProperty("插件自定义UI前端文件上传至仓库的目标路径", required = false)
-    val frontendDestPath: String? = "\${atomCode}/\${version}"
+    @get:Schema(title = "插件自定义UI前端文件上传至仓库的目标路径", required = false)
+    val frontendDestPath: String? = "\${{variables.atomCode}}/\${{variables.version}}",
+    @get:Schema(title = "操作系统名称", required = false)
+    val osName: String? = "\${{steps.scriptStep.outputs.matrixOsName}}",
+    @get:Schema(title = "操作系统cpu架构", required = false)
+    val osArch: String? = "\${{steps.scriptStep.outputs.matrixOsArch}}",
+    @get:Schema(title = "是否有可用的操作系统名称配置", required = false)
+    val validOsNameFlag: String? = null,
+    @get:Schema(title = "是否有可用的操作系统cpu架构配置", required = false)
+    val validOsArchFlag: String? = null,
+    @get:Schema(title = "原子执行入口", required = true)
+    val target: String = "\${{steps.scriptStep.outputs.target}}"
 ) : Element(name, id, status) {
 
     companion object {

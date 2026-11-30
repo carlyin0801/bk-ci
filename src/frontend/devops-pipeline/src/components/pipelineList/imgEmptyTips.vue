@@ -1,13 +1,31 @@
 <template>
     <section class="devops-empty-tips">
-        <img v-if="imgType !== 'noCollect'" :src="noDataSrc" alt="" class="no-data-pic">
-        <img v-if="imgType === 'noCollect'" :src="noCollect" alt="" class="no-collect-pic">
+        <bk-exception
+            v-if="imgType !== 'noCollect'"
+            class="no-data-pic"
+            type="empty"
+            scene="part"
+        />
+        <img
+            v-if="imgType === 'noCollect'"
+            :src="noCollect"
+            alt=""
+            class="no-collect-pic"
+        >
         <p class="title">{{ title }}</p>
         <p class="desc">{{ desc }}</p>
         <p class="btns-row">
             <slot name="btns">
                 <template v-if="btns.length">
-                    <bk-button v-for="(btn, index) of btns" :disabled="btnDisabled" :theme="btn.theme" :size="btn.size" :key="index" @click="btn.handler">
+                    <bk-button
+                        v-perm="permissionData ? permParams : {}"
+                        v-bind="btnParams"
+                        v-for="(btn, index) of btns"
+                        :theme="btn.theme"
+                        :size="btn.size"
+                        :key="index"
+                        @click="btn.handler"
+                    >
                         {{ btn.text }}
                     </bk-button>
                 </template>
@@ -17,7 +35,6 @@
 </template>
 
 <script>
-    import noData from '@/images/box.png'
     export default {
         props: {
             imgType: {
@@ -41,17 +58,38 @@
             btnDisabled: {
                 type: Boolean,
                 default: false
+            },
+            hasPermission: {
+                type: Boolean
+            },
+            disablePermissionApi: {
+                type: Boolean
+            },
+            permissionData: {
+                type: Object
             }
         },
         data () {
             return {
-                noDataSrc: '',
-                noCollect: ''
+                noCollect: '',
+                permParams: {}
+            }
+        },
+        computed: {
+            btnParams () {
+                return !this.permissionData
+                    ? {
+                        disabled: this.btnDisabled
+                    }
+                    : {}
             }
         },
         created () {
-            this.noDataSrc = noData
             this.noCollect = require(`../../images/${this.$i18n.locale}-no-collect.png`)
+            
+            if (this.permissionData) this.permParams.permissionData = this.permissionData
+            if (this.hasPermission !== 'undefined') this.permParams.hasPermission = this.hasPermission
+            if (this.disablePermissionApi !== 'undefined') this.permParams.disablePermissionApi = this.disablePermissionApi
         }
     }
 </script>
@@ -60,18 +98,16 @@
     @import './../../scss/conf';
 
     .devops-empty-tips {
-        width: 913px;
-        margin: 0 auto;
         text-align: center;
+        margin: 6% auto !important;
         .title {
             color: #333C48;
             font-size: 18px;
             line-height: 26px;
+            margin: 10px 0 20px;
             // font-weight: bold;
         }
         .desc {
-            margin-top: 10px;
-            margin-bottom: 20px;
             color: $fontWeightColor;
             font-size: 14px;
         }
@@ -83,17 +119,16 @@
                 }
             }
         }
-        .no-data-pic {
-            margin-top: 90px;
-            margin-bottom: 14px;
-            max-width: 320px;
-            max-height: 320px;
-        }
         .no-collect-pic {
             margin-top: 40px;
             margin-bottom: 24px;
             width: 320px;
             height: 320px;
+        }
+    }
+    .no-data-pic {
+        .bk-exception-text.part-text {
+            display: none !important;
         }
     }
 </style>

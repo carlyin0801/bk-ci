@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -46,23 +46,44 @@ class GithubWebhookElementParams : ScmWebhookElementParams<CodeGithubWebHookTrig
         variables: Map<String, String>
     ): WebHookParams? {
         val params = WebHookParams(
-            repositoryConfig = RepositoryConfigUtils.replaceCodeProp(
-                repositoryConfig = RepositoryConfigUtils.buildConfig(element),
+            repositoryConfig = RepositoryConfigUtils.buildWebhookConfig(
+                element = element,
                 variables = variables
-            )
+            ).third
         )
-        params.excludeUsers = if (element.excludeUsers == null || element.excludeUsers!!.isEmpty()) {
+        with(element) {
+            params.includeUsers = EnvUtils.parseEnv(includeUsers.orEmpty(), variables)
+            params.excludeUsers = if (excludeUsers == null || excludeUsers!!.isEmpty()) {
+                ""
+            } else {
+                EnvUtils.parseEnv(excludeUsers!!, variables)
+            }
+            params.branchName = if (element.branchName.isNullOrEmpty()) {
+                ""
+            } else {
+                EnvUtils.parseEnv(element.branchName!!, variables)
+            }
+            params.eventType = element.eventType
+            params.excludeBranchName = EnvUtils.parseEnv(element.excludeBranchName ?: "", variables)
+            params.codeType = CodeType.GITHUB
+            params.includeCrState = joinToString(includeCrState)
+            params.includeNoteComment = includeNoteComment
+            params.includeNoteTypes = joinToString(includeNoteTypes)
+            params.includeIssueAction = joinToString(includeIssueAction)
+            params.includeAssignees = EnvUtils.parseEnv(element.includeAssignees ?: "", variables)
+            params.excludeAssignees = EnvUtils.parseEnv(element.excludeAssignees ?: "", variables)
+            params.includeMrAction = joinToString(includeMrAction)
+            params.includeLabels = EnvUtils.parseEnv(element.includeLabels ?: "", variables)
+            params.excludeLabels = EnvUtils.parseEnv(element.excludeLabels ?: "", variables)
+        }
+        return params
+    }
+
+    fun joinToString(list: List<String>?): String {
+        return if (list.isNullOrEmpty()) {
             ""
         } else {
-            EnvUtils.parseEnv(element.excludeUsers!!, variables)
+            list.joinToString(",")
         }
-        if (element.branchName == null) {
-            return null
-        }
-        params.branchName = EnvUtils.parseEnv(element.branchName!!, variables)
-        params.eventType = element.eventType
-        params.excludeBranchName = EnvUtils.parseEnv(element.excludeBranchName ?: "", variables)
-        params.codeType = CodeType.GITHUB
-        return params
     }
 }

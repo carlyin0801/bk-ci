@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -92,7 +92,7 @@ class QualityCountService @Autowired constructor(
             if (pipelineInterceptList.size == INTERCEPT_PIPELINE_LIST_SIZE) return pipelineInterceptList
         }
         for (count in 1..(INTERCEPT_PIPELINE_LIST_SIZE - pipelineInterceptList.size)) {
-            pipelineInterceptList.add(CountPipelineIntercept("", "暂无流水线", 0))
+            pipelineInterceptList.add(CountPipelineIntercept("", "no pipeline", 0))
         }
 
         return pipelineInterceptList

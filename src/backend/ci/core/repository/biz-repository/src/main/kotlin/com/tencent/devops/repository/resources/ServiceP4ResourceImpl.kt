@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -32,7 +32,9 @@ import com.tencent.devops.common.api.pojo.Result
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.repository.api.ServiceP4Resource
 import com.tencent.devops.repository.service.scm.Ip4Service
+import com.tencent.devops.scm.code.p4.api.P4ChangeList
 import com.tencent.devops.scm.code.p4.api.P4FileSpec
+import com.tencent.devops.scm.code.p4.api.P4ServerInfo
 import org.springframework.beans.factory.annotation.Autowired
 
 @RestResource
@@ -46,7 +48,6 @@ class ServiceP4ResourceImpl @Autowired constructor(
         repositoryType: RepositoryType?,
         change: Int
     ): Result<List<P4FileSpec>> {
-
         return Result(
             p4Service.getChangelistFiles(
                 projectId = projectId,
@@ -87,6 +88,52 @@ class ServiceP4ResourceImpl @Autowired constructor(
                 reversion = reversion,
                 username = username,
                 password = password
+            )
+        )
+    }
+
+    override fun getServerInfo(
+        projectId: String,
+        repositoryId: String,
+        repositoryType: RepositoryType?
+    ): Result<P4ServerInfo> {
+        return Result(
+            p4Service.getServerInfo(
+                projectId = projectId,
+                repositoryId = repositoryId,
+                repositoryType = repositoryType
+            )
+        )
+    }
+
+    override fun getChangelist(
+        projectId: String,
+        repositoryId: String,
+        repositoryType: RepositoryType?,
+        change: Int
+    ): Result<P4ChangeList> {
+        return Result(
+            p4Service.getChangelist(
+                projectId = projectId,
+                repositoryId = repositoryId,
+                repositoryType = repositoryType,
+                change = change
+            )
+        )
+    }
+
+    override fun getShelvedChangeList(
+        projectId: String,
+        repositoryId: String,
+        repositoryType: RepositoryType?,
+        change: Int
+    ): Result<P4ChangeList> {
+        return Result(
+            p4Service.getShelvedChangeList(
+                projectId = projectId,
+                repositoryId = repositoryId,
+                repositoryType = repositoryType,
+                change = change
             )
         )
     }

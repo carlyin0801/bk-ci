@@ -62,6 +62,10 @@ export default {
         return api.post(`${STREAM_PERFIX}/user/basic/setting/${projectId}/save`, params)
     },
 
+    saveTriggerSetting (projectId, params) {
+        return api.post(`${STREAM_PERFIX}/user/basic/setting/${projectId}/save_review_setting`, params)
+    },
+
     getSetting (projectId) {
         return api.get(`${STREAM_PERFIX}/user/basic/setting/${projectId}`)
     },
@@ -117,8 +121,12 @@ export default {
                 redirectUrlType: 'SPEC'
             }
         }).then((res) => {
-            if (res.status === 403) location.href = res.url
-            else return res
+            if (res.status === 403) {
+                location.href = res.url
+                return Promise.reject(res.message)
+            } else {
+                return res
+            }
         })
     },
 
@@ -202,8 +210,14 @@ export default {
     /**
     * 设置agent构建并发数
     */
-    saveParallelTaskCount (projectId, nodeHashId, parallelTaskCount) {
-        return api.post(`${ENVIRNMENT_PERFIX}/user/environment/thirdPartyAgent/projects/${projectId}/nodes/${nodeHashId}/parallelTaskCount?parallelTaskCount=${parallelTaskCount}`).then(response => {
+    saveParallelTaskCount ({ projectId, nodeHashId, count }) {
+        return api.post(`${ENVIRNMENT_PERFIX}/user/environment/thirdPartyAgent/projects/${projectId}/nodes/${nodeHashId}/parallelTaskCount?parallelTaskCount=${count }`).then(response => {
+            return response
+        })
+    },
+    
+    saveDockerParallelTaskCount ({ projectId, nodeHashId, count }) {
+        return api.post(`${ENVIRNMENT_PERFIX}/user/environment/thirdPartyAgent/projects/${projectId}/nodes/${nodeHashId}/dockerParallelTaskCount?count=${count}`).then(response => {
             return response
         })
     },

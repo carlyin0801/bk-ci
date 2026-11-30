@@ -1,9 +1,27 @@
 <template>
-    <article class="add-comment" @click.self="cancle">
-        <section class="add-main" v-bkloading="{ isLoading }">
-            <h3 class="add-title">为{{name}} {{ $t('store.评分') }} </h3>
-            <comment-rate class="add-rate" :edit="true" :rate="rate" :height="24" :width="23" @chooseRate="chooseRate"></comment-rate>
-            <textarea class="add-content g-input-border" v-model="comment" :placeholder="$t('store.请输入你的评论内容（字数上限为500字）')" ref="commentText"></textarea>
+    <article
+        class="add-comment"
+        @click.self="cancle"
+    >
+        <section
+            class="add-main"
+            v-bkloading="{ isLoading }"
+        >
+            <h3 class="add-title">为{{ name }} {{ $t('store.评分') }} </h3>
+            <comment-rate
+                class="add-rate"
+                :edit="true"
+                :rate="rate"
+                :height="24"
+                :width="23"
+                @chooseRate="chooseRate"
+            ></comment-rate>
+            <textarea
+                class="add-content g-input-border"
+                v-model="comment"
+                :placeholder="$t('store.请输入你的评论内容（字数上限为500字）')"
+                ref="commentText"
+            ></textarea>
             <h3 class="g-confirm-buttom">
                 <button @click="cancle"> {{ $t('store.取消') }} </button><button @click="confirm"> {{ $t('store.确定') }} </button>
             </h3>
@@ -31,29 +49,22 @@
             return {
                 isLoading: false,
                 rate: 0,
-                comment: '',
-                modifyCommentGenerator: {
-                    atom: (data) => this.requestAtomModifyComment(data),
-                    template: (data) => this.requestTemplateModifyComment(data),
-                    image: (data) => this.requestImageModifyComment(data)
-                },
-                addCommentGenerator: {
-                    atom: (postData) => this.requestAddAtomComment(postData),
-                    template: (postData) => this.requestAddTemplateComment(postData),
-                    image: (postData) => this.requestAddImageComment(postData)
-                },
-                getCommentGenerator: {
-                    atom: () => this.requestAtomUserComment(this.commentId),
-                    template: () => this.requestTemplateUserComment(this.commentId),
-                    image: () => this.requestImageUserComment(this.commentId)
-                }
+                comment: ''
             }
         },
 
         computed: {
             type () {
                 return this.$route.params.type
-            }
+            },
+            storeType () {
+                const storeTypeMap = {
+                    atom: 'ATOM',
+                    template: 'TEMPLATE',
+                    image: 'IMAGE',
+                }
+                return storeTypeMap[this.type]
+            },
         },
 
         mounted () {
@@ -62,22 +73,19 @@
         
         methods: {
             ...mapActions('store', [
-                'requestAddAtomComment',
-                'requestAddTemplateComment',
-                'requestTemplateModifyComment',
-                'requestTemplateUserComment',
-                'requestAtomModifyComment',
-                'requestAtomUserComment',
-                'requestAddImageComment',
-                'requestImageModifyComment',
-                'requestImageUserComment'
+                'requestAddComment',
+                'requestModifyComment',
+                'requestUserComment',
             ]),
 
             getComment () {
                 if (this.commentId) {
                     this.isLoading = true
-                    const method = this.getCommentGenerator[this.type]
-                    method().then((res) => {
+                    const params = {
+                        id: this.commentId,
+                    }
+                    
+                    this.requestUserComment(params).then((res) => {
                         this.rate = res.score || 5
                         this.comment = res.commentContent || ''
                     }).catch((err) => {
@@ -126,12 +134,13 @@
             modifyComment () {
                 const data = {
                     id: this.commentId,
+                    storeType: this.storeType,
                     postData: {
                         commentContent: this.comment,
                         score: this.rate
                     }
                 }
-                return this.modifyCommentGenerator[this.type](data).then(() => ({
+                return this.requestModifyComment(data).then(() => ({
                     commentId: this.commentId,
                     commentContent: this.comment,
                     score: this.rate,
@@ -143,12 +152,13 @@
                 const data = {
                     id: this.id,
                     code: this.code,
+                    storeType: this.storeType,
                     postData: {
                         commentContent: this.comment,
                         score: this.rate
                     }
                 }
-                return this.addCommentGenerator[this.type](data)
+                return this.requestAddComment(data)
             }
         }
     }

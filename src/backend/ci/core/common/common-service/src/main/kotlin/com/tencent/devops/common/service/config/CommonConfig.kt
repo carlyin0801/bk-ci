@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,6 +27,7 @@
 
 package com.tencent.devops.common.service.config
 
+import com.tencent.devops.common.api.constant.DEFAULT_LOCALE_LANGUAGE
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
 
@@ -47,6 +48,12 @@ class CommonConfig {
      */
     @Value("\${devopsGateway.host:#{null}}")
     val devopsHostGateway: String? = null
+
+    /**
+     * Devops白名单代理
+     */
+    @Value("\${devopsGateway.whiteProxy:#{null}}")
+    val devopsWhiteProxy: String? = null
 
     /**
      * DevOps API网关地址
@@ -109,6 +116,12 @@ class CommonConfig {
     val devopsShortUrlGateway: String? = null
 
     /**
+     * Devops devx API地址
+     */
+    @Value("\${devopsGateway.devxApi:#{null}}")
+    val devopsDevxApiHostGateway: String? = null
+
+    /**
      * 微服务端口
      */
     @Value("\${server.port:80}")
@@ -119,4 +132,40 @@ class CommonConfig {
      */
     @Value("\${sharding.routing.cacheSize:50000}")
     val shardingRoutingCacheSize: Long = 50000
+
+    /**
+     * bkrepo DevNet区域网关配置
+     */
+    @Value("\${devopsGateway.fileDevnetGateway:#{null}}")
+    val fileDevnetGateway: String? = null
+
+    /**
+     * bkrepo Idc区域网关配置
+     */
+    @Value("\${devopsGateway.fileIdcGateway:#{null}}")
+    val fileIdcGateway: String? = null
+
+    /**
+     * 蓝盾默认语言
+     */
+    @Value("\${bkci.defaultLocale:$DEFAULT_LOCALE_LANGUAGE}")
+    val devopsDefaultLocaleLanguage: String = DEFAULT_LOCALE_LANGUAGE
+
+    /**
+     * 蓝盾默认语言
+     */
+    @Value("\${bkci.supportLanguages:$DEFAULT_LOCALE_LANGUAGE}")
+    val devopsSupportLanguages: String = DEFAULT_LOCALE_LANGUAGE
+
+    /**
+     * codecc 访问地址
+     */
+    @Value("\${devopsGateway.codeccHostGateway:#{null}}")
+    val codeccHostGateway: String? = null
+
+    /**
+     * 当前集群是否为创作流集群
+     */
+    @Value("\${bkci.creativeStreamCluster:false}")
+    val creativeStreamCluster: Boolean = false
 }

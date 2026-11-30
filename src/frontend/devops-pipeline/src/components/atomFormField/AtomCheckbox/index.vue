@@ -1,10 +1,40 @@
 <template>
-    <bk-checkbox :disabled="disabled" :title="title" :value="value" @change="handleSwitch">
+    <bk-checkbox
+        :disabled="disabled"
+        :title="title"
+        :value="value"
+        @change="handleSwitch"
+    >
         {{ text ? text : $t('editPage.checkOrNot') }}
-        <bk-popover v-if="desc" placement="top">
-            <i class="bk-icon icon-info-circle"></i>
-            <div slot="content" style="white-space: pre-wrap;max-width: 300px">
-                <div :class="{ 'disabled-color': disabled }"> {{ desc }} </div>
+        <bk-popover
+            v-if="desc"
+            placement="top"
+        >
+            <i
+                @click.stop
+                class="bk-icon icon-info-circle"
+            ></i>
+            <div
+                slot="content"
+                style="white-space: pre-wrap;max-width: 300px"
+            >
+                <div
+                    v-if="!customTip"
+                    :class="{ 'checkbox-tips-content': true,'disabled-color': disabled }"
+                >
+                    {{ desc }}
+                </div>
+                <div
+                    v-else
+                    class="checkbox-tips-content"
+                >
+                    <p
+                        v-for="(tip, index) in desc"
+                        :key="index"
+                    >
+                        {{ tip }}
+                    </p>
+                </div>
             </div>
         </bk-popover>
     </bk-checkbox>
@@ -25,14 +55,14 @@
                 type: String
             },
             desc: {
-                type: String,
-                default: false
-            },
-            title: {
-                type: String,
-                default: false
+                type: [String, Array],
+                default: ''
             },
             disabled: {
+                type: Boolean,
+                default: false
+            },
+            customTip: {
                 type: Boolean,
                 default: false
             }
@@ -54,5 +84,8 @@
     }
     .disabled-color {
         color: #ccc;
+    }
+    .checkbox-tips-content {
+        white-space: normal;
     }
 </style>

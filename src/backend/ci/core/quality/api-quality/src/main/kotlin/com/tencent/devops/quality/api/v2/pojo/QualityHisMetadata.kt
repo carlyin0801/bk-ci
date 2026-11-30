@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -36,8 +36,25 @@ data class QualityHisMetadata(
     val type: QualityDataType,
     val elementType: String,
     val taskId: String,
-    val taskName: String,
+    var taskName: String,
     val msg: String,
     val value: String,
-    val extra: String?
-)
+    val extra: String?,
+    val createTime: Long? = null
+) {
+    fun clone(): QualityHisMetadata {
+        return QualityHisMetadata(
+            enName = this.enName,
+            cnName = this.cnName,
+            detail = this.detail,
+            type = this.type,
+            elementType = this.elementType,
+            taskId = this.taskId,
+            taskName = this.taskName,
+            msg = this.msg,
+            value = this.value,
+            extra = this.extra,
+            createTime = this.createTime
+        )
+    }
+}

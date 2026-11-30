@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -32,21 +32,20 @@ import com.tencent.devops.artifactory.pojo.enums.FileChannelTypeEnum
 import com.tencent.devops.artifactory.pojo.enums.FileTypeEnum
 import com.tencent.devops.artifactory.service.ArchiveFileService
 import com.tencent.devops.artifactory.util.DefaultPathUtils
+import com.tencent.devops.common.api.util.FileUtil
 import com.tencent.devops.common.auth.api.AuthPermission
 import com.tencent.devops.common.auth.api.AuthPermissionApi
 import com.tencent.devops.common.auth.api.AuthResourceType
 import com.tencent.devops.common.auth.code.PipelineAuthServiceCode
 import com.tencent.devops.common.client.Client
 import com.tencent.devops.common.service.config.CommonConfig
-import com.tencent.devops.common.service.utils.HomeHostUtil
 import com.tencent.devops.process.api.service.ServicePipelineResource
+import java.io.InputStream
+import java.net.URLDecoder
+import java.nio.charset.Charset
 import org.glassfish.jersey.media.multipart.FormDataContentDisposition
 import org.jooq.DSLContext
 import org.springframework.beans.factory.annotation.Autowired
-import java.io.InputStream
-import java.net.URLDecoder
-import java.net.URLEncoder
-import java.nio.charset.Charset
 
 @Suppress("MagicNumber")
 abstract class ArchiveFileServiceImpl : ArchiveFileService {
@@ -80,9 +79,12 @@ abstract class ArchiveFileServiceImpl : ArchiveFileService {
         fileType: FileTypeEnum?,
         props: Map<String, String?>?,
         fileChannelType: FileChannelTypeEnum,
-        logo: Boolean?
+        staticFlag: Boolean?
     ): String {
-        val fileName = String(disposition.fileName.toByteArray(Charset.forName("ISO8859-1")), Charset.forName("UTF-8"))
+        // disposition.fileName 由客户端控制，basename 化阻断 ../、绝对路径等危险输入；
+        // 这里在 ISO-8859-1 → UTF-8 解码之前先做净化，避免后续被作为子路径拼接到 destPath
+        val rawName = String(disposition.fileName.toByteArray(Charset.forName("ISO8859-1")), Charset.forName("UTF-8"))
+        val fileName = FileUtil.getSafeFileName(rawName)
         val file = DefaultPathUtils.randomFile(fileName)
         file.outputStream().use { inputStream.copyTo(it) }
         return try {
@@ -95,7 +97,7 @@ abstract class ArchiveFileServiceImpl : ArchiveFileService {
                 fileType = fileType,
                 props = props,
                 fileChannelType = fileChannelType,
-                logo = logo
+                staticFlag = staticFlag
             )
         } finally {
             file.delete()
@@ -113,7 +115,9 @@ abstract class ArchiveFileServiceImpl : ArchiveFileService {
         disposition: FormDataContentDisposition,
         fileChannelType: FileChannelTypeEnum
     ): String {
-        val fileName = URLDecoder.decode(disposition.fileName, "utf-8")
+        // disposition.fileName 由客户端控制，先 basename 化再 URL 解码后做最终校验，
+        // 否则会被直接拼到 destPath，攻击者可通过 ../ 写出 customFilePath 之外的位置
+        val fileName = FileUtil.getSafeFileName(URLDecoder.decode(disposition.fileName, "utf-8"))
         val destPath = if (customFilePath?.endsWith(fileName) != true) {
             (customFilePath ?: "") + fileSeparator + fileName
         } else {
@@ -179,43 +183,12 @@ abstract class ArchiveFileServiceImpl : ArchiveFileService {
         return flag
     }
 
-    protected fun generateFileDownloadUrl(
+    /**
+     * 生成文件下载链接
+     */
+    abstract fun generateFileDownloadUrl(
         fileChannelType: FileChannelTypeEnum,
         destPath: String,
         fullUrl: Boolean = true
-    ): String {
-        val urlPrefix = StringBuilder()
-        when (fileChannelType) {
-            FileChannelTypeEnum.WEB_SHOW -> {
-                if (fullUrl) {
-                    urlPrefix.append(HomeHostUtil.getHost(commonConfig.devopsHostGateway!!))
-                }
-                urlPrefix.append("/ms/artifactory/api/user/artifactories/file/download")
-            }
-            FileChannelTypeEnum.WEB_DOWNLOAD -> {
-                if (fullUrl) {
-                    urlPrefix.append(HomeHostUtil.getHost(commonConfig.devopsHostGateway!!))
-                }
-                urlPrefix.append("/ms/artifactory/api/user/artifactories/file/download/local")
-            }
-            FileChannelTypeEnum.SERVICE -> {
-                if (fullUrl) {
-                    urlPrefix.append(HomeHostUtil.getHost(commonConfig.devopsApiGateway!!))
-                }
-                urlPrefix.append("/ms/artifactory/api/service/artifactories/file/download")
-            }
-            FileChannelTypeEnum.BUILD -> {
-                if (fullUrl) {
-                    urlPrefix.append(HomeHostUtil.getHost(commonConfig.devopsBuildGateway!!))
-                }
-                urlPrefix.append("/ms/artifactory/api/build/artifactories/file/download")
-            }
-        }
-        val filePath = URLEncoder.encode("/$destPath", "UTF-8")
-        return if (fileChannelType == FileChannelTypeEnum.WEB_SHOW) {
-            "$urlPrefix/${URLEncoder.encode(filePath, "UTF-8")}"
-        } else {
-            "$urlPrefix?filePath=$filePath"
-        }
-    }
+    ): String
 }

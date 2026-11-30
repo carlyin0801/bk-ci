@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,35 +27,50 @@
 
 package com.tencent.devops.common.pipeline.pojo.element.matrix
 
+import com.tencent.devops.common.pipeline.NameAndValue
 import com.tencent.devops.common.pipeline.pojo.element.Element
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import com.tencent.devops.common.pipeline.pojo.element.atom.ManualReviewParam
+import io.swagger.v3.oas.annotations.media.Schema
 
-@ApiModel("流水线模型-矩阵纯运行状态插件", description = MatrixStatusElement.classType)
+@Schema(title = "流水线模型-矩阵纯运行状态插件", description = MatrixStatusElement.classType)
 data class MatrixStatusElement(
-    @ApiModelProperty("任务名称", required = true)
+    @get:Schema(title = "任务名称", required = true)
     override var name: String = "状态插件",
-    @ApiModelProperty("插件ID", required = false)
+    @get:Schema(title = "插件ID", required = false)
     override var id: String? = null,
-    @ApiModelProperty("执行状态", required = false)
+    @get:Schema(title = "执行状态", required = false)
     override var status: String? = null,
-    @ApiModelProperty("执行次数", required = false)
+    @get:Schema(title = "执行次数", required = false)
     override var executeCount: Int = 1,
-    @ApiModelProperty("执行时间", required = false)
+    @get:Schema(title = "执行时间", required = false)
     override var elapsed: Long? = null,
-    @ApiModelProperty("启动时间", required = false)
+    @get:Schema(title = "启动时间", required = false)
     override var startEpoch: Long? = null,
-    @ApiModelProperty("上下文标识", required = false)
+    @get:Schema(title = "上下文标识", required = false)
     override var stepId: String?,
-    @ApiModelProperty("原插件的类型标识")
-    var originClassType: String,
+    @get:Schema(title = "用户自定义环境变量（插件运行时写入环境）", required = false)
+    override var customEnv: List<NameAndValue>? = null,
+    @get:Schema(title = "原插件的类型标识")
+    val originClassType: String,
+    @get:Schema(title = "原插件的市场标识")
+    val originAtomCode: String?,
+    @get:Schema(title = "原插件的内置标识")
+    val originTaskAtom: String?,
     // 当状态插件为质量红线插件是需要专门保存
-    @ApiModelProperty("审核人", required = true)
+    @get:Schema(title = "审核人", required = false)
     var reviewUsers: MutableList<String>? = null,
-    @ApiModelProperty("拦截原子", required = false)
+    @get:Schema(title = "实际审核人", required = false)
+    var actualReviewUsers: MutableList<String>? = null,
+    @get:Schema(title = "拦截原子", required = false)
     var interceptTask: String? = null,
-    @ApiModelProperty("拦截原子名称", required = false)
-    var interceptTaskName: String? = null
+    @get:Schema(title = "拦截原子名称", required = false)
+    var interceptTaskName: String? = null,
+    @get:Schema(title = "描述(人工审核插件使用)", required = false)
+    var desc: String? = null,
+    @get:Schema(title = "参数列表(人工审核插件使用)", required = false)
+    var params: MutableList<ManualReviewParam>? = null,
+    @get:Schema(title = "描述是否必填(人工审核插件使用)", required = false)
+    var suggestRequired: Boolean? = false
 ) : Element(
     name = name,
     status = status,
@@ -70,5 +85,7 @@ data class MatrixStatusElement(
 
     override fun getClassType() = classType
 
-    override fun getTaskAtom() = originClassType
+    override fun getTaskAtom() = originTaskAtom ?: ""
+
+    override fun getAtomCode() = originAtomCode ?: ""
 }

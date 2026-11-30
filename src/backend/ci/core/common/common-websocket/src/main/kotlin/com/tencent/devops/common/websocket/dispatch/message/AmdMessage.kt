@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -32,7 +32,7 @@ import com.tencent.devops.common.websocket.pojo.NotifyPost
 data class AmdMessage(
     val atomId: String?,
     override val userId: String,
-    override val sessionList: List<String>?,
+    override val sessionList: Set<String>?,
     override var page: String?,
     override var notifyPost: NotifyPost
 ) : SendMessage(userId, page, sessionList, notifyPost)

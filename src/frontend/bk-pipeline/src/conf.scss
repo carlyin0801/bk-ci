@@ -1,7 +1,7 @@
 /*!
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -32,13 +32,14 @@ $fontBoldColor: #333948;
 $fontLighterColor: #c4cdd6;
 
 
+$unexecColor: #c4cdd6;
 // 主体 icon 颜色
 $iconPrimaryColor: #3c96ff;
 $primaryColor: #3c96ff;
 
 // 成功 icon 颜色
-$iconSuccessColor: #34d97b;
-$successColor: #34d97b;
+$iconSuccessColor: #5AC882;
+$successColor: #5AC882;
 
 // 暂停颜色
 $iconPauseColor: #ff9801;
@@ -93,8 +94,6 @@ $addIconLeftMargin: $StageMargin * 0.5 - $reviewIconSize * 0.5;
 $addIconRightMargin: $reviewIconSize * 0.5 + $StageMargin * 0.5;
 $addIconLeft: -$addIconRightMargin;
 $appendIconRight: -$addIconLeftMargin - $addBtnSize;
-
-
 
 @mixin ellipsis ($max-width: auto) {
     display: inline-block;

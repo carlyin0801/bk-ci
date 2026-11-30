@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,117 +27,73 @@
 
 package com.tencent.devops.process.engine.service.measure
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.google.common.cache.CacheBuilder
 import com.google.common.cache.CacheLoader
 import com.tencent.devops.common.api.constant.KEY_CHANNEL
 import com.tencent.devops.common.api.constant.KEY_END_TIME
 import com.tencent.devops.common.api.constant.KEY_START_TIME
+import com.tencent.devops.common.api.constant.KEY_VERSION
 import com.tencent.devops.common.api.pojo.AtomMonitorData
 import com.tencent.devops.common.api.pojo.OrganizationDetailInfo
-import com.tencent.devops.common.api.util.JsonUtil
 import com.tencent.devops.common.api.util.timestampmilli
 import com.tencent.devops.common.event.dispatcher.pipeline.PipelineEventDispatcher
 import com.tencent.devops.common.event.pojo.measure.AtomMonitorReportBroadCastEvent
-import com.tencent.devops.common.event.pojo.measure.MeasureRequest
 import com.tencent.devops.common.event.pojo.pipeline.PipelineBuildTaskFinishBroadCastEvent
-import com.tencent.devops.common.pipeline.Model
 import com.tencent.devops.common.pipeline.enums.BuildStatus
-import com.tencent.devops.common.pipeline.enums.StartType
 import com.tencent.devops.common.redis.RedisOperation
-import com.tencent.devops.measure.pojo.ElementMeasureData
-import com.tencent.devops.measure.pojo.PipelineBuildData
 import com.tencent.devops.process.engine.pojo.PipelineBuildTask
+import com.tencent.devops.process.engine.service.PipelineInfoService
 import com.tencent.devops.process.engine.service.PipelineTaskService
 import com.tencent.devops.process.service.BuildVariableService
 import com.tencent.devops.process.service.ProjectCacheService
-import com.tencent.devops.process.service.measure.AtomMonitorEventDispatcher
-import com.tencent.devops.process.service.measure.MeasureEventDispatcher
+import com.tencent.devops.common.event.dispatcher.SampleEventDispatcher
 import com.tencent.devops.process.template.service.TemplateService
-import com.tencent.devops.process.utils.PIPELINE_START_PARENT_BUILD_ID
-import com.tencent.devops.process.utils.PIPELINE_START_PARENT_PIPELINE_ID
-import com.tencent.devops.store.pojo.common.KEY_VERSION
 import org.apache.lucene.util.RamUsageEstimator
+import org.jooq.DSLContext
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.stereotype.Service
+import java.util.Optional
 import java.util.concurrent.TimeUnit
+import kotlin.jvm.optionals.getOrNull
 
 @Suppress("ALL", "UNUSED")
-class MeasureServiceImpl constructor(
-    private val projectCacheService: ProjectCacheService,
-    private val pipelineTaskService: PipelineTaskService,
-    private val buildVariableService: BuildVariableService,
-    private val templateService: TemplateService,
-    private val redisOperation: RedisOperation,
-    private val pipelineEventDispatcher: PipelineEventDispatcher,
-    private val atomMonitorSwitch: String,
-    private val maxMonitorDataSize: String = "1677216",
-    private val measureEventDispatcher: MeasureEventDispatcher,
-    private val atomMonitorEventDispatcher: AtomMonitorEventDispatcher
-) : MeasureService {
+@Service
+class MeasureServiceImpl : MeasureService {
 
-    override fun postPipelineData(
-        projectId: String,
-        pipelineId: String,
-        buildId: String,
-        startTime: Long,
-        startType: String,
-        username: String,
-        buildStatus: BuildStatus,
-        buildNum: Int,
-        model: Model?,
-        errorInfoList: String?
-    ) {
-        try {
-            if (model == null) {
-                return
-            }
+    @Autowired
+    lateinit var projectCacheService: ProjectCacheService
 
-            val parentPipelineId = buildVariableService.getVariable(
-                projectId = projectId,
-                buildId = buildId,
-                varName = PIPELINE_START_PARENT_PIPELINE_ID
-            ) ?: ""
-            val parentBuildId = buildVariableService.getVariable(
-                projectId = projectId,
-                buildId = buildId,
-                varName = PIPELINE_START_PARENT_BUILD_ID
-            ) ?: ""
-            val metaInfo = mapOf(
-                "parentPipelineId" to parentPipelineId,
-                "parentBuildId" to parentBuildId
-            )
+    @Autowired
+    lateinit var pipelineTaskService: PipelineTaskService
 
-            val data = PipelineBuildData(
-                projectId = projectId,
-                pipelineId = pipelineId,
-                templateId = templateService.getTemplateIdByPipeline(projectId, pipelineId) ?: "",
-                buildId = buildId,
-                beginTime = startTime,
-                endTime = System.currentTimeMillis(),
-                startType = StartType.toStartType(startType),
-                buildUser = username,
-                isParallel = false,
-                buildResult = buildStatus,
-                pipeline = JsonUtil.getObjectMapper().writeValueAsString(model),
-                buildNum = buildNum,
-                metaInfo = metaInfo,
-                errorInfoList = errorInfoList
-            )
+    @Autowired
+    lateinit var buildVariableService: BuildVariableService
 
-            val requestBody = JsonUtil.toJson(data, formatted = false)
-            measureEventDispatcher.dispatch(
-                MeasureRequest(
-                    projectId = projectId,
-                    pipelineId = pipelineId,
-                    buildId = buildId,
-                    type = MeasureRequest.MeasureType.PIPELINE,
-                    request = requestBody
-                )
-            )
-        } catch (ignored: Throwable) {
-            logger.warn("MK_postPipelineData|$buildId|message: ${ignored.message}")
-        }
-    }
+    @Autowired
+    lateinit var dslContext: DSLContext
+
+    @Autowired
+    lateinit var templateService: TemplateService
+
+    @Autowired
+    lateinit var pipelineInfoService: PipelineInfoService
+
+    @Autowired
+    lateinit var redisOperation: RedisOperation
+
+    @Autowired
+    lateinit var pipelineEventDispatcher: PipelineEventDispatcher
+
+    @Autowired
+    lateinit var sampleEventDispatcher: SampleEventDispatcher
+
+    @Value("\${build.atomMonitorData.report.switch:false}")
+    private val atomMonitorSwitch: String = "false"
+
+    @Value("\${build.atomMonitorData.report.maxMonitorDataSize:1677216}")
+    private val maxMonitorDataSize: String = "1677216"
 
     override fun postCancelData(projectId: String, pipelineId: String, buildId: String, userId: String) {
         try {
@@ -174,40 +130,10 @@ class MeasureServiceImpl constructor(
             val buildId = task.buildId
             val projectId = task.projectId
             val pipelineId = task.pipelineId
-            val name = task.taskName
             val userId = task.starter
             val vmSeqId = task.containerId
             val taskParams = task.taskParams
             val atomCode = task.atomCode ?: taskParams["atomCode"] as String? ?: task.taskType
-
-            val elementMeasureData = ElementMeasureData(
-                id = taskId,
-                name = name,
-                pipelineId = pipelineId,
-                projectId = projectId,
-                buildId = buildId,
-                atomCode = atomCode,
-                status = status,
-                beginTime = startTime,
-                endTime = System.currentTimeMillis(),
-                type = type,
-                errorCode = errorCode,
-                errorType = errorType,
-                errorMsg = errorMsg
-            )
-
-            val requestBody = ObjectMapper().writeValueAsString(elementMeasureData)
-
-            measureEventDispatcher.dispatch(
-                MeasureRequest(
-                    projectId = projectId,
-                    pipelineId = pipelineId,
-                    buildId = buildId,
-                    type = MeasureRequest.MeasureType.TASK,
-                    request = requestBody
-                )
-            )
-
             pipelineEventDispatcher.dispatch(
                 PipelineBuildTaskFinishBroadCastEvent(
                     source = "build-element-$taskId",
@@ -277,21 +203,28 @@ class MeasureServiceImpl constructor(
                 ),
                 extData = extData
             )
-            atomMonitorEventDispatcher.dispatch(AtomMonitorReportBroadCastEvent(atomMonitorData))
+            sampleEventDispatcher.dispatch(
+                AtomMonitorReportBroadCastEvent(
+                    pipelineId = pipelineId,
+                    projectId = projectId,
+                    buildId = buildId,
+                    monitorData = atomMonitorData
+                )
+            )
         } catch (ignored: Throwable) { // MK = Monitor Key
             logger.warn("MK_postTaskData|${task.buildId}|message: ${ignored.message}")
         }
     }
 
     private fun getSpecReportAtoms(): List<String> = try {
-        cache.get("specReportAtoms")?.split(",") ?: emptyList()
+        cache.get("specReportAtoms").getOrNull()?.split(",") ?: emptyList()
     } catch (ignored: Exception) {
         emptyList()
     }
 
     private fun checkAtomMonitorSwitch(): Boolean {
         return try {
-            cache.get("atomMonitorSwitch")?.toBoolean() ?: true
+            cache.get("atomMonitorSwitch").getOrNull()?.toBoolean() ?: true
         } catch (ignored: Exception) {
             atomMonitorSwitch.toBoolean()
         }
@@ -299,8 +232,8 @@ class MeasureServiceImpl constructor(
 
     private val cache = CacheBuilder.newBuilder().maximumSize(CACHE_SIZE)
         .expireAfterWrite(CACHE_TIME, TimeUnit.MINUTES)
-        .build(object : CacheLoader<String, String>() {
-            override fun load(key: String) = redisOperation.get(key)
+        .build(object : CacheLoader<String, Optional<String>>() {
+            override fun load(key: String) = Optional.ofNullable(redisOperation.get(key))
         })
 
     companion object {

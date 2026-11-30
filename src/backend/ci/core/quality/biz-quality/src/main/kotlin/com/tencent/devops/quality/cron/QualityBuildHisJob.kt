@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -45,11 +45,18 @@ class QualityBuildHisJob @Autowired constructor(
 
     private val logger = LoggerFactory.getLogger(QualityBuildHisJob::class.java)
 
-    @Value("\${quality.build.his.clean.timeGap:15}")
+    @Value("\${quality.buildHis.clean.timeGap:15}")
     var cleanTimeGapDay: Long = 12
+
+    @Value("\${quality.buildHis.clean.enable:#{false}}")
+    val cleanEnable: Boolean = false
 
     @Scheduled(cron = "0 0 6 * * ?")
     fun clean() {
+        if (!cleanEnable) {
+            logger.info("quality buildHis daily clean disabled.")
+            return
+        }
         val key = this::class.java.name + "#" + Thread.currentThread().stackTrace[1].methodName
         val lock = RedisLock(redisOperation, key, 3600L)
         try {

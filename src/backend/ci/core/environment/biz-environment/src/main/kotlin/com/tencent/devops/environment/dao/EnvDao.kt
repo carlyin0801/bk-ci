@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,13 +28,19 @@
 package com.tencent.devops.environment.dao
 
 import com.tencent.devops.common.api.exception.ErrorCodeException
+import com.tencent.devops.common.api.pojo.OS
+import com.tencent.devops.common.api.util.HashUtil
 import com.tencent.devops.environment.constant.EnvironmentMessageCode
+import com.tencent.devops.environment.pojo.enums.EnvNodeType
 import com.tencent.devops.environment.pojo.enums.EnvType
 import com.tencent.devops.model.environment.tables.TEnv
 import com.tencent.devops.model.environment.tables.records.TEnvRecord
-import org.jooq.DSLContext
-import org.springframework.stereotype.Repository
 import java.time.LocalDateTime
+import org.jooq.DSLContext
+import org.jooq.Record1
+import org.jooq.Result
+import org.jooq.impl.DSL
+import org.springframework.stereotype.Repository
 
 @Repository
 @Suppress("ALL")
@@ -71,38 +77,51 @@ class EnvDao {
         envName: String,
         envDesc: String,
         envType: String,
-        envVars: String
+        envNodeType: EnvNodeType,
+        envVars: String,
+        os: OS?
     ): Long {
         val now = LocalDateTime.now()
+        var envId = 0L
         with(TEnv.T_ENV) {
-            val record = dslContext.insertInto(
-                this,
-                PROJECT_ID,
-                ENV_NAME,
-                ENV_DESC,
-                ENV_TYPE,
-                ENV_VARS,
-                CREATED_USER,
-                UPDATED_USER,
-                CREATED_TIME,
-                UPDATED_TIME,
-                IS_DELETED
-            ).values(
-                projectId,
-                envName,
-                envDesc,
-                envType,
-                envVars,
-                userId,
-                userId,
-                now,
-                now,
-                false
-            )
-                .returning(ENV_ID)
-                .fetchOne()
-            return record!!.envId!!
+            dslContext.transaction { configuration ->
+                val transactionContext = DSL.using(configuration)
+                envId = transactionContext.insertInto(
+                    this,
+                    PROJECT_ID,
+                    ENV_NAME,
+                    ENV_DESC,
+                    ENV_TYPE,
+                    ENV_VARS,
+                    CREATED_USER,
+                    UPDATED_USER,
+                    CREATED_TIME,
+                    UPDATED_TIME,
+                    IS_DELETED,
+                    ENV_NODE_TYPE,
+                    OS
+                ).values(
+                    projectId,
+                    envName,
+                    envDesc,
+                    envType,
+                    envVars,
+                    userId,
+                    userId,
+                    now,
+                    now,
+                    false,
+                    envNodeType.name,
+                    os?.name
+                ).returning(ENV_ID).fetchOne()!!.envId
+                val hashId = HashUtil.encodeLongId(envId)
+                transactionContext.update(this)
+                    .set(ENV_HASH_ID, hashId)
+                    .where(ENV_ID.eq(envId))
+                    .execute()
+            }
         }
+        return envId
     }
 
     fun update(
@@ -126,11 +145,22 @@ class EnvDao {
         }
     }
 
-    fun list(dslContext: DSLContext, projectId: String): List<TEnvRecord> {
+    fun list(
+        dslContext: DSLContext,
+        projectId: String,
+        envName: String? = null,
+        envTypeList: List<String>? = null,
+        noEnvTypeList: List<String>? = null,
+        envIds: Collection<Long>? = null
+    ): List<TEnvRecord> {
         with(TEnv.T_ENV) {
             return dslContext.selectFrom(this)
                 .where(PROJECT_ID.eq(projectId))
                 .and(IS_DELETED.eq(false))
+                .let { if (envName != null) it.and(ENV_NAME.like("%$envName%")) else it }
+                .let { if (!envTypeList.isNullOrEmpty()) it.and(ENV_TYPE.`in`(envTypeList)) else it }
+                .let { if (!noEnvTypeList.isNullOrEmpty()) it.and(ENV_TYPE.notIn(noEnvTypeList)) else it }
+                .let { if (envIds != null) it.and(ENV_ID.`in`(envIds)) else it }
                 .orderBy(ENV_ID.desc())
                 .fetch()
         }
@@ -273,6 +303,79 @@ class EnvDao {
         with(TEnv.T_ENV) {
             return dslContext.selectCount().from(this).where(PROJECT_ID.eq(projectId).and(ENV_NAME.like("%$envName%")))
                 .fetchOne(0, Int::class.java)!!
+        }
+    }
+
+    fun getAllEnv(
+        dslContext: DSLContext,
+        limit: Int,
+        offset: Int
+    ): Result<Record1<Long>>? {
+        with(TEnv.T_ENV) {
+            return dslContext.select(ENV_ID).from(this)
+                .orderBy(CREATED_TIME.desc())
+                .limit(limit).offset(offset)
+                .fetch()
+        }
+    }
+
+    fun updateHashId(
+        dslContext: DSLContext,
+        id: Long,
+        hashId: String
+    ) {
+        with(TEnv.T_ENV) {
+            dslContext.update(this)
+                .set(ENV_HASH_ID, hashId)
+                .where(ENV_ID.eq(id))
+                .and(ENV_HASH_ID.isNull)
+                .execute()
+        }
+    }
+
+    fun updateEnvNodeType(
+        dslContext: DSLContext,
+        envId: Long,
+        envNodeType: EnvNodeType
+    ) {
+        with(TEnv.T_ENV) {
+            dslContext.update(this)
+                .set(ENV_NODE_TYPE, envNodeType.name)
+                .where(ENV_ID.eq(envId))
+                .execute()
+        }
+    }
+
+    fun fetchEnvTypeCount(
+        dslContext: DSLContext,
+        projectId: String,
+        createEnv: Boolean
+    ): Map<String, Int> {
+        with(TEnv.T_ENV) {
+            val dsl = dslContext.select(ENV_TYPE, DSL.count(ENV_ID)).from(this).where(PROJECT_ID.eq(projectId))
+            if (createEnv) {
+                dsl.and(ENV_TYPE.eq(EnvType.CREATE.name))
+            } else {
+                dsl.and(ENV_TYPE.ne(EnvType.CREATE.name))
+            }
+            return dsl.groupBy(ENV_TYPE).fetch().associate {
+                it.value1() to it.value2()
+            }
+        }
+    }
+
+    fun batchUpdateOs(
+        dslContext: DSLContext,
+        projectId: String,
+        envIdList: List<Long>,
+        os: OS
+    ) {
+        with(TEnv.T_ENV) {
+            dslContext.update(this)
+                .set(OS, os.name)
+                .where(PROJECT_ID.eq(projectId))
+                .and(ENV_ID.`in`(envIdList))
+                .execute()
         }
     }
 }

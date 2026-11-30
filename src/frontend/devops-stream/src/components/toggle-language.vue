@@ -8,7 +8,6 @@
             size="18"
             name="locale"
         ></icon>
-        {{$t('changeLang')}}
     </span>
 </template>
 
@@ -16,9 +15,10 @@
     import {
         defineComponent,
         getCurrentInstance
-    } from '@vue/composition-api'
+    } from 'vue'
     import {
-        setCookie
+        setCookie,
+        getSubdomain
     } from '@/utils'
 
     export default defineComponent({
@@ -33,7 +33,7 @@
                     // catch
                 }
                 instance.proxy.$i18n.locale = locale
-                setCookie('stream_language', locale, location.hostname)
+                setCookie('blueking_language', locale, getSubdomain())
                 location.reload()
             }
 

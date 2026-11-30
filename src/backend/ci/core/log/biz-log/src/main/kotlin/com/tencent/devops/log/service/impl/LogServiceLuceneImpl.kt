@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,6 +29,8 @@ package com.tencent.devops.log.service.impl
 
 import com.github.benmanes.caffeine.cache.Caffeine
 import com.tencent.devops.common.api.pojo.Page
+import com.tencent.devops.common.log.constant.Constants
+import com.tencent.devops.common.log.constant.LogMessageCode
 import com.tencent.devops.common.log.pojo.EndPageQueryLogs
 import com.tencent.devops.common.log.pojo.PageQueryLogs
 import com.tencent.devops.common.log.pojo.QueryLogs
@@ -36,22 +38,24 @@ import com.tencent.devops.common.log.pojo.enums.LogStatus
 import com.tencent.devops.common.log.pojo.enums.LogType
 import com.tencent.devops.common.log.pojo.message.LogMessage
 import com.tencent.devops.common.log.pojo.message.LogMessageWithLineNo
+import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.log.event.LogOriginEvent
 import com.tencent.devops.log.event.LogStatusEvent
 import com.tencent.devops.log.event.LogStorageEvent
 import com.tencent.devops.log.jmx.LogStorageBean
 import com.tencent.devops.log.lucene.LuceneClient
+import com.tencent.devops.log.lucene.LuceneLogQuery
 import com.tencent.devops.log.service.BuildLogPrintService
 import com.tencent.devops.log.service.IndexService
 import com.tencent.devops.log.service.LogService
 import com.tencent.devops.log.service.LogStatusService
 import com.tencent.devops.log.service.LogTagService
-import com.tencent.devops.log.util.Constants
+import com.tencent.devops.log.util.LogDownloadHeader
 import com.tencent.devops.log.util.LuceneIndexUtils
-import org.slf4j.LoggerFactory
+import jakarta.ws.rs.core.MediaType
+import jakarta.ws.rs.core.Response
 import java.util.concurrent.TimeUnit
-import javax.ws.rs.core.MediaType
-import javax.ws.rs.core.Response
+import org.slf4j.LoggerFactory
 import kotlin.math.ceil
 
 @Suppress("LongParameterList", "LargeClass", "TooManyFunctions", "ReturnCount")
@@ -80,7 +84,15 @@ class LogServiceLuceneImpl constructor(
     override fun addLogEvent(event: LogOriginEvent) {
         val logMessage = addLineNo(event.buildId, event.logs)
         if (logMessage.isNotEmpty()) {
-            buildLogPrintService.dispatchEvent(LogStorageEvent(event.buildId, logMessage))
+            buildLogPrintService.dispatchEvent(
+                event = LogStorageEvent(
+                    buildId = event.buildId,
+                    logs = logMessage,
+                    projectId = event.projectId,
+                    pipelineId = event.pipelineId
+                ),
+                recordTraffic = false
+            )
         }
     }
 
@@ -118,10 +130,12 @@ class LogServiceLuceneImpl constructor(
                 buildId = buildId,
                 tag = tag,
                 subTag = subTag,
-                jobId = jobId,
+                containerHashId = jobId,
                 executeCount = executeCount,
                 logStorageMode = logStorageMode,
-                finish = finished
+                finish = finished,
+                jobId = userJobId,
+                stepId = stepId
             )
         }
     }
@@ -132,19 +146,23 @@ class LogServiceLuceneImpl constructor(
         logType: LogType?,
         tag: String?,
         subTag: String?,
+        containerHashId: String?,
+        executeCount: Int?,
         jobId: String?,
-        executeCount: Int?
+        stepId: String?,
+        reverse: Boolean?
     ): QueryLogs {
-        val index = indexService.getIndexName(buildId)
         return doQueryInitLogs(
             buildId = buildId,
-            index = index,
             debug = debug,
             logType = logType,
             tag = tag,
             subTag = subTag,
+            containerHashId = containerHashId,
+            executeCount = executeCount,
             jobId = jobId,
-            executeCount = executeCount
+            stepId = stepId,
+            reverse = reverse
         )
     }
 
@@ -158,29 +176,47 @@ class LogServiceLuceneImpl constructor(
         logType: LogType?,
         tag: String?,
         subTag: String?,
+        containerHashId: String?,
+        executeCount: Int?,
         jobId: String?,
-        executeCount: Int?
+        stepId: String?
     ): QueryLogs {
-        val queryLogs = QueryLogs(buildId, getLogStatus(buildId, tag, subTag, jobId, executeCount))
+        val (queryLogs, index) = getQueryLogs(
+            buildId = buildId,
+            containerHashId = containerHashId,
+            tag = tag,
+            subTag = subTag,
+            executeCount = executeCount,
+            jobId = jobId,
+            stepId = stepId
+        )
+        if (index.isNullOrBlank()) return queryLogs
         try {
-            val logs = luceneClient.fetchLogs(
-                buildId = buildId,
-                debug = debug,
-                logType = logType,
-                tag = tag,
-                subTag = subTag,
-                jobId = jobId,
-                executeCount = executeCount,
-                before = end,
-                start = start,
-                size = null
+            val page = luceneClient.search(
+                index,
+                luceneQuery(
+                    buildId = buildId,
+                    debug = debug,
+                    logType = logType,
+                    tag = tag,
+                    subTag = subTag,
+                    containerHashId = containerHashId,
+                    executeCount = executeCount,
+                    jobId = jobId,
+                    stepId = stepId,
+                    startLineNo = start,
+                    endLineNo = end,
+                    size = num,
+                    reverse = !fromStart
+                )
             )
             if (!fromStart) {
-                logs.reverse()
+                page.logs.reverse()
             }
-            queryLogs.logs.addAll(logs)
+            queryLogs.logs.addAll(page.logs)
         } catch (ignore: Exception) {
             logger.error("Query more logs between lines failed, buildId: $buildId", ignore)
+            queryLogs.status = LogStatus.FAIL.status
         }
         return queryLogs
     }
@@ -192,19 +228,22 @@ class LogServiceLuceneImpl constructor(
         logType: LogType?,
         tag: String?,
         subTag: String?,
+        containerHashId: String?,
+        executeCount: Int?,
         jobId: String?,
-        executeCount: Int?
+        stepId: String?
     ): QueryLogs {
         return doQueryLogsAfterLine(
             buildId = buildId,
-            index = indexService.getIndexName(buildId),
             start = start,
             debug = debug,
             logType = logType,
             tag = tag,
             subTag = subTag,
+            containerHashId = containerHashId,
+            executeCount = executeCount,
             jobId = jobId,
-            executeCount = executeCount
+            stepId = stepId
         )
     }
 
@@ -216,20 +255,23 @@ class LogServiceLuceneImpl constructor(
         size: Int?,
         tag: String?,
         subTag: String?,
+        containerHashId: String?,
+        executeCount: Int?,
         jobId: String?,
-        executeCount: Int?
+        stepId: String?
     ): QueryLogs {
         return doQueryLogsBeforeLine(
             buildId = buildId,
-            index = indexService.getIndexName(buildId),
             before = end,
             debug = debug,
             logType = logType,
             tag = tag,
             subTag = subTag,
-            jobId = jobId,
+            containerHashId = containerHashId,
             executeCount = executeCount,
-            size = size ?: Constants.NORMAL_MAX_LINES
+            size = size ?: Constants.NORMAL_MAX_LINES,
+            jobId = jobId,
+            stepId = stepId
         )
     }
 
@@ -238,23 +280,36 @@ class LogServiceLuceneImpl constructor(
         buildId: String,
         tag: String?,
         subTag: String?,
-        jobId: String?,
+        containerHashId: String?,
         executeCount: Int?,
-        fileName: String?
+        fileName: String?,
+        jobId: String?,
+        stepId: String?
     ): Response {
+        val index = indexService.getBuildIndexName(buildId)
+        if (index.isNullOrBlank()) {
+            return Response.status(Response.Status.NOT_FOUND).build()
+        }
         val fileStream = luceneClient.fetchDocumentsStreaming(
-            buildId = buildId,
-            debug = false,
-            logType = null,
-            tag = tag,
-            subTag = subTag,
-            jobId = jobId,
-            executeCount = executeCount
+            index = index,
+            query = luceneQuery(
+                buildId = buildId,
+                debug = false,
+                logType = null,
+                tag = tag,
+                subTag = subTag,
+                containerHashId = containerHashId,
+                executeCount = executeCount,
+                jobId = jobId,
+                stepId = stepId
+            )
         )
-        val resultName = fileName ?: "$pipelineId-$buildId-log"
         return Response
             .ok(fileStream, MediaType.APPLICATION_OCTET_STREAM_TYPE)
-            .header("content-disposition", "attachment; filename = \"$resultName.log\"")
+            .header(
+                "content-disposition",
+                LogDownloadHeader.contentDisposition(fileName, pipelineId, buildId)
+            )
             .header("Cache-Control", "no-cache")
             .build()
     }
@@ -266,9 +321,11 @@ class LogServiceLuceneImpl constructor(
         logType: LogType?,
         tag: String?,
         subTag: String?,
-        jobId: String?,
+        containerHashId: String?,
         executeCount: Int?,
-        size: Int
+        size: Int,
+        jobId: String?,
+        stepId: String?
     ): EndPageQueryLogs {
         val queryLogs = EndPageQueryLogs(buildId)
         try {
@@ -278,9 +335,11 @@ class LogServiceLuceneImpl constructor(
                 logType = logType,
                 tag = tag,
                 subTag = subTag,
-                jobId = jobId,
+                containerHashId = containerHashId,
                 executeCount = executeCount,
-                size = size
+                size = size,
+                jobId = jobId,
+                stepId = stepId
             )
             queryLogs.startLineNo = result.logs.lastOrNull()?.lineNo ?: 0
             queryLogs.endLineNo = result.logs.firstOrNull()?.lineNo ?: 0
@@ -299,11 +358,22 @@ class LogServiceLuceneImpl constructor(
         logType: LogType?,
         tag: String?,
         subTag: String?,
-        jobId: String?,
+        containerHashId: String?,
         executeCount: Int?,
-        size: Int?
+        size: Int?,
+        jobId: String?,
+        stepId: String?
     ): QueryLogs {
-        val queryLogs = QueryLogs(buildId, true)
+        val (queryLogs, index) = getQueryLogs(
+            buildId = buildId,
+            containerHashId = containerHashId,
+            tag = tag,
+            subTag = subTag,
+            executeCount = executeCount,
+            jobId = jobId,
+            stepId = stepId
+        )
+        if (index.isNullOrBlank()) return queryLogs
         try {
             val result = doGetEndLogs(
                 buildId = buildId,
@@ -311,9 +381,11 @@ class LogServiceLuceneImpl constructor(
                 logType = logType,
                 tag = tag,
                 subTag = subTag,
-                jobId = jobId,
+                containerHashId = containerHashId,
                 executeCount = executeCount,
-                size = size ?: Constants.NORMAL_MAX_LINES
+                size = size ?: Constants.NORMAL_MAX_LINES,
+                jobId = jobId,
+                stepId = stepId
             )
             queryLogs.logs = result.logs
         } catch (ignore: Exception) {
@@ -329,10 +401,12 @@ class LogServiceLuceneImpl constructor(
         logType: LogType?,
         tag: String?,
         subTag: String?,
-        jobId: String?,
+        containerHashId: String?,
         executeCount: Int?,
         page: Int,
-        pageSize: Int
+        pageSize: Int,
+        jobId: String?,
+        stepId: String?
     ): PageQueryLogs {
         val pageResult = doQueryInitLogsPage(
             buildId = buildId,
@@ -340,23 +414,35 @@ class LogServiceLuceneImpl constructor(
             logType = logType,
             tag = tag,
             subTag = subTag,
-            jobId = jobId,
+            containerHashId = containerHashId,
             executeCount = executeCount,
             page = page,
-            pageSize = pageSize
-        )
-        val logSize = luceneClient.fetchLogsCount(
-            buildId = buildId,
-            debug = debug,
-            logType = logType,
-            tag = tag,
-            subTag = subTag,
+            pageSize = pageSize,
             jobId = jobId,
-            executeCount = executeCount
+            stepId = stepId
         )
+        val index = indexService.getBuildIndexName(buildId)
+        val logSize = if (index.isNullOrBlank()) {
+            0L
+        } else {
+            luceneClient.count(
+                index,
+                luceneQuery(
+                    buildId = buildId,
+                    debug = debug,
+                    logType = logType,
+                    tag = tag,
+                    subTag = subTag,
+                    containerHashId = containerHashId,
+                    executeCount = executeCount,
+                    jobId = jobId,
+                    stepId = stepId
+                )
+            )
+        }
         val totalPage = ceil((logSize + 0.0) / pageSize).toInt()
         val pageLog = Page(
-            count = logSize.toLong(),
+            count = logSize,
             page = page,
             pageSize = pageSize,
             totalPages = totalPage,
@@ -381,27 +467,44 @@ class LogServiceLuceneImpl constructor(
         logType: LogType?,
         tag: String? = null,
         subTag: String? = null,
-        jobId: String? = null,
+        containerHashId: String? = null,
         executeCount: Int?,
         page: Int,
-        pageSize: Int
+        pageSize: Int,
+        jobId: String?,
+        stepId: String?
     ): QueryLogs {
-        val queryLogs = QueryLogs(buildId, getLogStatus(buildId, tag, subTag, jobId, executeCount))
-
+        val (queryLogs, index) = getQueryLogs(
+            buildId = buildId,
+            containerHashId = containerHashId,
+            tag = tag,
+            subTag = subTag,
+            executeCount = executeCount,
+            jobId = jobId,
+            stepId = stepId
+        )
+        if (index.isNullOrBlank()) return queryLogs
         try {
-            val logs = luceneClient.fetchAllLogsInPage(
-                buildId = buildId,
-                debug = debug,
-                logType = logType,
-                tag = tag,
-                subTag = subTag,
-                jobId = jobId,
-                executeCount = executeCount,
-                page = page,
-                pageSize = pageSize
+            val endLineNo = pageSize.toLong() * page
+            val beginLineNo = endLineNo - pageSize + 1
+            val pageHits = luceneClient.search(
+                index,
+                luceneQuery(
+                    buildId = buildId,
+                    debug = debug,
+                    logType = logType,
+                    tag = tag,
+                    subTag = subTag,
+                    containerHashId = containerHashId,
+                    executeCount = executeCount,
+                    jobId = jobId,
+                    stepId = stepId,
+                    startLineNo = beginLineNo,
+                    endLineNo = endLineNo,
+                    size = pageSize
+                )
             )
-            queryLogs.logs.addAll(logs)
-            if (logs.isEmpty()) queryLogs.status = LogStatus.EMPTY.status
+            queryLogs.logs.addAll(pageHits.logs)
         } catch (ignore: Exception) {
             logger.error("Query init logs failed because of ${ignore.javaClass}. buildId: $buildId", ignore)
             queryLogs.status = LogStatus.FAIL.status
@@ -416,101 +519,94 @@ class LogServiceLuceneImpl constructor(
         logType: LogType?,
         tag: String?,
         subTag: String?,
-        jobId: String?,
+        containerHashId: String?,
         executeCount: Int?,
-        size: Int
+        size: Int,
+        jobId: String?,
+        stepId: String?
     ): QueryLogs {
-        logger.info("[$buildId|$tag|$subTag|$jobId|$executeCount] doGetEndLogs")
-        val logStatus = if (tag == null && jobId != null) getLogStatus(
+        logger.info("[$buildId|$tag|$subTag|$containerHashId|$executeCount] doGetEndLogs")
+        val (queryLogs, index) = getQueryLogs(
             buildId = buildId,
-            tag = jobId,
-            subTag = null,
-            jobId = null,
-            executeCount = executeCount
-        ) else getLogStatus(
-            buildId = buildId,
+            containerHashId = containerHashId,
             tag = tag,
             subTag = subTag,
-            jobId = jobId,
-            executeCount = executeCount
-        )
-        val queryLogs = QueryLogs(buildId, logStatus)
-        val logSize = luceneClient.fetchLogsCount(
-            buildId = buildId,
-            debug = debug,
-            logType = logType,
-            tag = tag,
-            subTag = subTag,
-            jobId = jobId,
-            executeCount = executeCount
-        )
-        val logs = luceneClient.fetchLogs(
-            buildId = buildId,
-            debug = debug,
-            logType = logType,
-            tag = tag,
-            subTag = subTag,
-            jobId = jobId,
             executeCount = executeCount,
-            start = (logSize - size).toLong()
+            jobId = jobId,
+            stepId = stepId
         )
-        queryLogs.logs = logs
-        queryLogs.hasMore = logSize > queryLogs.logs.size
+        if (index.isNullOrBlank()) return queryLogs
+        try {
+            val pageHits = luceneClient.search(
+                index,
+                luceneQuery(
+                    buildId = buildId,
+                    debug = debug,
+                    logType = logType,
+                    tag = tag,
+                    subTag = subTag,
+                    containerHashId = containerHashId,
+                    executeCount = executeCount,
+                    jobId = jobId,
+                    stepId = stepId,
+                    size = size,
+                    reverse = true
+                )
+            )
+            pageHits.logs.reverse()
+            queryLogs.logs = pageHits.logs
+            queryLogs.hasMore = pageHits.totalHits > pageHits.logs.size
+        } catch (ignore: Exception) {
+            logger.warn("Query end logs failed because of ${ignore.javaClass}. buildId: $buildId", ignore)
+            queryLogs.status = LogStatus.FAIL.status
+        }
         return queryLogs
     }
 
     private fun doQueryInitLogs(
         buildId: String,
-        index: String,
         debug: Boolean,
         logType: LogType?,
         tag: String? = null,
         subTag: String? = null,
-        jobId: String? = null,
-        executeCount: Int?
+        containerHashId: String? = null,
+        executeCount: Int?,
+        jobId: String?,
+        stepId: String?,
+        reverse: Boolean?
     ): QueryLogs {
         val startTime = System.currentTimeMillis()
-        logger.info("[$index|$buildId|$tag|$subTag|$jobId|$executeCount] doQueryInitLogs")
-        val logStatus = if (tag == null && jobId != null) getLogStatus(
+        val (queryLogs, index) = getQueryLogs(
             buildId = buildId,
-            tag = jobId,
-            subTag = null,
-            jobId = null,
-            executeCount = executeCount
-        ) else getLogStatus(
-            buildId = buildId,
+            containerHashId = containerHashId,
             tag = tag,
             subTag = subTag,
+            executeCount = executeCount,
             jobId = jobId,
-            executeCount = executeCount
+            stepId = stepId
         )
-
-        val subTags = if (tag.isNullOrBlank()) null else logTagService.getSubTags(buildId, tag)
-        val queryLogs = QueryLogs(buildId = buildId, finished = logStatus, subTags = subTags)
-
+        logger.info("[$index|$buildId|$tag|$subTag|$containerHashId|$executeCount] doQueryInitLogs")
+        if (index.isNullOrBlank()) return queryLogs
         try {
-            val size = luceneClient.fetchLogsCount(
-                buildId = buildId,
-                debug = debug,
-                logType = logType,
-                tag = tag,
-                subTag = subTag,
-                jobId = jobId,
-                executeCount = executeCount
-            )
-            val logs = luceneClient.fetchInitLogs(
-                buildId = buildId,
-                debug = debug,
-                logType = logType,
-                tag = tag,
-                subTag = subTag,
-                jobId = jobId,
-                executeCount = executeCount
+            val pageHits = luceneClient.search(
+                index,
+                luceneQuery(
+                    buildId = buildId,
+                    debug = debug,
+                    logType = logType,
+                    tag = tag,
+                    subTag = subTag,
+                    containerHashId = containerHashId,
+                    executeCount = executeCount,
+                    jobId = jobId,
+                    stepId = stepId,
+                    size = Constants.NORMAL_MAX_LINES,
+                    reverse = reverse == true
+                )
             )
             logger.info("logs query time cost: ${System.currentTimeMillis() - startTime}")
-            queryLogs.logs.addAll(logs)
-            if (logs.isEmpty()) queryLogs.status = LogStatus.EMPTY.status
-            queryLogs.hasMore = size > logs.size
+            queryLogs.logs.addAll(pageHits.logs)
+            queryLogs.hasMore = pageHits.totalHits > pageHits.logs.size
         } catch (ignore: Exception) {
             logger.error("Query init logs failed because of ${ignore.javaClass}. buildId: $buildId", ignore)
             queryLogs.status = LogStatus.FAIL.status
@@ -522,56 +618,51 @@ class LogServiceLuceneImpl constructor(
 
     private fun doQueryLogsAfterLine(
         buildId: String,
-        index: String,
         start: Long,
         debug: Boolean,
         logType: LogType?,
         tag: String?,
         subTag: String?,
+        containerHashId: String?,
+        executeCount: Int?,
         jobId: String?,
-        executeCount: Int?
+        stepId: String?
     ): QueryLogs {
-        logger.info("[$index|$buildId|$tag|$subTag|$jobId|$executeCount] doQueryLogsAfterLine")
-        val logStatus = if (tag == null && jobId != null) {
-            getLogStatus(
-                buildId = buildId,
-                tag = jobId,
-                subTag = null,
-                jobId = null,
-                executeCount = executeCount
-            )
-        } else {
-            getLogStatus(
-                buildId = buildId,
-                tag = tag,
-                subTag = subTag,
-                jobId = jobId,
-                executeCount = executeCount
-            )
-        }
-
-        val subTags = if (tag.isNullOrBlank()) null else logTagService.getSubTags(buildId, tag)
-        val moreLogs = QueryLogs(buildId = buildId, finished = logStatus, subTags = subTags)
-
+        val (moreLogs, index) = getQueryLogs(
+            buildId = buildId,
+            containerHashId = containerHashId,
+            tag = tag,
+            subTag = subTag,
+            executeCount = executeCount,
+            jobId = jobId,
+            stepId = stepId
+        )
+        logger.info("[$index|$buildId|$tag|$subTag|$containerHashId|$executeCount] doQueryLogsAfterLine")
+        if (index.isNullOrBlank()) return moreLogs
         try {
             val startTime = System.currentTimeMillis()
-            val logs = luceneClient.fetchLogs(
-                buildId = buildId,
-                debug = debug,
-                logType = logType,
-                tag = tag,
-                subTag = subTag,
-                jobId = jobId,
-                executeCount = executeCount,
-                start = start,
-                size = Constants.SCROLL_MAX_LINES * Constants.SCROLL_MAX_TIMES
+            val pageHits = luceneClient.search(
+                index,
+                luceneQuery(
+                    buildId = buildId,
+                    debug = debug,
+                    logType = logType,
+                    tag = tag,
+                    subTag = subTag,
+                    containerHashId = containerHashId,
+                    executeCount = executeCount,
+                    jobId = jobId,
+                    stepId = stepId,
+                    startLineNo = start,
+                    size = Constants.NORMAL_MAX_LINES
+                )
             )
 
             logger.info("logs query time cost: ${System.currentTimeMillis() - startTime}")
-            moreLogs.logs.addAll(logs)
-            moreLogs.hasMore = moreLogs.logs.size >= Constants.SCROLL_MAX_LINES * Constants.SCROLL_MAX_TIMES
+            moreLogs.logs.addAll(pageHits.logs)
+            moreLogs.hasMore = pageHits.totalHits > pageHits.logs.size
         } catch (ignore: Exception) {
-            logger.error("Query after logs failed because of ${ignore.javaClass}. buildId: $buildId", ignore)
+            logger.warn("Query after logs failed because of ${ignore.javaClass}. buildId: $buildId", ignore)
             moreLogs.status = LogStatus.FAIL.status
             moreLogs.finished = true
             moreLogs.hasMore = false
@@ -581,64 +672,52 @@ class LogServiceLuceneImpl constructor(
 
     private fun doQueryLogsBeforeLine(
         buildId: String,
-        index: String,
         before: Long,
         size: Int,
         debug: Boolean,
         logType: LogType?,
         tag: String?,
         subTag: String?,
+        containerHashId: String?,
+        executeCount: Int?,
         jobId: String?,
-        executeCount: Int?
+        stepId: String?
     ): QueryLogs {
-        logger.info("[$index|$buildId|$tag|$subTag|$jobId|$executeCount] doQueryLogsBeforeLine")
-        val logStatus = if (tag == null && jobId != null) {
-            getLogStatus(
-                buildId = buildId,
-                tag = jobId,
-                subTag = null,
-                jobId = null,
-                executeCount = executeCount
-            )
-        } else {
-            getLogStatus(
-                buildId = buildId,
-                tag = tag,
-                subTag = subTag,
-                jobId = jobId,
-                executeCount = executeCount
-            )
-        }
-
-        val subTags = if (tag.isNullOrBlank()) null else logTagService.getSubTags(buildId, tag!!)
-        val queryLogs = QueryLogs(buildId = buildId, finished = logStatus, subTags = subTags)
+        val (queryLogs, index) = getQueryLogs(
+            buildId = buildId,
+            containerHashId = containerHashId,
+            tag = tag,
+            subTag = subTag,
+            executeCount = executeCount,
+            jobId = jobId,
+            stepId = stepId
+        )
+        logger.info("[$index|$buildId|$tag|$subTag|$containerHashId|$executeCount] doQueryLogsBeforeLine")
+        if (index.isNullOrBlank()) return queryLogs
 
         try {
             val startTime = System.currentTimeMillis()
-            val logSize = luceneClient.fetchLogsCount(
-                buildId = buildId,
-                debug = debug,
-                logType = logType,
-                tag = tag,
-                subTag = subTag,
-                jobId = jobId,
-                executeCount = executeCount
+            val pageHits = luceneClient.search(
+                index,
+                luceneQuery(
+                    buildId = buildId,
+                    debug = debug,
+                    logType = logType,
+                    tag = tag,
+                    subTag = subTag,
+                    containerHashId = containerHashId,
+                    executeCount = executeCount,
+                    jobId = jobId,
+                    stepId = stepId,
+                    endLineNo = before,
+                    size = size,
+                    reverse = true
+                )
             )
-            val logs = luceneClient.fetchLogs(
-                buildId = buildId,
-                debug = debug,
-                logType = logType,
-                tag = tag,
-                subTag = subTag,
-                jobId = jobId,
-                executeCount = executeCount,
-                before = before,
-                size = size
-            )
-
+            pageHits.logs.reverse()
             logger.info("logs query time cost: ${System.currentTimeMillis() - startTime}")
-            queryLogs.logs.addAll(logs)
-            queryLogs.hasMore = queryLogs.logs.size >= logSize
+            queryLogs.logs.addAll(pageHits.logs)
+            queryLogs.hasMore = pageHits.totalHits > pageHits.logs.size
         } catch (ignore: Exception) {
             logger.error("Query before logs failed because of ${ignore.javaClass}. buildId: $buildId", ignore)
             queryLogs.status = LogStatus.FAIL.status
@@ -648,19 +727,48 @@ class LogServiceLuceneImpl constructor(
         return queryLogs
     }
 
-    private fun getLogStatus(
+    private fun getQueryLogs(
         buildId: String,
+        containerHashId: String?,
         tag: String?,
         subTag: String?,
+        executeCount: Int?,
         jobId: String?,
-        executeCount: Int?
-    ): Boolean {
-        return logStatusService.isFinish(
+        stepId: String?
+    ): Pair<QueryLogs, String?> {
+        val logStatus = logStatusService.isFinish(
             buildId = buildId,
             tag = tag,
             subTag = subTag,
+            containerHashId = containerHashId,
+            executeCount = executeCount,
             jobId = jobId,
-            executeCount = executeCount
+            stepId = stepId
+        )
+        val indexName = indexService.getBuildIndexName(buildId)
+        val subTags = tag?.let { logTagService.getSubTags(buildId, it) }
+        // 行号仍是初始值时索引目录还没落下，不能当成已清理。
+        // 已经写过日志但热目录和冷目录都不在，才是清理任务删掉了。
+        val indexReady = !indexName.isNullOrBlank() && luceneClient.indexExists(indexName)
+        val hadLogs = indexService.getLastLineNum(buildId) > 1L
+        val cleaned = indexName.isNullOrBlank() || (!indexReady && hadLogs)
+        val (status, msg) = if (cleaned) {
+            Pair(
+                LogStatus.CLEAN,
+                I18nUtil.getCodeLanMessage(LogMessageCode.LOG_INDEX_HAS_BEEN_CLEANED)
+            )
+        } else {
+            Pair(LogStatus.SUCCEED, null)
+        }
+        return Pair(
+            QueryLogs(
+                buildId = buildId,
+                finished = logStatus,
+                status = status.status,
+                subTags = subTags,
+                message = msg
+            ),
+            indexName
         )
     }
 
@@ -669,7 +777,11 @@ class LogServiceLuceneImpl constructor(
         val logDocuments = logMessages.map {
             LuceneIndexUtils.getDocumentObject(buildId, it)
         }
-        val lines = luceneClient.indexBatchLog(buildId, logDocuments)
+        val lines = luceneClient.indexBatchLog(
+            buildId = buildId,
+            documents = logDocuments,
+            deterministicId = indexService.isLineNumReliable(buildId)
+        )
         val endTime = System.currentTimeMillis()
         logger.info("[$buildId] it takes ${(endTime - startTime)} ms to do add $lines lines in lucene file.")
         return lines
@@ -687,32 +799,83 @@ class LogServiceLuceneImpl constructor(
             return emptyList()
         }
 
+        // 在map循环中收集需要保存的subTag，避免额外的filter循环
+        val tagSubTagsMap = mutableMapOf<String, MutableSet<String>>()
+
         var startLineNum: Long = lineNum
-        return logMessages.map {
+        val result = logMessages.map {
+            // 收集非空的subTag
+            if (!it.subTag.isNullOrBlank()) {
+                tagSubTagsMap.getOrPut(it.tag) { mutableSetOf() }.add(it.subTag!!)
+            }
+
             val timestamp = if (it.timestamp == 0L) {
                 System.currentTimeMillis()
             } else {
                 it.timestamp
             }
-            if (!it.subTag.isNullOrBlank()) {
-                logTagService.saveSubTag(buildId, it.tag, it.subTag!!)
-            }
             LogMessageWithLineNo(
                 tag = it.tag,
                 subTag = it.subTag,
-                jobId = it.jobId,
+                containerHashId = it.containerHashId,
                 message = it.message,
                 timestamp = timestamp,
                 logType = it.logType,
                 lineNo = startLineNum++,
-                executeCount = it.executeCount
+                executeCount = it.executeCount,
+                jobId = it.jobId,
+                stepId = it.stepId
             )
         }
+
+        // 循环后统一保存subTag到缓存
+        if (tagSubTagsMap.isNotEmpty()) {
+            tagSubTagsMap.forEach { (tag, subTags) ->
+                subTags.forEach { subTag ->
+                    logTagService.saveSubTag(buildId, tag, subTag)
+                }
+            }
+        }
+
+        return result
     }
 
     private fun prepareIndex(buildId: String): Boolean {
         val index = indexService.getIndexName(buildId)
+        luceneClient.ensureIndex(index)
         indexCache.put(index, true)
         return true
+    }
+
+    private fun luceneQuery(
+        buildId: String,
+        debug: Boolean,
+        logType: LogType?,
+        tag: String?,
+        subTag: String?,
+        containerHashId: String?,
+        executeCount: Int?,
+        jobId: String?,
+        stepId: String?,
+        startLineNo: Long? = null,
+        endLineNo: Long? = null,
+        size: Int = Constants.NORMAL_MAX_LINES,
+        reverse: Boolean = false
+    ): LuceneLogQuery {
+        return LuceneLogQuery(
+            buildId = buildId,
+            debug = debug,
+            logType = logType,
+            tag = tag,
+            subTag = subTag,
+            containerHashId = containerHashId,
+            executeCount = executeCount,
+            jobId = jobId,
+            stepId = stepId,
+            startLineNo = startLineNo,
+            endLineNo = endLineNo,
+            size = size,
+            reverse = reverse
+        )
     }
 }

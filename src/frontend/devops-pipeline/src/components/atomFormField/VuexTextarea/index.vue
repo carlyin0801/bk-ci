@@ -3,6 +3,32 @@
     export default {
         name: 'vuex-textarea',
         mixins: [atomFieldMixin],
+        props: {
+            clickUnfold: {
+                type: Boolean,
+                default: false
+            },
+            hoverUnfold: {
+                type: Boolean,
+                default: false
+            },
+            maxlength: {
+                type: Number
+            },
+            height: {
+                type: [Number, String],
+                default: ''
+            }
+        },
+        computed: {
+            customStyle () {
+                if (this.height === '' || this.height === null || this.height === undefined) {
+                    return {}
+                }
+                const height = typeof this.height === 'number' ? `${this.height}px` : this.height
+                return { height }
+            }
+        },
         methods: {
             handleInput (e, isBlur = false) {
                 const { value, name } = e.target
@@ -18,9 +44,20 @@
             }
         },
         render (h) {
-            const { value, readOnly, handleInput, name, handleBlur, title, clickUnfold, placeholder } = this
+            const { value, readOnlyCheck, readOnly, handleInput, name, handleBlur, title, clickUnfold, hoverUnfold, placeholder, disabled, maxlength, customStyle } = this
             return (
-                <textarea placeholder={placeholder} title={title} onBlur={handleBlur} onInput={handleInput} class={['bk-form-textarea pointer-events-auto', clickUnfold ? 'textarea-styles' : '']} name={name} disabled={readOnly} value={value} />
+                <textarea
+                    placeholder={placeholder}
+                    title={title}
+                    onBlur={handleBlur}
+                    onInput={handleInput}
+                    style={customStyle}
+                    class={['bk-form-textarea pointer-events-auto', clickUnfold ? 'textarea-styles' : '', hoverUnfold && readOnly ? 'hover-textarea-styles' : '']}
+                    name={name}
+                    disabled={(readOnlyCheck && readOnly) || disabled}
+                    value={value}
+                    {...(maxlength ? { maxlength } : {})}
+                />
             )
         }
     }
@@ -37,6 +74,13 @@
         line-height: 20px !important;
         margin-top: 1px;
         &:focus {
+            height: 100px!important;
+            z-index: 10;
+        }
+    }
+    .hover-textarea-styles {
+        &:hover {
+            // top: 0;
             height: 100px!important;
             z-index: 10;
         }

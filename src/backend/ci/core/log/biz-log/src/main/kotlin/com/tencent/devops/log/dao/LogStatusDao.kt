@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -44,33 +44,29 @@ class LogStatusDao {
         buildId: String,
         tag: String?,
         subTags: String?,
+        containerHashId: String?,
+        executeCount: Int,
+        logStorageMode: LogStorageMode?,
+        finish: Boolean,
         jobId: String?,
-        executeCount: Int?,
-        logStorageMode: LogStorageMode,
-        finish: Boolean
+        stepId: String?
     ) {
         with(TLogStatus.T_LOG_STATUS) {
-            dslContext.insertInto(
-                this,
-                BUILD_ID,
-                TAG,
-                SUB_TAG,
-                JOB_ID,
-                EXECUTE_COUNT,
-                FINISHED,
-                MODE
-            ).values(
-                buildId,
-                tag ?: "",
-                subTags ?: "",
-                jobId,
-                executeCount ?: 1,
-                finish,
-                logStorageMode.name
-            ).onDuplicateKeyUpdate()
+            val update = dslContext.insertInto(this)
+                .set(BUILD_ID, buildId)
+                .set(TAG, tag)
+                .set(SUB_TAG, subTags)
+                .set(EXECUTE_COUNT, executeCount)
+                .set(JOB_ID, containerHashId)
                 .set(FINISHED, finish)
-                .set(MODE, logStorageMode.name)
-                .execute()
+
+                .set(USER_JOB_ID, jobId)
+                .set(STEP_ID, stepId)
+            logStorageMode?.let { update.set(MODE, it.name) }
+            update.onDuplicateKeyUpdate()
+                .set(FINISHED, finish)
+            logStorageMode?.let { update.set(MODE, it.name) }
+            update.execute()
         }
     }
 
@@ -112,30 +108,56 @@ class LogStatusDao {
     fun isFinish(
         dslContext: DSLContext,
         buildId: String,
-        tag: String?,
-        subTags: String?,
-        executeCount: Int?
+        containerHashId: String?,
+        tag: String,
+        subTags: String,
+        executeCount: Int?,
+        jobId: String?,
+        stepId: String?
     ): Boolean {
         with(TLogStatus.T_LOG_STATUS) {
-            return dslContext.selectFrom(this)
+            val select = dslContext.selectFrom(this)
                 .where(BUILD_ID.eq(buildId))
-                .and(TAG.eq(tag ?: ""))
-                .and(SUB_TAG.eq(subTags ?: ""))
-                .and(EXECUTE_COUNT.eq(executeCount ?: 1))
-                .fetchOne()?.finished ?: false
+                .and(EXECUTE_COUNT.eq(executeCount))
+            when {
+                !containerHashId.isNullOrBlank() -> {
+                    select.and(JOB_ID.eq(containerHashId))
+                        .and(TAG.eq(""))
+                        .and(SUB_TAG.eq(""))
+                }
+
+                !jobId.isNullOrBlank() -> {
+                    select.and(USER_JOB_ID.eq(jobId))
+                        .and(TAG.eq(""))
+                        .and(SUB_TAG.eq(""))
+                }
+
+                !stepId.isNullOrBlank() -> {
+                    select.and(STEP_ID.eq(stepId))
+                        .and(SUB_TAG.eq(subTags))
+                }
+
+                else -> {
+                    select.and(TAG.eq(tag))
+                        .and(SUB_TAG.eq(subTags))
+                }
+            }
+            return select.fetchAny()?.finished == true
         }
     }
 
     fun getStorageMode(
         dslContext: DSLContext,
         buildId: String,
-        tag: String,
-        executeCount: Int?
+        tag: String?,
+        executeCount: Int?,
+        stepId: String?
     ): TLogStatusRecord? {
         with(TLogStatus.T_LOG_STATUS) {
             return dslContext.selectFrom(this)
                 .where(BUILD_ID.eq(buildId))
-                .and(TAG.eq(tag))
+                .let { if (tag != null) it.and(TAG.eq(tag)) else it }
+                .let { if (stepId != null) it.and(STEP_ID.eq(stepId)) else it }
                 .and(EXECUTE_COUNT.eq(executeCount ?: 1))
                 .fetchAny()
         }

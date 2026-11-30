@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,20 +27,75 @@
 
 package com.tencent.devops.process.utils
 
+import com.fasterxml.jackson.core.type.TypeReference
+import com.tencent.devops.common.api.constant.coerceAtMaxLength
+import com.tencent.devops.common.api.util.JsonUtil
 import com.tencent.devops.common.pipeline.enums.BuildFormPropertyType
+import com.tencent.devops.common.pipeline.pojo.BuildParameters
+import com.tencent.devops.common.pipeline.enums.BuildRecordTimeStamp
+import com.tencent.devops.common.pipeline.pojo.time.BuildTimestampType
+import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_ISSUE_ASSIGNEES
+import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_MR_ASSIGNEES
+import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_MR_ASSIGNEE_LOGINS
+import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_ISSUE_ASSIGNEE_LOGINS
+import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_ISSUE_LABEL
+import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_ISSUE_LABELS
+import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_ISSUE_LABEL_COLOR
+import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_ISSUE_LABEL_DESCRIPTION
+import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_ISSUE_LABEL_ID
+import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_ISSUE_LABEL_NAMES
 import com.tencent.devops.common.webhook.pojo.code.PIPELINE_REPO_NAME
 import com.tencent.devops.common.webhook.pojo.code.PIPELINE_WEBHOOK_BRANCH
 import com.tencent.devops.common.webhook.pojo.code.PIPELINE_WEBHOOK_REVISION
 import com.tencent.devops.common.webhook.pojo.code.PIPELINE_WEBHOOK_SOURCE_BRANCH
 import com.tencent.devops.common.webhook.pojo.code.PIPELINE_WEBHOOK_TARGET_BRANCH
+import com.tencent.devops.process.enums.VariableType
+import com.tencent.devops.process.utils.PipelineVarUtil.MAX_VERSION_LEN
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class PipelineVarUtilTest {
 
     @Test
+    fun isVar() {
+        val keyword = "\${{a}}"
+        assertTrue(PipelineVarUtil.isVar(keyword))
+
+        val spaceKeyword = "\${{ a }}"
+        assertTrue(PipelineVarUtil.isVar(spaceKeyword))
+
+        val spaceOneKeyword3 = "\${{a  }}"
+        assertTrue(PipelineVarUtil.isVar(spaceOneKeyword3))
+
+        val spaceOneKeyword4 = "\${{ a}}"
+        assertTrue(PipelineVarUtil.isVar(spaceOneKeyword4))
+
+        val notKeyword = "\${{ a}"
+        assertFalse(PipelineVarUtil.isVar(notKeyword))
+        val notKeyword2 = "\$ a}"
+        assertFalse(PipelineVarUtil.isVar(notKeyword2))
+    }
+
+    @Test
+    fun haveVar() {
+        val keyword = "hello\${{variables.abc}}"
+        assertTrue(PipelineVarUtil.haveVar(keyword))
+        val keyword1 = "hello\${{variables.abc}} cddfwf"
+        assertTrue(PipelineVarUtil.haveVar(keyword1))
+        val notKeyword2 = "\$ a}"
+        assertFalse(PipelineVarUtil.isVar(notKeyword2))
+    }
+
+    @Test
     fun fillOldVarWithType() {
+        val timestamps = JsonUtil.toJson(
+            mapOf(BuildTimestampType.TASK_REVIEW_PAUSE_WAITING to BuildRecordTimeStamp(null, null))
+        )
+        val map = JsonUtil.to(timestamps, object : TypeReference<Map<BuildTimestampType, BuildRecordTimeStamp >>() {})
+        println(map)
         val vars = mutableMapOf(
             PIPELINE_START_USER_NAME to Pair("admin", BuildFormPropertyType.STRING),
             "userName" to Pair("hello", BuildFormPropertyType.STRING),
@@ -93,6 +148,51 @@ class PipelineVarUtilTest {
     }
 
     @Test
+    fun `github issue context variables should map to webhook parameters`() {
+        val expected = mapOf(
+            "ci.issue_assignees" to BK_REPO_GIT_WEBHOOK_ISSUE_ASSIGNEES,
+            "ci.issue_assignee_logins" to BK_REPO_GIT_WEBHOOK_ISSUE_ASSIGNEE_LOGINS,
+            "ci.issue_label" to BK_REPO_GIT_WEBHOOK_ISSUE_LABEL,
+            "ci.issue_label_id" to BK_REPO_GIT_WEBHOOK_ISSUE_LABEL_ID,
+            "ci.issue_label_color" to BK_REPO_GIT_WEBHOOK_ISSUE_LABEL_COLOR,
+            "ci.issue_label_description" to BK_REPO_GIT_WEBHOOK_ISSUE_LABEL_DESCRIPTION,
+            "ci.issue_labels" to BK_REPO_GIT_WEBHOOK_ISSUE_LABELS,
+            "ci.issue_label_names" to BK_REPO_GIT_WEBHOOK_ISSUE_LABEL_NAMES
+        )
+
+        expected.forEach { (contextVariable, webhookParameter) ->
+            assertEquals(webhookParameter, PipelineVarUtil.contextVarMap()[contextVariable])
+            assertTrue(VariableType.validate(webhookParameter))
+        }
+    }
+
+    @Test
+    fun `github pull request assignee context variables should map to webhook parameters`() {
+        val expected = mapOf(
+            "ci.mr_assignees" to BK_REPO_GIT_WEBHOOK_MR_ASSIGNEES,
+            "ci.mr_assignee_logins" to BK_REPO_GIT_WEBHOOK_MR_ASSIGNEE_LOGINS
+        )
+
+        expected.forEach { (contextVariable, webhookParameter) ->
+            assertEquals(webhookParameter, PipelineVarUtil.contextVarMap()[contextVariable])
+            assertTrue(VariableType.validate(webhookParameter))
+        }
+    }
+
+    @Test
+    fun `creative stream node context variables resolve from their own build vars`() {
+        val buildVars = mapOf(
+            "ci.node_id" to "ins-1",
+            "ci.node_name" to "desktop",
+            "ci.node_ip" to "10.0.0.8"
+        )
+        assertEquals("ins-1", PipelineVarUtil.fetchContextInBuildVars("ci.node_id", buildVars))
+        assertEquals("desktop", PipelineVarUtil.fetchContextInBuildVars("ci.node_name", buildVars))
+        assertEquals("10.0.0.8", PipelineVarUtil.fetchContextInBuildVars("ci.node_ip", buildVars))
+        assertEquals("10.0.0.8", PipelineVarUtil.fillContextVarMap(buildVars)["ci.node_ip"])
+    }
+
+    @Test
     fun oldVarToNewVar() {
         assertEquals(MAJORVERSION, PipelineVarUtil.oldVarToNewVar("MajorVersion"))
         assertEquals(MINORVERSION, PipelineVarUtil.oldVarToNewVar("MinorVersion"))
@@ -116,7 +216,6 @@ class PipelineVarUtilTest {
         assertEquals(PIPELINE_WEBHOOK_TARGET_BRANCH, PipelineVarUtil.oldVarToNewVar("hookTargetBranch"))
         assertEquals(GIT_MR_NUMBER, PipelineVarUtil.oldVarToNewVar("git_mr_number"))
         assertEquals(GITHUB_PR_NUMBER, PipelineVarUtil.oldVarToNewVar("github_pr_number"))
-        assertEquals(PROJECT_NAME, PipelineVarUtil.oldVarToNewVar("project.name"))
         assertEquals(PIPELINE_BUILD_ID, PipelineVarUtil.oldVarToNewVar("pipeline.build.id"))
         assertEquals(PIPELINE_VMSEQ_ID, PipelineVarUtil.oldVarToNewVar("pipeline.job.id"))
         assertEquals(PIPELINE_ELEMENT_ID, PipelineVarUtil.oldVarToNewVar("pipeline.task.id"))
@@ -152,7 +251,6 @@ class PipelineVarUtilTest {
         assertEquals("hookTargetBranch", PipelineVarUtil.newVarToOldVar(PIPELINE_WEBHOOK_TARGET_BRANCH))
         assertEquals("git_mr_number", PipelineVarUtil.newVarToOldVar(GIT_MR_NUMBER))
         assertEquals("github_pr_number", PipelineVarUtil.newVarToOldVar(GITHUB_PR_NUMBER))
-        assertEquals("project.name", PipelineVarUtil.newVarToOldVar(PROJECT_NAME))
         assertEquals("pipeline.build.id", PipelineVarUtil.newVarToOldVar(PIPELINE_BUILD_ID))
         assertEquals("pipeline.job.id", PipelineVarUtil.newVarToOldVar(PIPELINE_VMSEQ_ID))
         assertEquals("pipeline.task.id", PipelineVarUtil.newVarToOldVar(PIPELINE_ELEMENT_ID))
@@ -161,5 +259,119 @@ class PipelineVarUtilTest {
         assertEquals("pipeline.time.duration", PipelineVarUtil.newVarToOldVar(PIPELINE_TIME_DURATION))
         assertEquals("project.name.chinese", PipelineVarUtil.newVarToOldVar(PROJECT_NAME_CHINESE))
         assertEquals("pipeline.name", PipelineVarUtil.newVarToOldVar(PIPELINE_NAME))
+    }
+
+    @Test
+    fun testGetRecommendVersion() {
+        val plist = mutableListOf<BuildParameters>()
+        val expect = "1.0.2.99"
+        plist.add(BuildParameters(key = MAJORVERSION, value = 1, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = MINORVERSION, value = 0, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = FIXVERSION, value = 2, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = BUILD_NO, value = 99, valueType = BuildFormPropertyType.LONG))
+        var actual = PipelineVarUtil.getRecommendVersion(plist)
+        assertEquals(expect, actual)
+
+        plist.clear()
+        plist.add(BuildParameters(key = "MajorVersion", value = 1, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "MinorVersion", value = 0, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "FixVersion", value = 2, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "BuildNo", value = 99, valueType = BuildFormPropertyType.LONG))
+        actual = PipelineVarUtil.getRecommendVersion(plist)
+        assertEquals(expect, actual)
+
+        plist.clear()
+        plist.add(BuildParameters(key = MAJORVERSION, value = 1, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = MINORVERSION, value = 0, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = FIXVERSION, value = 2, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "BuildNo", value = 99, valueType = BuildFormPropertyType.LONG))
+        actual = PipelineVarUtil.getRecommendVersion(plist)
+        assertEquals(expect, actual)
+
+        plist.clear()
+        plist.add(BuildParameters(key = MAJORVERSION, value = 1, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = MINORVERSION, value = 0, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "FixVersion", value = 2, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = BUILD_NO, value = 99, valueType = BuildFormPropertyType.LONG))
+        actual = PipelineVarUtil.getRecommendVersion(plist)
+        assertEquals(expect, actual)
+
+        plist.clear()
+        plist.add(BuildParameters(key = MAJORVERSION, value = 1, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "MinorVersion", value = 0, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = FIXVERSION, value = 2, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = BUILD_NO, value = 99, valueType = BuildFormPropertyType.LONG))
+        actual = PipelineVarUtil.getRecommendVersion(plist)
+        assertEquals(expect, actual)
+
+        plist.clear()
+        plist.add(BuildParameters(key = "MajorVersion", value = 1, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = MINORVERSION, value = 0, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = FIXVERSION, value = 2, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = BUILD_NO, value = 99, valueType = BuildFormPropertyType.LONG))
+        actual = PipelineVarUtil.getRecommendVersion(plist)
+        assertEquals(expect, actual)
+
+        plist.clear()
+        plist.add(BuildParameters(key = MAJORVERSION, value = 1, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "MinorVersion", value = 0, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "FixVersion", value = 2, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "BuildNo", value = 99, valueType = BuildFormPropertyType.LONG))
+        actual = PipelineVarUtil.getRecommendVersion(plist)
+        assertEquals(expect, actual)
+
+        plist.clear()
+        plist.add(BuildParameters(key = "MajorVersion", value = 1, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "MinorVersion", value = 0, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "FixVersion", value = 2, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = BUILD_NO, value = 99, valueType = BuildFormPropertyType.LONG))
+        actual = PipelineVarUtil.getRecommendVersion(plist)
+        assertEquals(expect, actual)
+
+        // 测试不全的情况 ==========================
+        plist.clear()
+        plist.add(BuildParameters(key = "MajorVersion", value = 1, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "MinorVersion", value = 0, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "FixVersion", value = 2, valueType = BuildFormPropertyType.LONG))
+        actual = PipelineVarUtil.getRecommendVersion(plist)
+        assertEquals(null, actual)
+
+        plist.clear()
+        plist.add(BuildParameters(key = "MajorVersion", value = 1, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "FixVersion", value = 2, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = BUILD_NO, value = 99, valueType = BuildFormPropertyType.LONG))
+        actual = PipelineVarUtil.getRecommendVersion(plist)
+        assertEquals(null, actual)
+
+        plist.clear()
+        plist.add(BuildParameters(key = "MinorVersion", value = 0, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "FixVersion", value = 2, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = BUILD_NO, value = 99, valueType = BuildFormPropertyType.LONG))
+        actual = PipelineVarUtil.getRecommendVersion(plist)
+        assertEquals(null, actual)
+
+        plist.clear()
+        plist.add(BuildParameters(key = "MajorVersion", value = 1, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = "MinorVersion", value = 0, valueType = BuildFormPropertyType.LONG))
+        plist.add(BuildParameters(key = BUILD_NO, value = 99, valueType = BuildFormPropertyType.LONG))
+        actual = PipelineVarUtil.getRecommendVersion(plist)
+        assertEquals(null, actual)
+
+        // 在参数数据异常情况下，超过64直接截断，防止异常影响主流程
+        plist.clear()
+        val illegalMajor = "\${{ $MAJORVERSION }}"
+        val illegalMinor = "\${{ $MINORVERSION }}"
+        val illegalFixVer = "\${{ $FIXVERSION }}"
+        val illegalBuildNo = "\${{ $BUILD_NO }}"
+        plist.add(BuildParameters(key = MAJORVERSION, value = illegalMajor, valueType = BuildFormPropertyType.STRING))
+        plist.add(BuildParameters(key = MINORVERSION, value = illegalMinor, valueType = BuildFormPropertyType.STRING))
+        plist.add(BuildParameters(key = FIXVERSION, value = illegalFixVer, valueType = BuildFormPropertyType.STRING))
+        plist.add(BuildParameters(key = BUILD_NO, value = illegalBuildNo, valueType = BuildFormPropertyType.STRING))
+        val expectCut = illegalMajor
+                .plus(".").plus(illegalMinor)
+                .plus(".").plus(illegalFixVer)
+                .plus(".").plus(illegalBuildNo).coerceAtMaxLength(MAX_VERSION_LEN)
+        actual = PipelineVarUtil.getRecommendVersion(plist)
+        assertEquals(expectCut, actual)
     }
 }

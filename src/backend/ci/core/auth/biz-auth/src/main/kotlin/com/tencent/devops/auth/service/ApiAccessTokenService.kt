@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -36,14 +36,14 @@ import com.tencent.devops.common.api.constant.CommonMessageCode.PARAMETER_VALIDA
 import com.tencent.devops.common.api.exception.ErrorCodeException
 import com.tencent.devops.common.api.util.AESUtil
 import com.tencent.devops.common.api.util.JsonUtil
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+import jakarta.ws.rs.core.Response
 import org.jooq.DSLContext
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
-import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
-import javax.ws.rs.core.Response
 
 @Service
 @Suppress("MagicNumber")
@@ -51,7 +51,7 @@ class ApiAccessTokenService @Autowired constructor(
     val dslContext: DSLContext
 ) {
     @Value("\${auth.accessToken.expirationTime:#{null}}")
-    private val expirationTime: Int? = null
+    private val expirationTime: Double? = null
 
     @Value("\${auth.accessToken.secret:#{null}}")
     private val secret: String? = null
@@ -67,7 +67,7 @@ class ApiAccessTokenService @Autowired constructor(
             throw ErrorCodeException(
                 errorCode = PARAMETER_EXPIRED_ERROR,
                 statusCode = Response.Status.BAD_REQUEST.statusCode,
-                defaultMessage = "Access token expired in: ${tokenInfo.expirationTime}",
+                defaultMessage = "Access token expired  in: ${tokenInfo.expirationTime}",
                 params = arrayOf("token", "Access token expired in: ${tokenInfo.expirationTime}")
             )
         }
@@ -75,31 +75,37 @@ class ApiAccessTokenService @Autowired constructor(
     }
 
     fun generateUserToken(userDetails: String): TokenInfo {
-        logger.info("AUTH|generateUserToken| userId=$userDetails")
+        logger.info("AUTH | generateUserToken | userId = $userDetails")
         if (secret.isNullOrBlank()) {
-            logger.error("AUTH| generateUserToken failed, " +
-                "because config[auth.accessToken.secret] is not found")
+            logger.error(
+                "AUTH | generateUserToken failed, " +
+                    "because config[auth.accessToken.secret] is not found"
+            )
             throw ErrorCodeException(
                 errorCode = PARAMETER_SECRET_ERROR,
                 statusCode = Response.Status.BAD_REQUEST.statusCode,
                 defaultMessage = "AUTH| generateUserToken failed, " +
                     "because config[auth.accessToken.secret] is not found",
-                params = arrayOf("config", "AUTH| generateUserToken failed, " +
-                    "because config[auth.accessToken.secret] is not found")
+                params = arrayOf(
+                    "config", "AUTH| generateUserToken failed, " +
+                    "because config[auth.accessToken.secret] is not found"
+                )
             )
         }
         val tokenInfo = TokenInfo(
             userId = userDetails,
-            expirationTime = System.currentTimeMillis() + (expirationTime ?: EXPIRE_TIME_MILLS),
+            expirationTime = System.currentTimeMillis() + (expirationTime ?: EXPIRE_TIME_MILLS).toLong(),
             accessToken = null
         )
         tokenInfo.accessToken = try {
-            URLEncoder.encode(AESUtil.encrypt(
-                secret,
-                JsonUtil.toJson(tokenInfo, formatted = false)
-            ), "UTF-8")
+            URLEncoder.encode(
+                AESUtil.encrypt(
+                    secret,
+                    JsonUtil.toJson(tokenInfo, formatted = false)
+                ), "UTF-8"
+            )
         } catch (ignore: Throwable) {
-            logger.error("AUTH| generateUserToken failed because $ignore ")
+            logger.error("AUTH | generateUserToken failed because $ignore ")
             throw ErrorCodeException(
                 errorCode = PARAMETER_SECRET_ERROR,
                 statusCode = Response.Status.BAD_REQUEST.statusCode,
@@ -117,7 +123,7 @@ class ApiAccessTokenService @Autowired constructor(
         val result = try {
             AESUtil.decrypt(secret!!, token)
         } catch (ignore: Throwable) {
-            logger.error("AUTH|getTokenInfo Access token illegal,secret=$secret,token=$token,error=$ignore")
+            logger.error("AUTH|getTokenInfo Access token illegal : token = $token | error=$ignore")
             throw ErrorCodeException(
                 errorCode = PARAMETER_ILLEGAL_ERROR,
                 statusCode = Response.Status.BAD_REQUEST.statusCode,
@@ -140,7 +146,7 @@ class ApiAccessTokenService @Autowired constructor(
     }
 
     companion object {
-        private const val EXPIRE_TIME_MILLS: Int = 14400000
+        private const val EXPIRE_TIME_MILLS: Double = 14400000.0
         private val logger = LoggerFactory.getLogger(ApiAccessTokenService::class.java)
     }
 }

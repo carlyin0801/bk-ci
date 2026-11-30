@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,24 +28,28 @@
 package com.tencent.devops.process.engine.listener.run
 
 import com.tencent.devops.common.api.util.JsonUtil
-import com.tencent.devops.common.event.dispatcher.pipeline.PipelineEventDispatcher
 import com.tencent.devops.common.event.enums.ActionType
-import com.tencent.devops.common.event.listener.pipeline.BaseListener
+import com.tencent.devops.common.event.listener.pipeline.PipelineEventListener
 import com.tencent.devops.common.event.pojo.pipeline.PipelineBuildStatusBroadCastEvent
 import com.tencent.devops.common.log.utils.BuildLogPrinter
 import com.tencent.devops.common.pipeline.enums.BuildStatus
 import com.tencent.devops.common.pipeline.pojo.element.Element
 import com.tencent.devops.common.redis.RedisOperation
+import com.tencent.devops.common.event.dispatcher.pipeline.PipelineEventDispatcher
+import com.tencent.devops.common.event.enums.PipelineBuildStatusBroadCastEventType
 import com.tencent.devops.process.engine.common.BS_ATOM_STATUS_REFRESH_DELAY_MILLS
 import com.tencent.devops.process.engine.common.BS_MANUAL_STOP_PAUSE_ATOM
 import com.tencent.devops.process.engine.common.VMUtils
 import com.tencent.devops.process.engine.control.lock.BuildIdLock
 import com.tencent.devops.process.engine.pojo.PipelineBuildTask
 import com.tencent.devops.process.engine.pojo.event.PipelineTaskPauseEvent
-import com.tencent.devops.process.engine.service.detail.TaskBuildDetailService
 import com.tencent.devops.process.engine.pojo.event.PipelineBuildContainerEvent
 import com.tencent.devops.process.engine.service.PipelineContainerService
 import com.tencent.devops.process.engine.service.PipelineTaskService
+import com.tencent.devops.common.pipeline.pojo.BuildEndInfo
+import com.tencent.devops.process.constant.ProcessMessageCode
+import com.tencent.devops.process.engine.service.record.PipelineBuildRecordService
+import com.tencent.devops.process.engine.service.record.TaskBuildRecordService
 import com.tencent.devops.process.service.BuildVariableService
 import com.tencent.devops.process.service.PipelineTaskPauseService
 import org.jooq.DSLContext
@@ -58,14 +62,15 @@ import org.springframework.stereotype.Component
 class PipelineTaskPauseListener @Autowired constructor(
     pipelineEventDispatcher: PipelineEventDispatcher,
     private val redisOperation: RedisOperation,
-    private val taskBuildDetailService: TaskBuildDetailService,
+    private val pipelineBuildRecordService: PipelineBuildRecordService,
+    private val taskBuildRecordService: TaskBuildRecordService,
     private val pipelineTaskService: PipelineTaskService,
     private val pipelineContainerService: PipelineContainerService,
     private val pipelineTaskPauseService: PipelineTaskPauseService,
     private val buildVariableService: BuildVariableService,
     private val dslContext: DSLContext,
     private val buildLogPrinter: BuildLogPrinter
-) : BaseListener<PipelineTaskPauseEvent>(pipelineEventDispatcher) {
+) : PipelineEventListener<PipelineTaskPauseEvent>(pipelineEventDispatcher) {
 
     override fun run(event: PipelineTaskPauseEvent) {
         val taskRecord = pipelineTaskService.getBuildTask(event.projectId, event.buildId, event.taskId)
@@ -88,7 +93,7 @@ class PipelineTaskPauseListener @Autowired constructor(
             if (event.actionType == ActionType.REFRESH) {
                 taskContinue(taskRecord, event.userId)
             } else if (event.actionType == ActionType.END) {
-                taskCancel(task = taskRecord, userId = event.userId)
+                taskPauseCancel(task = taskRecord, userId = event.userId)
             }
             // #3400 减少重复DETAIL事件转发， Cancel与Continue之后插件任务执行都会刷新DETAIL
         } catch (ignored: Exception) {
@@ -105,7 +110,8 @@ class PipelineTaskPauseListener @Autowired constructor(
         val newElementRecord = pipelineTaskPauseService.getPauseTask(
             projectId = task.projectId,
             buildId = task.buildId,
-            taskId = task.taskId
+            taskId = task.taskId,
+            executeCount = task.executeCount
         )
         if (newElementRecord != null) {
             newElement = JsonUtil.to(newElementRecord.newValue, Element::class.java)
@@ -121,11 +127,13 @@ class PipelineTaskPauseListener @Autowired constructor(
         }
 
         // 修改详情model
-        taskBuildDetailService.taskContinue(
+        taskBuildRecordService.taskPauseContinue(
             projectId = task.projectId,
+            pipelineId = task.pipelineId,
             buildId = task.buildId,
             stageId = task.stageId,
             containerId = task.containerId,
+            executeCount = task.executeCount ?: 1,
             taskId = task.taskId,
             element = newElement
         )
@@ -151,6 +159,7 @@ class PipelineTaskPauseListener @Autowired constructor(
                 userId = userId,
                 projectId = task.projectId,
                 actionType = ActionType.REFRESH,
+                executeCount = task.executeCount,
                 containerType = ""
             )
         )
@@ -158,31 +167,57 @@ class PipelineTaskPauseListener @Autowired constructor(
             buildId = task.buildId,
             message = "[${task.taskName}] processed. user: $userId, action: continue",
             tag = task.taskId,
-            jobId = task.containerHashId,
-            executeCount = task.executeCount ?: 1
+            containerHashId = task.containerHashId,
+            executeCount = task.executeCount ?: 1,
+            jobId = null,
+            stepId = task.stepId
         )
     }
 
-    private fun taskCancel(task: PipelineBuildTask, userId: String) {
+    private fun taskPauseCancel(task: PipelineBuildTask, userId: String) {
         logger.info("${task.buildId}|task cancel|${task.taskId}|CANCELED")
         // 修改插件状态位运行
         pipelineTaskService.updateTaskStatus(task = task, userId = userId, buildStatus = BuildStatus.CANCELED)
 
         // 刷新detail内model
-        taskBuildDetailService.taskCancel(
+        taskBuildRecordService.taskPauseCancel(
             projectId = task.projectId,
+            pipelineId = task.pipelineId,
             buildId = task.buildId,
+            stageId = task.stageId,
             containerId = task.containerId,
             taskId = task.taskId,
-            cancelUser = userId // fix me: 是否要直接更新取消人，暂时维护原有逻辑
+            executeCount = task.executeCount ?: 1,
+            cancelUser = userId
+        )
+        // 执行前暂停点终止走 ActionType.END，构建以取消收尾，但不会经过用户取消入口。
+        // 这里先落下用户取消详情，读取侧再按模型补齐位置；IfAbsent 避免覆盖 Job 超时等更早成因。
+        // 取消人单独记下：终态详情若被更早的系统成因保住，旧的取消人提示也不能落成 System。
+        pipelineBuildRecordService.updateBuildCancelUser(
+            projectId = task.projectId,
+            buildId = task.buildId,
+            executeCount = task.executeCount ?: 1,
+            cancelUserId = userId
+        )
+        pipelineBuildRecordService.saveBuildEndInfoIfAbsent(
+            projectId = task.projectId,
+            pipelineId = task.pipelineId,
+            buildId = task.buildId,
+            executeCount = task.executeCount ?: 1,
+            buildEndInfo = BuildEndInfo.ofCancelUser(
+                operator = userId,
+                reasonCode = ProcessMessageCode.BK_BUILD_CANCEL_USER_MANUAL
+            )
         )
 
         buildLogPrinter.addYellowLine(
             buildId = task.buildId,
             message = "[${task.taskName}] processed. user: $userId, action: terminate",
             tag = task.taskId,
-            jobId = task.containerHashId,
-            executeCount = task.executeCount ?: 1
+            containerHashId = task.containerHashId,
+            executeCount = task.executeCount ?: 1,
+            jobId = null,
+            stepId = task.stepId
         )
         val containerRecord = pipelineContainerService.getContainer(
             projectId = task.projectId,
@@ -203,17 +238,30 @@ class PipelineTaskPauseListener @Autowired constructor(
                 containerId = task.containerId,
                 containerHashId = task.containerHashId,
                 stageId = task.stageId,
+                executeCount = task.executeCount,
                 containerType = containerRecord?.containerType ?: "vmBuild"
             ),
+            // pause task 结束
             PipelineBuildStatusBroadCastEvent(
                 source = "pauseCancel-${task.containerId}-${task.buildId}",
                 projectId = task.projectId,
                 pipelineId = task.pipelineId,
                 userId = task.starter,
                 buildId = task.buildId,
-                taskId = null,
-                stageId = null,
-                actionType = ActionType.END
+                taskId = task.taskId,
+                stageId = task.stageId,
+                actionType = ActionType.END,
+                containerHashId = task.containerHashId,
+                jobId = task.jobId,
+                stepId = task.stepId,
+                atomCode = task.atomCode,
+                executeCount = task.executeCount,
+                buildStatus = BuildStatus.CANCELED.name,
+                type = PipelineBuildStatusBroadCastEventType.BUILD_TASK_END,
+                labels = mapOf(
+                    PipelineBuildStatusBroadCastEvent.Labels::stepName.name to
+                        task.taskName
+                )
             )
         )
     }

@@ -1,39 +1,69 @@
 <template>
-    <div class="upgrade-template-wrapper"
+    <div
+        class="upgrade-template-wrapper"
         v-bkloading="{
             isLoading: loading.isLoading,
             title: loading.title
-        }">
-
-        <bread-crumbs :bread-crumbs="navList" type="template">
-            <a class="g-title-work" target="_blank" :href="docsLink"> {{ $t('store.模板指引') }} </a>
+        }"
+    >
+        <bread-crumbs
+            :bread-crumbs="navList"
+            type="template"
+        >
+            <a
+                class="g-title-work"
+                target="_blank"
+                :href="docsLink"
+            > {{ $t('store.模板指引') }} </a>
         </bread-crumbs>
 
-        <div class="upgrade-template-content" v-show="showContent">
+        <div
+            class="upgrade-template-content"
+            v-show="showContent"
+        >
             <div class="template-release-msg">
                 <div class="detail-title release-progress-title">
-                    <p class="form-title"> {{ $t('store.发布进度') }} <span class="cancel-release-btn" v-if="!isOver" @click="handlerCancel()"> {{ $t('store.取消发布') }} </span>
+                    <p class="form-title">
+                        {{ $t('store.发布进度') }} <span
+                            class="cancel-release-btn"
+                            v-if="!isOver"
+                            @click="handlerCancel()"
+                        > {{ $t('store.取消发布') }} </span>
                     </p>
                     <hr class="cut-line">
                     <div class="progress-step">
                         <div class="step-line-box">
-                            <div class="step-card" v-for="(entry, index) in progressStatus" :key="index"
+                            <div
+                                class="step-card"
+                                v-for="(entry, index) in progressStatus"
+                                :key="index"
                                 :class="{
                                     'processing-status': entry.status === 'doing',
                                     'success-status': entry.code === 'end' && entry.status === 'success',
                                     'fail-status': entry.status === 'fail'
-                                }">
+                                }"
+                            >
                                 <div class="card-item">
-                                    <i class="devops-icon icon-check-1" v-if="entry.status === 'success'"></i>
+                                    <i
+                                        class="devops-icon icon-check-1"
+                                        v-if="entry.status === 'success'"
+                                    ></i>
                                     <p class="step-label">{{ entry.name }}</p>
                                 </div>
-                                <div class="audit-tips" v-if="entry.code === 'approve' && entry.status === 'doing'">
-                                    <i class="devops-icon icon-info-circle"></i> {{ $t('store.由蓝盾管理员审核') }} </div>
+                                <div
+                                    class="audit-tips"
+                                    v-if="entry.code === 'approve' && entry.status === 'doing'"
+                                >
+                                    <i class="devops-icon icon-info-circle"></i> {{ $t('store.由蓝盾管理员审核') }}
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
-                <div class="detail-title version-detail-title" v-if="!isOver">
+                <div
+                    class="detail-title version-detail-title"
+                    v-if="!isOver"
+                >
                     <p class="form-title"> {{ $t('store.版本详情') }} </p>
                     <hr class="cut-line">
                     <div class="template-version-detail">
@@ -56,7 +86,13 @@
                         <div class="detail-form-item">
                             <div class="info-label"> {{ $t('store.功能标签：') }} </div>
                             <div class="info-value feature-label">
-                                <div class="label-card" v-for="(label, index) in templateDetail.labels" :key="index">{{ label }}</div>
+                                <div
+                                    class="label-card"
+                                    v-for="(label, index) in templateDetail.labels"
+                                    :key="index"
+                                >
+                                    {{ label }}
+                                </div>
                             </div>
                         </div>
                         <div class="detail-form-item">
@@ -65,7 +101,11 @@
                         </div>
                         <div class="detail-form-item">
                             <div class="info-label"> {{ $t('store.详细描述：') }} </div>
-                            <div class="info-value markdown-editor-show" ref="editor" :class="{ 'overflow': !isDropdownShow }">
+                            <div
+                                class="info-value markdown-editor-show"
+                                ref="editor"
+                                :class="{ 'overflow': !isDropdownShow }"
+                            >
                                 <mavon-editor
                                     :editable="false"
                                     default-open="preview"
@@ -73,13 +113,19 @@
                                     :toolbars-flag="false"
                                     :external-link="false"
                                     :box-shadow="false"
+                                    :language="mavenLang"
                                     preview-background="#fafbfd"
                                     v-model="templateDetail.description"
                                 >
                                 </mavon-editor>
                             </div>
                         </div>
-                        <div class="toggle-btn" v-if="isOverflow" @click="toggleShow()">{{ isDropdownShow ? $t('store.收起') : $t('store.展开') }}
+                        <div
+                            class="toggle-btn"
+                            v-if="isOverflow"
+                            @click="toggleShow()"
+                        >
+                            {{ isDropdownShow ? $t('store.收起') : $t('store.展开') }}
                             <i :class="['devops-icon icon-angle-down', { 'icon-flip': isDropdownShow }]"></i>
                         </div>
                         <div class="detail-form-item">
@@ -92,15 +138,36 @@
                         </div>
                     </div>
                     <div class="template-logo-box">
-                        <img :src="templateDetail.logoUrl" v-if="templateDetail.logoUrl">
-                        <i class="devops-icon icon-placeholder template-logo" v-else></i>
+                        <img
+                            :src="templateDetail.logoUrl"
+                            v-if="templateDetail.logoUrl"
+                        >
+                        <i
+                            class="devops-icon icon-placeholder template-logo"
+                            v-else
+                        ></i>
                     </div>
                 </div>
-                <div class="released-tips" v-if="isOver">
+                <div
+                    class="released-tips"
+                    v-if="isOver"
+                >
                     <h3> {{ $t('store.恭喜，成功发布到商店!') }} </h3>
                     <div class="handle-btn">
-                        <bk-button class="bk-button bk-primary" size="small" @click="toAtomList()"> {{ $t('store.工作台') }} </bk-button>
-                        <bk-button class="bk-button bk-default" size="small" @click="toAtomStore(1)"> {{ $t('store.研发商店') }} </bk-button>
+                        <bk-button
+                            class="bk-button bk-primary"
+                            size="small"
+                            @click="toAtomList()"
+                        >
+                            {{ $t('store.工作台') }}
+                        </bk-button>
+                        <bk-button
+                            class="bk-button bk-default"
+                            size="small"
+                            @click="toAtomStore(1)"
+                        >
+                            {{ $t('store.研发商店') }}
+                        </bk-button>
                     </div>
                 </div>
             </div>
@@ -110,6 +177,7 @@
 
 <script>
     import breadCrumbs from '@/components/bread-crumbs.vue'
+    import { mapActions } from 'vuex'
 
     export default {
         components: {
@@ -122,7 +190,7 @@
                 isOverflow: false,
                 isDropdownShow: false,
                 timer: -1,
-                docsLink: `${DOCS_URL_PREFIX}/Services/Store/start-new-template.md`,
+                docsLink: this.BKCI_DOCS.TEMPLATE_GUIDE_DOC,
                 progressStatus: [{
                     name: this.$t('store.开始'),
                     step: 1,
@@ -154,8 +222,8 @@
             }
         },
         computed: {
-            templateId () {
-                return this.$route.params.templateId
+            templateCode () {
+                return this.$route.params.templateCode
             },
             isOver () {
                 return this.progressStatus.length && this.progressStatus[2].status === 'success'
@@ -167,23 +235,29 @@
                     { name: this.templateDetail.templateName, to: { name: 'setting', params: { code: this.templateDetail.templateCode, type: 'template' } } },
                     { name: this.$t('store.上架模板') }
                 ]
+            },
+            mavenLang () {
+                return this.$i18n.locale === 'en-US' ? 'en' : this.$i18n.locale
             }
         },
         created () {
-            this.requestTplRelease()
-            this.requestTemplateDetail()
+            this.getTplRelease()
+            this.getTemplateDetail()
         },
         beforeDestroy () {
             clearTimeout(this.timer)
         },
         methods: {
-            async requestTemplateDetail (atomId) {
+            ...mapActions('store', [
+                'requestTemplateDetail',
+                'requestTplRelease',
+                'cancelReleaseTemplate'
+            ]),
+            async getTemplateDetail () {
                 this.loading.isLoading = true
 
                 try {
-                    const res = await this.$store.dispatch('store/requestTempIdDetail', {
-                        templateId: this.templateId
-                    })
+                    const res = await this.requestTemplateDetail(this.templateCode)
 
                     Object.assign(this.templateDetail, res)
                     this.templateDetail.categoryList = res.categoryList.map(item => {
@@ -192,11 +266,9 @@
                     this.templateDetail.labels = res.labelList.map(item => {
                         return item.labelName
                     })
-                    this.$nextTick(() => {
-                        setTimeout(() => {
-                            this.isOverflow = this.$refs.editor && this.$refs.editor.scrollHeight > 180
-                        }, 1000)
-                    })
+                    setTimeout(() => {
+                        this.isOverflow = this.$refs.editor && this.$refs.editor.scrollHeight > 180
+                    }, 1000)
                 } catch (err) {
                     const message = err.message ? err.message : err
                     const theme = 'error'
@@ -212,11 +284,9 @@
                     this.showContent = true
                 }
             },
-            async requestTplRelease (atomId) {
+            async getTplRelease () {
                 try {
-                    const res = await this.$store.dispatch('store/requestTplRelease', {
-                        templateId: this.templateId
-                    })
+                    const res = await this.requestTplRelease(this.templateCode)
 
                     this.progressStatus = res.processInfos
                     if (!this.isOver) {
@@ -237,9 +307,7 @@
 
                 this.loading.isLoading = true
                 try {
-                    await this.$store.dispatch('store/cancelReleaseTemplate', {
-                        templateId: this.templateId
-                    })
+                    await this.cancelReleaseTemplate(this.templateCode)
 
                     message = this.$t('store.取消成功')
                     theme = 'success'
@@ -274,7 +342,7 @@
 
                 if (!this.isOver) {
                     this.timer = setTimeout(async () => {
-                        await this.requestTplRelease()
+                        await this.getTplRelease()
                     }, 5000)
                 }
             },

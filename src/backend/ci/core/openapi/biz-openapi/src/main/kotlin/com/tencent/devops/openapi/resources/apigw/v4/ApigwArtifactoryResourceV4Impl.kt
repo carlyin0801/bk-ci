@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,11 +27,13 @@
 
 package com.tencent.devops.openapi.resources.apigw.v4
 
+import com.tencent.devops.artifactory.api.service.ServiceArtifactMetadataResource
 import com.tencent.devops.artifactory.api.service.ServiceArtifactoryResource
 import com.tencent.devops.artifactory.api.service.ServiceLogFileResource
 import com.tencent.devops.artifactory.pojo.FileInfo
 import com.tencent.devops.artifactory.pojo.SearchProps
 import com.tencent.devops.artifactory.pojo.Url
+import com.tencent.devops.artifactory.pojo.artifact.PipelineArtifactInfo
 import com.tencent.devops.artifactory.pojo.enums.ArtifactoryType
 import com.tencent.devops.common.api.exception.ParamBlankException
 import com.tencent.devops.common.api.pojo.Page
@@ -41,6 +43,7 @@ import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.openapi.api.apigw.v4.ApigwArtifactoryResourceV4
 import com.tencent.devops.openapi.service.IndexService
 import com.tencent.devops.process.api.service.ServiceBuildResource
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 
 @RestResource
@@ -58,9 +61,27 @@ class ApigwArtifactoryResourceV4Impl @Autowired constructor(
         artifactoryType: ArtifactoryType,
         path: String
     ): Result<Url> {
+        logger.info("OPENAPI_ARTIFACTORY_V4|$userId|get user download url|$projectId|$artifactoryType|$path")
         return client.get(ServiceArtifactoryResource::class).downloadUrlForOpenApi(
             userId = userId,
             projectId = projectId,
+            artifactoryType = artifactoryType,
+            path = path
+        )
+    }
+
+    override fun getAppDownloadUrl(
+        appCode: String?,
+        apigwType: String?,
+        userId: String,
+        projectId: String,
+        artifactoryType: ArtifactoryType,
+        path: String
+    ): Result<Url> {
+        logger.info(("OPENAPI_ARTIFACTORY_V4|$userId|get app download url|$projectId|$artifactoryType|$path"))
+        return client.get(ServiceArtifactoryResource::class).appDownloadUrl(
+            projectId = projectId,
+            userId = userId,
             artifactoryType = artifactoryType,
             path = path
         )
@@ -76,6 +97,7 @@ class ApigwArtifactoryResourceV4Impl @Autowired constructor(
         page: Int?,
         pageSize: Int?
     ): Result<Page<FileInfo>> {
+        logger.info("OPENAPI_ARTIFACTORY_V4|$userId|search|$projectId|$pipelineId|$buildId|$page|$pageSize")
         val map = mutableMapOf<String, String>()
         map["pipelineId"] = checkPipelineId(projectId, pipelineId, buildId)
         map["buildId"] = buildId
@@ -100,6 +122,10 @@ class ApigwArtifactoryResourceV4Impl @Autowired constructor(
         elementId: String,
         executeCount: String
     ): Result<Url> {
+        logger.info(
+            "OPENAPI_ARTIFACTORY_V4|$userId|get plugin log url|$projectId|$pipelineId|$buildId|$elementId" +
+                "|$executeCount"
+        )
         return client.get(ServiceLogFileResource::class).getPluginLogUrl(
             userId = userId,
             projectId = projectId,
@@ -119,8 +145,13 @@ class ApigwArtifactoryResourceV4Impl @Autowired constructor(
         includeFolder: Boolean?,
         deep: Boolean?,
         page: Int?,
-        pageSize: Int?
+        pageSize: Int?,
+        modifiedTimeDesc: Boolean?
     ): Result<Page<FileInfo>> {
+        logger.info(
+            "OPENAPI_ARTIFACTORY_V4|$userId|list custom files|$projectId|$fullPath|$includeFolder|$deep" +
+                "|$page|$pageSize"
+        )
         return client.get(ServiceArtifactoryResource::class).listCustomFiles(
             userId = userId,
             projectId = projectId,
@@ -128,18 +159,57 @@ class ApigwArtifactoryResourceV4Impl @Autowired constructor(
             includeFolder = includeFolder,
             deep = deep,
             page = page,
-            pageSize = pageSize
+            pageSize = pageSize,
+            modifiedTimeDesc = modifiedTimeDesc
         )
+    }
+
+    override fun listArtifactInfo(
+        appCode: String?,
+        apigwType: String?,
+        userId: String,
+        projectId: String,
+        pipelineId: String?,
+        artifactType: String?,
+        artifactName: String?,
+        artifactVersion: String?,
+        buildId: String?,
+        executeCount: Int?,
+        page: Int?,
+        pageSize: Int?
+    ): Result<Page<PipelineArtifactInfo>> {
+
+        return client.get(ServiceArtifactMetadataResource::class).listArtifactInfo(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                artifactType = artifactType,
+                artifactName = artifactName,
+                artifactVersion = artifactVersion,
+                executeCount = executeCount,
+                buildId = buildId,
+                page = page,
+                pageSize = pageSize
+            )
     }
 
     private fun checkPipelineId(projectId: String, pipelineId: String?, buildId: String): String {
         val pipelineIdFormDB = indexService.getHandle(buildId) {
-            client.get(ServiceBuildResource::class).getPipelineIdFromBuildId(projectId, buildId).data
-                ?: throw ParamBlankException("Invalid buildId")
+            kotlin.runCatching {
+                client.get(ServiceBuildResource::class).getPipelineIdFromBuildId(projectId, buildId).data
+            }.getOrElse {
+                throw ParamBlankException(
+                    it.message ?: "Invalid buildId, please check if projectId & buildId are related"
+                )
+            } ?: throw ParamBlankException("Invalid buildId")
         }
         if (pipelineId != null && pipelineId != pipelineIdFormDB) {
             throw ParamBlankException("PipelineId is invalid ")
         }
         return pipelineIdFormDB
+    }
+
+    companion object {
+        private val logger = LoggerFactory.getLogger(ApigwArtifactoryResourceV4Impl::class.java)
     }
 }

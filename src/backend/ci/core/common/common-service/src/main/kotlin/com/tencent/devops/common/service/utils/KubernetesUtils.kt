@@ -9,6 +9,7 @@ object KubernetesUtils {
     private val chartName = System.getenv("CHART_NAME")
     private val multiCluster = BooleanUtils.toBoolean(System.getenv("MULTI_CLUSTER"))
     private val defaultNamespace = System.getenv("DEFAULT_NAMESPACE")
+    private val msName = System.getenv("MS_NAME")
 
     /**
      * 服务是否在容器中
@@ -23,13 +24,15 @@ object KubernetesUtils {
     /**
      * 获取服务发现的名称
      */
-    fun getSvrName(serviceName: String): String {
+    fun getSvrName(serviceName: String, namespace: String): String {
         return if (multiCluster) {
-            "$serviceName-$chartName-$serviceName"
+            "$serviceName-$chartName-$serviceName.$namespace"
         } else {
-            "$releaseName-$chartName-$serviceName"
+            "$releaseName-$chartName-$serviceName.$namespace"
         }
     }
+
+    fun getMsName() = msName
 
     /**
      * 是否开启多集群模式

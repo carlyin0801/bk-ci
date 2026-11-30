@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -33,6 +33,11 @@ import com.tencent.devops.common.api.enums.ScmType
 import com.tencent.devops.common.api.exception.OperationException
 import com.tencent.devops.common.api.util.DHUtil
 import com.tencent.devops.common.client.Client
+import com.tencent.devops.common.web.utils.I18nUtil
+import com.tencent.devops.process.constant.ProcessMessageCode.FAIL_TO_GET_SVN_DIRECTORY
+import com.tencent.devops.process.constant.ProcessMessageCode.GIT_NOT_FOUND
+import com.tencent.devops.process.constant.ProcessMessageCode.NOT_SVN_CODE_BASE
+import com.tencent.devops.process.constant.ProcessMessageCode.REPOSITORY_ID_AND_NAME_ARE_EMPTY
 import com.tencent.devops.process.service.scm.ScmProxyService
 import com.tencent.devops.repository.api.ServiceRepositoryResource
 import com.tencent.devops.repository.api.scm.ServiceSvnResource
@@ -41,12 +46,12 @@ import com.tencent.devops.repository.pojo.RepositoryInfoWithPermission
 import com.tencent.devops.scm.pojo.enums.SvnFileType
 import com.tencent.devops.ticket.api.ServiceCredentialResource
 import com.tencent.devops.ticket.pojo.enums.CredentialType
+import java.util.Base64
+import jakarta.ws.rs.NotFoundException
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
 import org.tmatesoft.svn.core.wc.SVNRevision
-import java.util.Base64
-import javax.ws.rs.NotFoundException
 
 @Suppress("ALL")
 @Service
@@ -54,16 +59,25 @@ class CodeService @Autowired constructor(
     private val scmProxyService: ScmProxyService,
     private val client: Client
 ) {
-    fun getSvnDirectories(projectId: String, repoHashId: String?, relativePath: String?): List<String> {
-        val repositoryConfig = getRepositoryConfig(repoHashId, null)
-
+    fun getSvnDirectories(projectId: String, repositoryConfig: RepositoryConfig, relativePath: String?): List<String> {
+        val repoHashId = repositoryConfig.getRepositoryId()
         val repository = (client.get(ServiceRepositoryResource::class).get(
             projectId = projectId,
             repositoryId = repositoryConfig.getURLEncodeRepositoryId(),
             repositoryType = repositoryConfig.repositoryType
         ).data
-            ?: throw NotFoundException("代码库($repoHashId)不存在")) as? CodeSvnRepository
-            ?: throw IllegalArgumentException("代码库($repoHashId)不是svn代码库")
+            ?: throw NotFoundException(
+                I18nUtil.getCodeLanMessage(
+                    messageCode = GIT_NOT_FOUND,
+                    params = arrayOf(repoHashId)
+                )
+            )) as? CodeSvnRepository
+            ?: throw IllegalArgumentException(
+                I18nUtil.getCodeLanMessage(
+                    messageCode = NOT_SVN_CODE_BASE,
+                    params = arrayOf(repoHashId)
+                )
+            )
 
         try {
             val credential = getSvnCredential(projectId, repository)
@@ -95,19 +109,33 @@ class CodeService @Autowired constructor(
             return directories
         } catch (t: Throwable) {
             logger.warn("[$projectId|$repoHashId|$relativePath] Fail to get SVN directory", t)
-            throw OperationException("获取Svn目录失败, msg:${t.message}")
+            throw OperationException(
+                I18nUtil.getCodeLanMessage(
+                    messageCode = FAIL_TO_GET_SVN_DIRECTORY,
+                    params = arrayOf("${t.message}")
+                )
+            )
         }
     }
 
-    fun getGitRefs(projectId: String, repoHashId: String?): List<String> {
+    fun getSvnDirectories(projectId: String, repoHashId: String?, relativePath: String?): List<String> {
         val repositoryConfig = getRepositoryConfig(repoHashId, null)
+        return getSvnDirectories(projectId, repositoryConfig, relativePath)
+    }
+
+    fun getGitRefs(projectId: String, repositoryConfig: RepositoryConfig, search: String? = null): List<String> {
         val result = mutableListOf<String>()
-        val branches = scmProxyService.listBranches(projectId, repositoryConfig).data ?: listOf()
-        val tags = scmProxyService.listTags(projectId, repositoryConfig).data ?: listOf()
+        val branches = scmProxyService.listBranches(projectId, repositoryConfig, search).data ?: listOf()
+        val tags = scmProxyService.listTags(projectId, repositoryConfig, search).data ?: listOf()
         // 取前100
         result.addAll(branches)
         result.addAll(tags)
         return result
+    }
+
+    fun getGitRefs(projectId: String, repoHashId: String?, search: String? = null): List<String> {
+        val repositoryConfig = getRepositoryConfig(repoHashId, null)
+        return getGitRefs(projectId, repositoryConfig, search)
     }
 
     fun listRepository(projectId: String, scmType: ScmType): List<RepositoryInfoWithPermission> {
@@ -164,7 +192,8 @@ class CodeService @Autowired constructor(
             .get(
                 projectId = projectId,
                 credentialId = credentialId,
-                publicKey = encoder.encodeToString(pair.publicKey)
+                publicKey = encoder.encodeToString(pair.publicKey),
+                padding = true
             )
 
         if (result.isNotOk() || result.data == null) {
@@ -203,21 +232,25 @@ class CodeService @Autowired constructor(
 
     private fun decode(encode: String, publicKey: String, privateKey: ByteArray): String {
         val decoder = Base64.getDecoder()
-        return String(DHUtil.decrypt(
-            data = decoder.decode(encode),
-            partBPublicKey = decoder.decode(publicKey),
-            partAPrivateKey = privateKey
-        ))
+        return String(
+            DHUtil.decrypt(
+                data = decoder.decode(encode),
+                partBPublicKey = decoder.decode(publicKey),
+                partAPrivateKey = privateKey
+            )
+        )
     }
 
-    private fun getRepositoryConfig(repoHashId: String?, repoName: String?): RepositoryConfig {
+    fun getRepositoryConfig(repoHashId: String?, repoName: String?): RepositoryConfig {
         if (!repoHashId.isNullOrBlank()) {
             return RepositoryConfig(repoHashId, null, RepositoryType.ID)
         }
         if (!repoName.isNullOrBlank()) {
             return RepositoryConfig(null, repoName, RepositoryType.NAME)
         }
-        throw OperationException("仓库ID和仓库名都为空")
+        throw OperationException(
+            I18nUtil.getCodeLanMessage(REPOSITORY_ID_AND_NAME_ARE_EMPTY)
+        )
     }
 
     companion object {

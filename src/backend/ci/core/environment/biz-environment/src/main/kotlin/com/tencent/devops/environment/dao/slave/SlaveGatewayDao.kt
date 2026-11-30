@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,6 +27,8 @@
 
 package com.tencent.devops.environment.dao.slave
 
+import com.tencent.devops.common.db.utils.skipCheck
+import com.tencent.devops.environment.pojo.slave.SlaveGateway
 import com.tencent.devops.model.environment.tables.TEnvironmentSlaveGateway
 import com.tencent.devops.model.environment.tables.records.TEnvironmentSlaveGatewayRecord
 import org.jooq.DSLContext
@@ -38,7 +40,7 @@ class SlaveGatewayDao {
 
     fun list(dslContext: DSLContext): List<TEnvironmentSlaveGatewayRecord> {
         with(TEnvironmentSlaveGateway.T_ENVIRONMENT_SLAVE_GATEWAY) {
-            return dslContext.selectFrom(this).fetch()
+            return dslContext.selectFrom(this).skipCheck().fetch()
         }
     }
 
@@ -58,6 +60,32 @@ class SlaveGatewayDao {
                 }
                 transactionContext.batch(updates).execute()
             }
+        }
+    }
+
+    fun add(dslContext: DSLContext, gateWay: SlaveGateway): Boolean {
+        with(TEnvironmentSlaveGateway.T_ENVIRONMENT_SLAVE_GATEWAY) {
+            return dslContext.insertInto(this, NAME, SHOW_NAME, GATEWAY, FILE_GATEWAY, VISIBILITY)
+                .values(gateWay.zoneName, gateWay.showName, gateWay.gateway, gateWay.fileGateway, gateWay.visibility)
+                .execute() > 0
+        }
+    }
+
+    fun update(dslContext: DSLContext, gateWay: SlaveGateway): Boolean {
+        with(TEnvironmentSlaveGateway.T_ENVIRONMENT_SLAVE_GATEWAY) {
+            return dslContext.update(this)
+                .set(SHOW_NAME, gateWay.showName)
+                .set(GATEWAY, gateWay.gateway)
+                .set(FILE_GATEWAY, gateWay.fileGateway)
+                .set(VISIBILITY, gateWay.visibility)
+                .where(NAME.eq(gateWay.zoneName))
+                .execute() > 0
+        }
+    }
+
+    fun delete(dslContext: DSLContext, name: String): Boolean {
+        with(TEnvironmentSlaveGateway.T_ENVIRONMENT_SLAVE_GATEWAY) {
+            return dslContext.delete(this).where(NAME.eq(name)).execute() > 0
         }
     }
 }

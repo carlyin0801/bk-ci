@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,12 +27,19 @@
 
 package com.tencent.devops.common.api.exception
 
+import com.tencent.devops.common.api.pojo.ErrorType
+
 /**
  * 根据错误码会反查错误信息，用于改造现有直接抛出一些错误的异常
+ *
+ * @param channel 可选，渠道标识（与 ChannelCode.name 一致）。在异步/MQ 等无请求上下文场景抛异常时传入，
+ *                便于错误信息按渠道做「流水线/创作流」等关键字替换；为 null 时从 ChannelContext 或请求头读取
  */
 open class ErrorCodeException(
     val statusCode: Int = 400, // 默认返回的http状态码
     val errorCode: String,
+    val errorType: ErrorType? = null,
     val defaultMessage: String? = null,
-    val params: Array<String>? = null
+    val params: Array<String>? = null,
+    val channel: String? = null
 ) : UniqueIdException("[errorCode=$errorCode]$defaultMessage")

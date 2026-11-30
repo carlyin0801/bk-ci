@@ -2,15 +2,14 @@
 
 **数据库名：** devops_ci_image
 
-**文档版本：** 1.0.0
+**文档版本：** 1.0.28
 
 **文档描述：** devops_ci_image的数据库文档
-
 | 表名                  | 说明       |
 | :---: | :---: |
-| [T_UPLOAD_IMAGE_TASK](#T_UPLOAD_IMAGE_TASK) |  |
+| T_UPLOAD_IMAGE_TASK |  |
 
-**表名：** <a id="T_UPLOAD_IMAGE_TASK">T_UPLOAD_IMAGE_TASK</a>
+**表名：** <a>T_UPLOAD_IMAGE_TASK</a>
 
 **说明：** 
 

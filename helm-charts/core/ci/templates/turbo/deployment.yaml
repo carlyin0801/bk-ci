@@ -31,6 +31,7 @@ spec:
         {{- end }}
     spec:
       serviceAccountName: {{ .Values.rbac.serviceAccount }}
+      enableServiceLinks: false
       {{- if .Values.turbo.hostAliases }}
       hostAliases: {{- include "common.tplvalues.render" (dict "value" .Values.turbo.hostAliases "context" $) | nindent 8 }}
       {{- end }}
@@ -38,8 +39,8 @@ spec:
       affinity: {{- include "common.tplvalues.render" ( dict "value" .Values.turbo.affinity "context" $) | nindent 8 }}
       {{- else }}
       affinity:
-        podAffinity: {{- include "common.affinities.pods" (dict "type" .Values.turbo.podAffinityPreset "component" "microservice-turbo" "extraMatchLabels" (dict "app.kubernetes.io/name" "turbo") "context" $) | nindent 10 }}
-        podAntiAffinity: {{- include "common.affinities.pods" (dict "type" .Values.turbo.podAntiAffinityPreset "component" "microservice-turbo" "extraMatchLabels" (dict "app.kubernetes.io/name" "turbo") "context" $) | nindent 10 }}
+        podAffinity: {{- include "common.affinities.pods" (dict "type" .Values.turbo.podAffinityPreset "component" "microservice-turbo" "context" $) | nindent 10 }}
+        podAntiAffinity: {{- include "common.affinities.pods" (dict "type" .Values.turbo.podAntiAffinityPreset "component" "microservice-turbo" "context" $) | nindent 10 }}
         nodeAffinity: {{- include "common.affinities.nodes" (dict "type" .Values.turbo.nodeAffinityPreset.type "key" .Values.turbo.nodeAffinityPreset.key "values" .Values.turbo.nodeAffinityPreset.values) | nindent 10 }}
       {{- end }}
       {{- if .Values.turbo.nodeSelector }}
@@ -56,7 +57,7 @@ spec:
       {{- end }}
       containers:
         - name: turbo
-          image: {{ include "common.images.image" ( dict "imageRoot" .Values.turbo.image "global" .Values.global) }}
+          image: {{ include "bkci-turbo.image" . }}
           imagePullPolicy: {{ .Values.turbo.image.pullPolicy }}
           {{- if .Values.turbo.containerSecurityContext.enabled }}
           securityContext: {{- omit .Values.turbo.containerSecurityContext "enabled" | toYaml | nindent 12 }}
@@ -69,6 +70,8 @@ spec:
               value: {{ .Values.common.jvmOption }}
             - name: TURBO_SERVICE_PREFIX
               value: {{ include "bkci.names.fullname" . }}-
+            - name: MALLOC_ARENA_MAX
+              value: {{ .Values.java.mallocArenaMax | quote }}
           ports:
             - name: http
               containerPort: 8080
@@ -80,19 +83,19 @@ spec:
             httpGet:
               path: /management/health/liveness
               port: monitor
-            initialDelaySeconds: 60
+            initialDelaySeconds: 30
             periodSeconds: 15
             timeoutSeconds: 10
-            failureThreshold: 5
+            failureThreshold: 20
             successThreshold: 1
           readinessProbe:
             httpGet:
               path: /management/health/readiness
               port: monitor
-            initialDelaySeconds: 60
+            initialDelaySeconds: 30
             periodSeconds: 15
             timeoutSeconds: 10
-            failureThreshold: 5
+            failureThreshold: 20
             successThreshold: 1
           volumeMounts:
             - name: quartz-config

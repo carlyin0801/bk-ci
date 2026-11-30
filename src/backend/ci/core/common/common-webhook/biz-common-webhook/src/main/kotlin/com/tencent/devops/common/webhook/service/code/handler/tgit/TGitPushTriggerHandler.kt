@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,17 +28,23 @@
 package com.tencent.devops.common.webhook.service.code.handler.tgit
 
 import com.tencent.devops.common.api.enums.ScmType
+import com.tencent.devops.common.api.pojo.I18Variable
 import com.tencent.devops.common.api.util.DateTimeUtil
 import com.tencent.devops.common.pipeline.pojo.element.trigger.enums.CodeEventType
 import com.tencent.devops.common.pipeline.utils.PIPELINE_GIT_ACTION
 import com.tencent.devops.common.pipeline.utils.PIPELINE_GIT_BEFORE_SHA
 import com.tencent.devops.common.pipeline.utils.PIPELINE_GIT_BEFORE_SHA_SHORT
 import com.tencent.devops.common.pipeline.utils.PIPELINE_GIT_COMMIT_AUTHOR
+import com.tencent.devops.common.pipeline.utils.PIPELINE_GIT_COMMIT_MESSAGE
 import com.tencent.devops.common.pipeline.utils.PIPELINE_GIT_EVENT
 import com.tencent.devops.common.pipeline.utils.PIPELINE_GIT_EVENT_URL
 import com.tencent.devops.common.pipeline.utils.PIPELINE_GIT_REF
 import com.tencent.devops.common.pipeline.utils.PIPELINE_GIT_REPO_URL
+import com.tencent.devops.common.pipeline.utils.PIPELINE_GIT_SHA_SHORT
 import com.tencent.devops.common.webhook.annotation.CodeWebhookHandler
+import com.tencent.devops.common.webhook.enums.WebhookI18nConstants
+import com.tencent.devops.common.webhook.enums.WebhookI18nConstants.TGIT_PUSH_EVENT_DESC
+import com.tencent.devops.common.webhook.enums.code.tgit.TGitPushActionKind
 import com.tencent.devops.common.webhook.enums.code.tgit.TGitPushActionType
 import com.tencent.devops.common.webhook.enums.code.tgit.TGitPushOperationKind
 import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_BRANCH
@@ -46,6 +52,7 @@ import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_PUSH_ACTI
 import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_PUSH_AFTER_COMMIT
 import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_PUSH_BEFORE_COMMIT
 import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_PUSH_OPERATION_KIND
+import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_PUSH_PROJECT_ID
 import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_PUSH_TOTAL_COMMIT
 import com.tencent.devops.common.webhook.pojo.code.BK_REPO_GIT_WEBHOOK_PUSH_USERNAME
 import com.tencent.devops.common.webhook.pojo.code.CI_BRANCH
@@ -54,29 +61,46 @@ import com.tencent.devops.common.webhook.pojo.code.PathFilterConfig
 import com.tencent.devops.common.webhook.pojo.code.WebHookParams
 import com.tencent.devops.common.webhook.pojo.code.git.GitPushEvent
 import com.tencent.devops.common.webhook.pojo.code.git.isDeleteBranch
+import com.tencent.devops.common.webhook.service.code.EventCacheService
 import com.tencent.devops.common.webhook.service.code.GitScmService
+import com.tencent.devops.common.webhook.service.code.filter.BranchFilter
+import com.tencent.devops.common.webhook.service.code.filter.ContainsFilter
 import com.tencent.devops.common.webhook.service.code.filter.PathFilterFactory
-import com.tencent.devops.common.webhook.service.code.filter.SkipCiFilter
+import com.tencent.devops.common.webhook.service.code.filter.KeywordSkipFilter
+import com.tencent.devops.common.webhook.service.code.filter.KeywordSkipFilter.Companion.KEYWORD_SKIP_CI
+import com.tencent.devops.common.webhook.service.code.filter.ThirdFilter
+import com.tencent.devops.common.webhook.service.code.filter.UserFilter
 import com.tencent.devops.common.webhook.service.code.filter.WebhookFilter
+import com.tencent.devops.common.webhook.service.code.filter.WebhookFilterResponse
 import com.tencent.devops.common.webhook.service.code.handler.GitHookTriggerHandler
-import com.tencent.devops.common.webhook.service.code.matcher.ScmWebhookMatcher
+import com.tencent.devops.common.webhook.service.code.pojo.WebhookMatchResult
 import com.tencent.devops.common.webhook.util.WebhookUtils
 import com.tencent.devops.common.webhook.util.WebhookUtils.convert
 import com.tencent.devops.process.engine.service.code.filter.CommitMessageFilter
 import com.tencent.devops.repository.pojo.Repository
 import com.tencent.devops.scm.pojo.WebhookCommit
 import com.tencent.devops.scm.utils.code.git.GitUtils
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Autowired
 import java.util.Date
 
 @CodeWebhookHandler
 @Suppress("TooManyFunctions")
 class TGitPushTriggerHandler(
-    private val gitScmService: GitScmService
+    private val eventCacheService: EventCacheService,
+    private val gitScmService: GitScmService,
+    // stream没有这个配置
+    @Autowired(required = false)
+    private val callbackCircuitBreakerRegistry: CircuitBreakerRegistry? = null
 ) : GitHookTriggerHandler<GitPushEvent> {
 
     companion object {
         private val logger = LoggerFactory.getLogger(TGitPushTriggerHandler::class.java)
+        // 空提交点，可用于推断是新增/删除分支
+        // 新增分支 -> before为此值
+        // 删除分支 -> after为此值
+        const val EMPTY_COMMIT_ID = "0000000000000000000000000000000000000000"
     }
 
     override fun eventClass(): Class<GitPushEvent> {
@@ -115,11 +139,41 @@ class TGitPushTriggerHandler(
         }
     }
 
-    override fun preMatch(event: GitPushEvent): ScmWebhookMatcher.MatchResult {
+    override fun getAction(event: GitPushEvent): String? {
+        return when {
+            !event.action_kind.isNullOrBlank() -> if (event.operation_kind == TGitPushOperationKind.CREAT.value) {
+                // 兼容本地推送新分支
+                TGitPushActionKind.CREATE_BRANCH.value
+            } else {
+                event.action_kind
+            }
+            event.before == EMPTY_COMMIT_ID -> TGitPushActionKind.CREATE_BRANCH.value
+            else -> TGitPushActionKind.CLIENT_PUSH.value
+        }
+    }
+
+    override fun getEventDesc(event: GitPushEvent): String {
+        return I18Variable(
+            code = TGIT_PUSH_EVENT_DESC,
+            params = listOf(
+                getBranchName(event),
+                "${event.repository.homepage}/commit/${event.checkout_sha}",
+                "${event.checkout_sha}".substring(0, GitPushEvent.SHORT_COMMIT_ID_LENGTH),
+                getUsername(event)
+            )
+        ).toJsonStr()
+    }
+
+    override fun getExternalId(event: GitPushEvent): String {
+        return event.project_id.toString()
+    }
+
+    override fun preMatch(event: GitPushEvent): WebhookMatchResult {
         val isMatch = when {
             event.total_commits_count <= 0 -> {
-                logger.info("Git web hook no commit(${event.total_commits_count})")
-                false
+                val operationKind = event.operation_kind
+                logger.info("Git web hook no commit(${event.total_commits_count})|operationKind=$operationKind")
+                operationKind == TGitPushOperationKind.UPDATE_NONFASTFORWORD.value
             }
             GitUtils.isPrePushBranch(event.ref) -> {
                 logger.info("Git web hook is pre-push event|branchName=${event.ref}")
@@ -128,7 +182,7 @@ class TGitPushTriggerHandler(
             else ->
                 true
         }
-        return ScmWebhookMatcher.MatchResult(isMatch)
+        return WebhookMatchResult(isMatch)
     }
 
     override fun getEventFilters(
@@ -139,44 +193,109 @@ class TGitPushTriggerHandler(
         webHookParams: WebHookParams
     ): List<WebhookFilter> {
         with(webHookParams) {
-            val skipCiFilter = SkipCiFilter(
+            val userId = getUsername(event)
+            val userFilter = UserFilter(
                 pipelineId = pipelineId,
-                triggerOnMessage = event.commits?.get(0)?.message ?: ""
+                triggerOnUser = userId,
+                includedUsers = convert(includeUsers),
+                excludedUsers = convert(excludeUsers),
+                includedFailedReason = I18Variable(
+                    code = WebhookI18nConstants.USER_NOT_MATCH,
+                    params = listOf(userId)
+                ).toJsonStr(),
+                excludedFailedReason = I18Variable(
+                    code = WebhookI18nConstants.USER_IGNORED,
+                    params = listOf(userId)
+                ).toJsonStr()
+            )
+            val triggerOnBranchName = getBranchName(event)
+            val branchFilter = BranchFilter(
+                pipelineId = pipelineId,
+                triggerOnBranchName = triggerOnBranchName,
+                includedBranches = convert(branchName),
+                excludedBranches = convert(excludeBranchName),
+                includedFailedReason = I18Variable(
+                    code = WebhookI18nConstants.BRANCH_NOT_MATCH,
+                    params = listOf(triggerOnBranchName)
+                ).toJsonStr(),
+                excludedFailedReason = I18Variable(
+                    code = WebhookI18nConstants.BRANCH_IGNORED,
+                    params = listOf(triggerOnBranchName)
+                ).toJsonStr()
+            )
+            val skipCiFilter = KeywordSkipFilter(
+                pipelineId = pipelineId,
+                keyWord = KEYWORD_SKIP_CI,
+                triggerOnMessage = event.commits?.firstOrNull()?.message ?: ""
             )
             val commits = event.commits
-            // 如果是强制提交,文件列表应该只获取强制提交变更的文件，而不是所有的
-            val eventPaths = if (event.operation_kind == TGitPushOperationKind.UPDATE_NONFASTFORWORD.value) {
-                gitScmService.getChangeFileList(
+            val commitMessageFilter = CommitMessageFilter(
+                includeCommitMsg,
+                excludeCommitMsg,
+                commits?.firstOrNull()?.message ?: "",
+                pipelineId
+            )
+            val eventPaths = if (tryGetChangeFilePath(this, event.operation_kind)) {
+                eventCacheService.getChangeFileList(
                     projectId = projectId,
                     repo = repository,
                     from = event.after,
                     to = event.before
                 )
             } else {
-                val eventPaths = mutableSetOf<String>()
-                commits?.forEach { commit ->
-                    eventPaths.addAll(commit.added ?: listOf())
-                    eventPaths.addAll(commit.removed ?: listOf())
-                    eventPaths.addAll(commit.modified ?: listOf())
-                }
-                eventPaths
+                getPushChangeFiles(event)
             }
-            val commitMessageFilter = CommitMessageFilter(
-                includeCommitMsg,
-                excludeCommitMsg,
-                commits?.first()?.message ?: "",
-                pipelineId
+            val pathFilter = object : WebhookFilter {
+                override fun doFilter(response: WebhookFilterResponse): Boolean {
+                    return PathFilterFactory.newPathFilter(
+                        PathFilterConfig(
+                            pathFilterType = pathFilterType,
+                            pipelineId = pipelineId,
+                            triggerOnPath = eventPaths.toList(),
+                            includedPaths = convert(includePaths),
+                            excludedPaths = convert(excludePaths),
+                            includedFailedReason = I18Variable(
+                                code = WebhookI18nConstants.PATH_NOT_MATCH,
+                                params = listOf()
+                            ).toJsonStr(),
+                            excludedFailedReason = I18Variable(
+                                code = WebhookI18nConstants.PATH_IGNORED,
+                                params = listOf()
+                            ).toJsonStr()
+                        )
+                    ).doFilter(response)
+                }
+            }
+            val actionFilter = ContainsFilter(
+                pipelineId = pipelineId,
+                included = convert(includePushAction).ifEmpty {
+                    listOf("empty-action")
+                },
+                triggerOn = getAction(event)?.let {
+                    TGitPushActionKind.convertActionType(it).value
+                } ?: TGitPushActionType.PUSH_FILE.value,
+                filterName = "pushActionFilter",
+                failedReason = I18Variable(
+                    code = WebhookI18nConstants.PUSH_ACTION_NOT_MATCH,
+                    params = listOf(getAction(event) ?: "")
+                ).toJsonStr()
             )
-            val pathFilter = PathFilterFactory.newPathFilter(
-                PathFilterConfig(
-                    pathFilterType = pathFilterType,
-                    pipelineId = pipelineId,
-                    triggerOnPath = eventPaths.toList(),
-                    includedPaths = convert(includePaths),
-                    excludedPaths = convert(excludePaths)
-                )
+            val thirdFilter = ThirdFilter(
+                projectId = projectId,
+                pipelineId = pipelineId,
+                event = event,
+                changeFiles = eventPaths,
+                enableThirdFilter = enableThirdFilter,
+                thirdUrl = thirdUrl,
+                secretToken = lazy { gitScmService.getCredential(projectId, thirdSecretToken) }.value,
+                callbackCircuitBreakerRegistry = callbackCircuitBreakerRegistry,
+                failedReason = I18Variable(code = WebhookI18nConstants.THIRD_FILTER_NOT_MATCH).toJsonStr(),
+                eventType = getEventType().name
             )
-            return listOf(skipCiFilter, pathFilter, commitMessageFilter)
+            return listOf(
+                userFilter, branchFilter, skipCiFilter,
+                pathFilter, commitMessageFilter, actionFilter, thirdFilter
+            )
         }
     }
 
@@ -214,6 +333,9 @@ class TGitPushTriggerHandler(
             true -> TGitPushActionType.NEW_BRANCH_AND_PUSH_FILE.value
         }
         startParams[PIPELINE_GIT_EVENT_URL] = "${event.repository.homepage}/commit/${event.commits?.firstOrNull()?.id}"
+        startParams[BK_REPO_GIT_WEBHOOK_PUSH_PROJECT_ID] = event.project_id
+        startParams[PIPELINE_GIT_COMMIT_MESSAGE] = event.commits?.firstOrNull()?.message ?: ""
+        startParams[PIPELINE_GIT_SHA_SHORT] = GitUtils.getShortSha(event.after)
         return startParams
     }
 
@@ -236,8 +358,39 @@ class TGitPushTriggerHandler(
                 authorName = it.author.name,
                 message = it.message,
                 repoType = ScmType.CODE_TGIT.name,
-                commitTime = commitTime
+                commitTime = commitTime,
+                eventType = CodeEventType.PUSH.name,
+                mrId = null,
+                action = event.action_kind
             )
         }
+    }
+
+    private fun getPushChangeFiles(
+        event: GitPushEvent
+    ): Set<String> {
+        val changeFileList = mutableSetOf<String>()
+        event.diffFiles?.forEach {
+            when {
+                // 删除文件
+                it.deletedFile -> changeFileList.add(it.oldPath)
+                // 重命名文件
+                it.renamedFile -> {
+                    changeFileList.add(it.newPath)
+                    changeFileList.add(it.oldPath)
+                }
+                // 修改或添加文件
+                else -> changeFileList.add(it.newPath)
+            }
+        }
+        return changeFileList
+    }
+
+    private fun tryGetChangeFilePath(
+        webHookParams: WebHookParams,
+        operationKind: String?
+    ) = with(webHookParams) {
+        (!excludePaths.isNullOrBlank() || !includePaths.isNullOrBlank() || enableThirdFilter == true) &&
+                operationKind == TGitPushOperationKind.UPDATE_NONFASTFORWORD.value
     }
 }

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,10 +29,9 @@ package com.tencent.devops.artifactory.mq
 
 import com.tencent.devops.artifactory.pojo.FileInfo
 import com.tencent.devops.artifactory.service.PipelineBuildArtifactoryService
+import com.tencent.devops.common.api.exception.RemoteServiceException
 import com.tencent.devops.common.api.util.JsonUtil
 import com.tencent.devops.common.client.Client
-import com.tencent.devops.common.event.dispatcher.pipeline.PipelineEventDispatcher
-import com.tencent.devops.common.event.listener.pipeline.BaseListener
 import com.tencent.devops.common.event.pojo.pipeline.PipelineBuildFinishBroadCastEvent
 import com.tencent.devops.process.api.service.ServiceBuildResource
 import com.tencent.devops.process.api.service.ServicePipelineRuntimeResource
@@ -46,16 +45,15 @@ import org.springframework.stereotype.Component
 @Component
 @Suppress("ALL")
 class PipelineBuildArtifactoryListener @Autowired constructor(
-    pipelineEventDispatcher: PipelineEventDispatcher,
     private val pipelineBuildArtifactoryService: PipelineBuildArtifactoryService,
     private val client: Client
-) : BaseListener<PipelineBuildFinishBroadCastEvent>(pipelineEventDispatcher) {
+) {
 
     companion object {
         private val logger = LoggerFactory.getLogger(PipelineBuildArtifactoryListener::class.java)!!
     }
 
-    override fun run(event: PipelineBuildFinishBroadCastEvent) {
+    fun onBuildFinished(event: PipelineBuildFinishBroadCastEvent) {
         logger.info("PipelineBuildArtifactoryListener.run, event: $event")
         val userId = event.userId
         val projectId = event.projectId
@@ -78,17 +76,26 @@ class PipelineBuildArtifactoryListener @Autowired constructor(
         pipelineId: String,
         buildId: String
     ): Triple<String, String, String> {
-        val parentPipelineVars = client.get(ServiceBuildResource::class).getBuildVariableValue(
-            userId = userId,
-            projectId = projectId,
-            pipelineId = pipelineId,
-            buildId = buildId,
-            variableNames = listOf(
-                PIPELINE_START_PARENT_PROJECT_ID,
-                PIPELINE_START_PARENT_PIPELINE_ID,
-                PIPELINE_START_PARENT_BUILD_ID
-            )
-        ).data!!
+        val parentPipelineVars = try {
+            client.get(ServiceBuildResource::class).getBuildVariableValue(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildId = buildId,
+                variableNames = listOf(
+                    PIPELINE_START_PARENT_PROJECT_ID,
+                    PIPELINE_START_PARENT_PIPELINE_ID,
+                    PIPELINE_START_PARENT_BUILD_ID
+                )
+            ).data!!
+        } catch (ignore: RemoteServiceException) {
+            if (ignore.httpStatus >= 500) {
+                logger.error("BKSystemErrorMonitor|getBuildVariableValue|$pipelineId-$buildId|${ignore.errorMessage}")
+            } else {
+                logger.info("getBuildVariableValue|$pipelineId-$buildId|${ignore.errorMessage}")
+            }
+            return Triple("", "", "")
+        }
         logger.info("[$pipelineId|$buildId] get parent pipeline vars: $parentPipelineVars")
         val parentProjectId = parentPipelineVars[PIPELINE_START_PARENT_PROJECT_ID].toString()
         val parentPipelineId = parentPipelineVars[PIPELINE_START_PARENT_PIPELINE_ID].toString()
@@ -105,7 +112,7 @@ class PipelineBuildArtifactoryListener @Autowired constructor(
         val artifactList: List<FileInfo> = try {
             pipelineBuildArtifactoryService.getArtifactList(userId, projectId, pipelineId, buildId)
         } catch (ignored: Throwable) {
-            logger.error("[$pipelineId]|getArtifactList-$buildId exception:", ignored)
+            logger.error("BKSystemErrorMonitor|getArtifactList|$pipelineId-$buildId|error=${ignored.message}", ignored)
             emptyList()
         }
         logger.info("[$pipelineId]|getArtifactList-$buildId artifact: ${JsonUtil.toJson(artifactList)}")
@@ -125,7 +132,7 @@ class PipelineBuildArtifactoryListener @Autowired constructor(
 
             logger.info("[$buildId]|update artifact result: ${result.status} ${result.message}")
         } catch (e: Exception) {
-            logger.error("[$buildId| update artifact list fail: ${e.localizedMessage}", e)
+            logger.error("BKSystemErrorMonitor|updateArtifactList|$buildId|error=${e.localizedMessage}", e)
             // rollback
             client.get(ServicePipelineRuntimeResource::class).updateArtifactList(
                 userId = userId,

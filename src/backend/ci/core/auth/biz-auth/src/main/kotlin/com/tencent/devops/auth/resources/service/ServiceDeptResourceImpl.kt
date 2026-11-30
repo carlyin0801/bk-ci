@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,7 +28,9 @@
 package com.tencent.devops.auth.resources.service
 
 import com.tencent.devops.auth.api.service.ServiceDeptResource
+import com.tencent.devops.auth.pojo.BkUserInfo
 import com.tencent.devops.auth.pojo.vo.DeptInfoVo
+import com.tencent.devops.auth.pojo.vo.UserAndDeptInfoVo
 import com.tencent.devops.auth.service.DeptService
 import com.tencent.devops.common.api.pojo.Result
 import com.tencent.devops.common.web.RestResource
@@ -44,5 +46,21 @@ class ServiceDeptResourceImpl @Autowired constructor(
 
     override fun getDeptByName(userId: String, deptName: String): Result<DeptInfoVo?> {
         return Result(deptService.getDeptByName(deptName, userId))
+    }
+
+    override fun getUserInfo(userId: String, name: String): Result<UserAndDeptInfoVo?> {
+        return Result(deptService.getUserInfo(name))
+    }
+
+    override fun checkUserDeparted(name: String): Result<Boolean> {
+        return Result(deptService.isUserDeparted(name))
+    }
+
+    override fun getLeader(userId: String): Result<BkUserInfo?> {
+        return Result(deptService.getLeader(userId))
+    }
+
+    override fun getUserDeptIds(userId: String): Result<Set<String>> {
+        return Result(deptService.getUserDeptInfo(userId))
     }
 }

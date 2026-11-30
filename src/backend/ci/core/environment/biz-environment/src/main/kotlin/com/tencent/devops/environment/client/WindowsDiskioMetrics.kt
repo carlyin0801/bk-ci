@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -33,11 +33,13 @@ import com.tencent.devops.environment.constant.EnvironmentMessageCode
 import org.influxdb.dto.Query
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
-import javax.annotation.PostConstruct
+import jakarta.annotation.PostConstruct
 
 @Component
 @AgentMetrics(metricsType = UsageMetrics.MetricsType.DISK, osTypes = [OS.WINDOWS])
 class WindowsDiskioMetrics @Autowired constructor(val influxdbClient: InfluxdbClient) : UsageMetrics {
+
+    private val emptyDiskioMetrics = mapOf("io" to listOf(mapOf("time" to "0")))
 
     @PostConstruct
     private fun init() {
@@ -50,8 +52,13 @@ class WindowsDiskioMetrics @Autowired constructor(val influxdbClient: InfluxdbCl
             " where \"agentId\" =~ /$agentHashId\$/ and $timePart, \"instance\" fill(null); " +
             "select mean(\"Disk_Read_Bytes_persec\") as \"read\"  from \"win_diskio\"" +
             " where \"agentId\" =~ /$agentHashId\$/ and $timePart, \"instance\" fill(null)"
-        val queryResult = influxdbClient.getInfluxDb()?.query(Query(queryStr, UsageMetrics.DB))
-            ?: return mapOf("io" to listOf(mapOf("time" to "0")))
+
+        val queryResult = try {
+            influxdbClient.getInfluxDb()?.query(Query(queryStr, UsageMetrics.DB)) ?: return emptyDiskioMetrics
+        } catch (ignore: Exception) {
+            return emptyDiskioMetrics
+        }
+
         if (queryResult.hasError()) {
             throw ErrorCodeException(
                 errorCode = EnvironmentMessageCode.ERROR_NODE_INFLUX_QUERY_DISK_INFO_FAIL,

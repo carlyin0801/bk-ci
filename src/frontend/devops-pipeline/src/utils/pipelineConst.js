@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -23,6 +23,22 @@ export const allVersionKeyList = [
     'BK_CI_FIX_VERSION'
 ]
 
+export const TEMP_PARAM_SET_ID = 'TEMP_REUSE'
+export const semverVersionKeySet = new Set(allVersionKeyList)
+
+export const NAME_FILTER_TYPE = 'filterByName'
+export const CREATOR_FILTER_TYPE = 'filterByCreator'
+export const FILTER_BY_LABEL = 'filterByLabel'
+export const FILTER_BY_PAC_REPO = 'filterByPacRepo'
+export const FILTER_BY_VIEW_ID = 'filterByViewIds'
+
+export const FILTER_BY_DELETER = 'filterByViewIds'
+
+export const PIPELINE_FILTER_PIPELINENAME = 'filterByPipelineName'
+export const PIPELINE_FILTER_CREATOR = 'filterByCreator'
+export const PIPELINE_FILTER_VIEWIDS = 'filterByViewIds'
+export const PIPELINE_FILTER_LABELS = 'filterByLabels'
+
 export const jobConst = {
     LINUX: 'Linux',
     MACOS: 'macOS',
@@ -37,18 +53,10 @@ export const buildEnvMap = {
     tstackAgentId: 'TSTACK'
 }
 
-export const BUILD_HISTORY_TABLE_DEFAULT_COLUMNS = [
-    'buildNum',
-    'material',
-    'startType',
-    'startTime',
-    'endTime',
-    'totalTime',
-    'artifactList',
-    'pipelineVersion',
-    'remark',
-    'errorCode'
-]
+export const VIEW_CONDITION = {
+    LIKE: 'LIKE',
+    INCLUDE: 'INCLUDE'
+}
 
 export function getVersionConfig () {
     return {
@@ -77,4 +85,268 @@ export function pluginUrlParse (originUrl, query) {
     /* eslint-disable */
     return new Function('ctx', `return '${originUrl.replace(PLUGIN_URL_PARAM_REG, '\'\+ (ctx.hasOwnProperty(\'$1\') ? ctx[\'$1\'] : "") \+\'')}'`)(query)
     /* eslint-enable */
+}
+
+export const errorTypeMap = [
+    {
+        title: 'systemError',
+        icon: 'error-system'
+    },
+    {
+        title: 'userError',
+        icon: 'error-user'
+    },
+    {
+        title: 'thirdPartyError',
+        icon: 'third-party'
+    },
+    {
+        title: 'pluginError',
+        icon: 'error-plugin'
+    },
+    {
+        title: 'containerError',
+        icon: 'error-node'
+    }
+]
+
+export const repoTypeMap = {
+    CUSTOM_DIR: 'details.customRepo',
+    PIPELINE: 'details.pipelineRepo',
+    IMAGE: 'details.imageRepo'
+}
+export const repoTypeNameMap = {
+    CUSTOM_DIR: 'custom',
+    PIPELINE: 'pipeline',
+    IMAGE: 'image'
+}
+export const fileExtIconMap = {
+    txt: ['.json', '.txt', '.md'],
+    zip: ['.zip', '.tar', '.tar.gz', '.tgz', '.jar', '.gz'],
+    apkfile: ['.apk'],
+    ipafile: ['.ipa']
+}
+export function extForFile (name) {
+    const defaultIcon = 'file'
+    const pos = name.lastIndexOf('.')
+    if (pos > -1) {
+        const ext = name.substring(pos)
+        return Object.keys(fileExtIconMap).find(key => {
+            const arr = fileExtIconMap[key]
+            return arr.includes(ext)
+        }) ?? defaultIcon
+    }
+    return defaultIcon
+}
+export const ORDER_ENUM = {
+    ascending: 'ASC',
+    descending: 'DESC'
+}
+export const PIPELINE_SORT_FILED = {
+    pipelineName: 'NAME',
+    createTime: 'CREATE_TIME',
+    latestBuildStartDate: 'LAST_EXEC_TIME',
+    updateTime: 'UPDATE_TIME'
+}
+
+export const UI_MODE = 'MODEL'
+export const CODE_MODE = 'YAML'
+
+export const templateTypeEnum = {
+    CONSTRAIN: 'CONSTRAIN',
+    FREEDOM: 'FREEDOM',
+    PUBLIC: 'PUBLIC',
+    CUSTOMIZE: 'CUSTOMIZE'
+}
+
+export const BUILD_HISTORY_TABLE_DEFAULT_COLUMNS = [
+    'buildNum',
+    'material',
+    'startType',
+    'startTime',
+    'endTime',
+    'totalTime',
+    'executeTime',
+    'artifactList',
+    'artifactQuality',
+    'pipelineVersion',
+    'remark',
+    'errorCode',
+    'operate'
+]
+export const BUILD_HISTORY_TABLE_COLUMNS_MAP = {
+    buildNum: {
+        index: 0,
+        id: 'buildNum',
+        label: 'buildNum',
+        width: 120
+    },
+    stageStatus: {
+        index: 1,
+        id: 'stageStatus',
+        label: 'history.stageStatus',
+        width: localStorage.getItem('stageStatusWidth') ?? 520
+    },
+    material: {
+        index: 2,
+        id: 'material',
+        label: 'editPage.material',
+        width: localStorage.getItem('materialWidth') ?? 500
+    },
+    startType: {
+        index: 3,
+        id: 'startType',
+        label: 'history.triggerInfo',
+        width: 120
+    },
+    queueTime: {
+        index: 4,
+        id: 'queueTime',
+        label: 'history.tableMap.queueTime',
+        width: 120
+    },
+    startTime: {
+        index: 5,
+        id: 'startTime',
+        label: 'history.tableMap.startTime',
+        width: 120
+    },
+    endTime: {
+        index: 6,
+        id: 'endTime',
+        label: 'history.tableMap.endTime',
+        width: 120
+    },
+    totalTime: {
+        index: 7,
+        id: 'totalTime',
+        label: 'details.totalCost',
+        width: localStorage.getItem('totalTimeWidth') ?? 120
+    },
+    executeTime: {
+        index: 8,
+        id: 'executeTime',
+        label: 'details.executeCost',
+        width: localStorage.getItem('executeTimeWidth') ?? 120
+    },
+    artifactList: {
+        index: 9,
+        id: 'artifactList',
+        label: 'history.artifactList',
+        width: 180
+    },
+    artifactQuality: {
+        index: 10,
+        id: 'artifactQuality',
+        label: 'artifactQuality',
+        width: 280
+    },
+    appVersions: {
+        index: 11,
+        id: 'appVersions',
+        label: 'history.tableMap.appVersions'
+    },
+    remark: {
+        index: 12,
+        id: 'remark',
+        label: 'history.remark',
+        minWidth: 160,
+        width: localStorage.getItem('remarkWidth') ?? 200
+    },
+    recommendVersion: {
+        index: 13,
+        id: 'recommendVersion',
+        label: 'history.tableMap.recommendVersion'
+    },
+    pipelineVersion: {
+        index: 14,
+        id: 'pipelineVersion',
+        label: 'history.tableMap.pipelineVersion'
+    },
+    entry: {
+        index: 15,
+        id: 'entry',
+        label: 'history.tableMap.entry',
+        width: 120,
+        hiddenInHistory: true,
+        entries: [{
+            type: '',
+            label: 'detail'
+
+        }, {
+            type: 'partView',
+            label: 'details.partView'
+
+        }, {
+            type: 'codeRecords',
+            label: 'details.codeRecords'
+        }, {
+            type: 'output',
+            label: 'details.outputReport'
+        }]
+    },
+    errorCode: {
+        index: 16,
+        width: 280,
+        id: 'errorCode',
+        label: 'history.errorCode'
+    },
+    buildMsg: {
+        index: 17,
+        width: 180,
+        id: 'buildMsg',
+        label: 'history.buildMsg'
+    },
+    operate: {
+        index: 18,
+        id: 'operate',
+        label: 'operate',
+        fixed: 'right',
+        width: localStorage.getItem('operateWidth') ?? 80
+    }
+}
+
+export const pipelineTabIdMap = {
+    pipeline: 'pipeline',
+    trigger: 'trigger',
+    notice: 'notice',
+    setting: 'setting'
+}
+
+export const VERSION_STATUS_ENUM = {
+    COMMITTING: 'COMMITTING',
+    BRANCH: 'BRANCH',
+    RELEASED: 'RELEASED'
+}
+
+export const TARGET_ACTION_ENUM = {
+    COMMIT_TO_MASTER: 'COMMIT_TO_MASTER', // 提交到默认分支
+    COMMIT_TO_SOURCE_BRANCH: 'COMMIT_TO_SOURCE_BRANCH', // 提交到Dev(源分支)分支
+    COMMIT_TO_SOURCE_BRANCH_AND_REQUEST_MERGE: 'COMMIT_TO_SOURCE_BRANCH_AND_REQUEST_MERGE', // 提交到Dev(源分支)并创建MR
+    CHECKOUT_BRANCH_AND_REQUEST_MERGE: 'CHECKOUT_BRANCH_AND_REQUEST_MERGE', // 新增分支并创建 MR 到默认分支
+    COMMIT_TO_BRANCH: 'COMMIT_TO_BRANCH' // 提交到指定分支
+}
+
+export const TEMPLATE_TYPE = {
+    PIPELINE: 'PIPELINE'
+    // STAGE: 'STAGE',
+    // JOB: 'JOB',
+    // STEP: 'STEP'
+}
+
+export const STRATEGY_ENUM = {
+    AUTO: 'AUTO',
+    MANUAL: 'MANUAL'
+}
+
+export const DRAFT_STATUS = {
+    NORMAL: 'NORMAL',   // 无草稿
+    EXISTS: 'EXISTS',   // 草稿已存在
+    CONFLICT: 'CONFLICT',   // 草稿冲突
+    BASE_OUTDATED: 'BASE_OUTDATED',   // 草稿版本落后
+    BASE_BRANCH: 'BASE_BRANCH',   // 草稿基线为分支版本
+    PUBLISHED: 'PUBLISHED',   // 已发布
+    BRANCH: 'BRANCH',   // 分支版本-无草稿
+    RELEASE_OUTDATED: 'RELEASE_OUTDATED', // 基线版本落后-无草稿
+    DELETED: 'DELETED' // 已删除
 }

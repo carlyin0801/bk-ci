@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,34 +28,45 @@
 package com.tencent.devops.store.api.atom
 
 import com.tencent.devops.common.api.pojo.Result
-import com.tencent.devops.store.pojo.common.Label
-import io.swagger.annotations.Api
-import io.swagger.annotations.ApiOperation
-import io.swagger.annotations.ApiParam
-import javax.ws.rs.Consumes
-import javax.ws.rs.GET
-import javax.ws.rs.Path
-import javax.ws.rs.PathParam
-import javax.ws.rs.Produces
-import javax.ws.rs.core.MediaType
+import com.tencent.devops.store.pojo.common.enums.ServiceScopeEnum
+import com.tencent.devops.store.pojo.common.label.Label
+import io.swagger.v3.oas.annotations.tags.Tag
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import jakarta.ws.rs.Consumes
+import jakarta.ws.rs.DefaultValue
+import jakarta.ws.rs.GET
+import jakarta.ws.rs.Path
+import jakarta.ws.rs.PathParam
+import jakarta.ws.rs.Produces
+import jakarta.ws.rs.QueryParam
+import jakarta.ws.rs.core.MediaType
 
-@Api(tags = ["USER_PIPELINE_ATOM_LABEL"], description = "流水线-插件标签")
+@Tag(name = "USER_PIPELINE_ATOM_LABEL", description = "流水线-插件标签")
 @Path("/user/market/atom/label")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 interface UserAtomLabelResource {
 
-    @ApiOperation("获取所有插件标签信息")
+    @Operation(summary = "获取所有插件标签信息")
     @GET
     @Path("/labels")
-    fun getAllAtomLabels(): Result<List<Label>?>
+    fun getAllAtomLabels(
+        @Parameter(description = "服务范围", required = false)
+        @QueryParam("serviceScope")
+        @DefaultValue("PIPELINE")
+        serviceScope: ServiceScopeEnum? = ServiceScopeEnum.PIPELINE
+    ): Result<List<Label>?>
 
-    @ApiOperation("根据插件ID获取插件标签信息")
+    @Operation(summary = "根据插件ID获取插件标签信息")
     @GET
     @Path("/atomIds/{atomId}/labels")
     fun getAtomLabelsByAtomId(
-        @ApiParam("插件ID", required = true)
+        @Parameter(description = "插件ID", required = true)
         @PathParam("atomId")
-        atomId: String
+        atomId: String,
+        @Parameter(description = "服务范围", required = false)
+        @QueryParam("serviceScope")
+        serviceScope: ServiceScopeEnum? = null
     ): Result<List<Label>?>
 }

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -42,7 +42,7 @@ class DependOnControl @Autowired constructor(
 ) {
 
     fun dependOnJobStatus(container: PipelineBuildContainer): BuildStatus {
-        val dependRel = container.controlOption?.jobControlOption?.dependOnContainerId2JobIds
+        val dependRel = container.controlOption.jobControlOption.dependOnContainerId2JobIds
             ?: return BuildStatus.SUCCEED // 没有设置依赖关系，直接返回成功
         val logBuilder = StringBuilder("Current job depends on ${dependRel.values}, current status: \n")
 
@@ -52,12 +52,15 @@ class DependOnControl @Autowired constructor(
             buildId = container.buildId,
             message = logBuilder.toString(),
             tag = VMUtils.genStartVMTaskId(container.seq.toString()),
-            jobId = container.containerHashId,
-            executeCount = container.executeCount
+            containerHashId = container.containerHashId,
+            executeCount = container.executeCount,
+            jobId = null,
+            stepId = VMUtils.genStartVMTaskId(container.seq.toString())
         )
         return buildStatus
     }
 
+    @Suppress("ComplexMethod")
     private fun checkJobStatusByDepRel(
         container: PipelineBuildContainer,
         dependRel: Map<String, String>,

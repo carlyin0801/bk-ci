@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -31,50 +31,58 @@ import com.tencent.devops.common.notify.enums.WeworkMediaType
 import com.tencent.devops.common.notify.enums.WeworkReceiverType
 import com.tencent.devops.common.notify.enums.WeworkTextType
 import com.tencent.devops.common.web.RestResource
+import com.tencent.devops.notify.api.annotation.BkCheckBlackListInterface
 import com.tencent.devops.notify.api.service.ServiceNotifyResource
+import com.tencent.devops.notify.model.WeworkNotifyMessageWithOperation
 import com.tencent.devops.notify.pojo.EmailNotifyMessage
 import com.tencent.devops.notify.pojo.RtxNotifyMessage
 import com.tencent.devops.notify.pojo.SmsNotifyMessage
 import com.tencent.devops.notify.pojo.WechatNotifyMessage
 import com.tencent.devops.notify.pojo.WeworkNotifyMediaMessage
 import com.tencent.devops.notify.pojo.WeworkNotifyTextMessage
+import com.tencent.devops.notify.pojo.WeworkRobotNotifyMessage
 import com.tencent.devops.notify.service.EmailService
-import com.tencent.devops.notify.service.RtxService
 import com.tencent.devops.notify.service.SmsService
 import com.tencent.devops.notify.service.WechatService
 import com.tencent.devops.notify.service.WeworkService
 import com.tencent.devops.notify.util.MessageCheckUtil
-import org.springframework.beans.factory.annotation.Autowired
 import java.io.InputStream
+import org.springframework.beans.factory.annotation.Autowired
 
 @RestResource
 @Suppress("ALL")
 class ServiceNotifyResourceImpl @Autowired constructor(
     private val emailService: EmailService,
-    private val rtxService: RtxService,
     private val smsService: SmsService,
     private val wechatService: WechatService,
     private val weworkService: WeworkService
 ) : ServiceNotifyResource {
 
+    @BkCheckBlackListInterface
     override fun sendRtxNotify(message: RtxNotifyMessage): Result<Boolean> {
         MessageCheckUtil.checkRtxMessage(message)
-        rtxService.sendMqMsg(message)
+        val wechatNotifyMessage = WeworkNotifyMessageWithOperation()
+        wechatNotifyMessage.addAllReceivers(message.getReceivers())
+        wechatNotifyMessage.body = "${message.title}\n\n${message.body}"
+        weworkService.sendMqMsg(wechatNotifyMessage)
         return Result(true)
     }
 
+    @BkCheckBlackListInterface
     override fun sendEmailNotify(message: EmailNotifyMessage): Result<Boolean> {
         MessageCheckUtil.checkEmailMessage(message)
         emailService.sendMqMsg(message)
         return Result(true)
     }
 
+    @BkCheckBlackListInterface
     override fun sendWechatNotify(message: WechatNotifyMessage): Result<Boolean> {
         MessageCheckUtil.checkWechatMessage(message)
         wechatService.sendMqMsg(message)
         return Result(true)
     }
 
+    @BkCheckBlackListInterface
     override fun sendSmsNotify(message: SmsNotifyMessage): Result<Boolean> {
         MessageCheckUtil.checkSmsMessage(message)
         smsService.sendMqMsg(message)
@@ -113,5 +121,16 @@ class ServiceNotifyResourceImpl @Autowired constructor(
         )
         weworkService.sendTextMessage(weworkNotifyTextMessage)
         return Result(true)
+    }
+
+    override fun sendWeworkRobotNotify(weworkRobotNotifyMessage: WeworkRobotNotifyMessage): Result<Boolean> {
+        val weworkNotifyTextMessage = WeworkNotifyTextMessage(
+            receivers = weworkRobotNotifyMessage.receivers.split(",|;".toRegex()),
+            receiverType = weworkRobotNotifyMessage.receiverType,
+            textType = weworkRobotNotifyMessage.textType,
+            message = weworkRobotNotifyMessage.message,
+            attachments = weworkRobotNotifyMessage.attachments
+        )
+        return Result(weworkService.sendTextMessage(weworkNotifyTextMessage))
     }
 }

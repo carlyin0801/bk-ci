@@ -1,8 +1,14 @@
 <template>
     <article>
         <section class="show-detail">
-            <img :src="detail.logoUrl || defaultPic" class="detail-img">
-            <ul class="detail-items" ref="detail">
+            <img
+                :src="detail.logoUrl || defaultPic"
+                class="detail-img"
+            >
+            <ul
+                class="detail-items"
+                ref="detail"
+            >
                 <li class="detail-item">
                     <span class="item-name">{{ detail.imageName }}</span>
                 </li>
@@ -40,28 +46,29 @@
                         :external-link="false"
                         :box-shadow="false"
                         preview-background="#fff"
+                        :language="mavenLang"
                         v-model="detail.description"
                     />
                 </li>
                 <li class="detail-item">
                     <span class="detail-label">{{ $t('store.镜像') }}：</span>
-                    <span>{{((detail.imageRepoUrl ? detail.imageRepoUrl + '/' : '') + (detail.imageRepoName ? detail.imageRepoName + ':' : '') + detail.imageTag) || '--'}}</span>
+                    <span>{{ ((detail.imageRepoUrl ? detail.imageRepoUrl + '/' : '') + (detail.imageRepoName ? detail.imageRepoName + ':' : '') + detail.imageTag) || '--' }}</span>
                 </li>
                 <li class="detail-item">
                     <span class="detail-label">{{ $t('store.镜像凭证') }}：</span>
-                    <span>{{detail.ticketId || '--'}}</span>
+                    <span>{{ detail.ticketId || '--' }}</span>
                 </li>
                 <li class="detail-item">
                     <span class="detail-label">{{ $t('store.发布者') }}：</span>
-                    <span>{{detail.publisher || '--'}}</span>
+                    <span>{{ detail.publisher || '--' }}</span>
                 </li>
                 <li class="detail-item">
                     <span class="detail-label">{{ $t('store.发布类型') }}：</span>
-                    <span>{{detail.releaseType|releaseFilter}}</span>
+                    <span>{{ detail.releaseType|releaseFilter }}</span>
                 </li>
                 <li class="detail-item">
                     <span class="detail-label">{{ $t('store.版本') }}：</span>
-                    <span>{{detail.version || '--'}}</span>
+                    <span>{{ detail.version || '--' }}</span>
                 </li>
                 <slot></slot>
                 <li class="detail-item">
@@ -74,6 +81,7 @@
                         :external-link="false"
                         :box-shadow="false"
                         preview-background="#fff"
+                        :language="mavenLang"
                         v-model="detail.versionContent"
                     />
                 </li>
@@ -105,6 +113,9 @@
                     case 'COMPATIBILITY_FIX':
                         res = local.$t('store.兼容式问题修正')
                         break
+                    case 'HIS_VERSION_UPGRADE':
+                        res = local.$t('store.历史大版本下的小版本更新')
+                        break
                 }
                 return res
             }
@@ -135,6 +146,9 @@
                     })
                 })
                 return agentNames
+            },
+            mavenLang () {
+                return this.$i18n.locale === 'en-US' ? 'en' : this.$i18n.locale
             }
         },
         mounted () {

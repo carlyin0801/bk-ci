@@ -1,56 +1,101 @@
 <template>
-    <div class="release-progress-wrapper"
+    <div
+        class="release-progress-wrapper"
         v-bkloading="{
             isLoading: loading.isLoading,
             title: loading.title
-        }">
-        <bread-crumbs :bread-crumbs="navList" type="atom">
-            <a class="g-title-work" target="_blank" :href="docsLink"> {{ $t('store.插件指引') }} </a>
+        }"
+    >
+        <bread-crumbs
+            :bread-crumbs="navList"
+            type="atom"
+        >
+            <a
+                class="g-title-work"
+                target="_blank"
+                :href="docsLink"
+            > {{ $t('store.插件指引') }} </a>
         </bread-crumbs>
 
-        <div class="release-progress-content" v-show="showContent">
+        <div
+            class="release-progress-content"
+            v-show="showContent"
+        >
             <div class="atom-release-msg">
                 <div class="detail-title release-progress-title">
-                    <p class="form-title"> {{ $t('store.发布进度') }} <span :class="[{ disable: !permission }, 'cancel-release-btn']" v-if="!isOver" @click="handlerCancel" :title="permissionMsg"> {{ $t('store.取消发布') }} </span>
+                    <p class="form-title">
+                        {{ $t('store.发布进度') }} <span
+                            :class="[{ disable: !permission }, 'cancel-release-btn']"
+                            v-if="!isOver"
+                            @click="handlerCancel"
+                            :title="permissionMsg"
+                        > {{ versionDetail.branchTestFlag ? $t('store.测试结束') : $t('store.取消发布') }} </span>
                     </p>
                     <hr class="cut-line">
                     <div class="progress-step">
                         <div class="step-line-box">
-                            <div class="step-card" v-for="(entry, index) in progressStatus" :key="index"
+                            <div
+                                class="step-card"
+                                v-for="(entry, index) in progressStatus"
+                                :key="index"
                                 :class="{ 'processing-status': entry.status === 'doing',
                                           'fail-status': entry.status === 'fail',
-                                          'success-status': entry.code === 'end' && entry.status === 'success' }">
+                                          'success-status': entry.code === 'end' && entry.status === 'success' }"
+                            >
                                 <div class="card-item">
-                                    <i class="devops-icon icon-check-1" v-if="entry.status === 'success'"></i>
+                                    <i
+                                        class="devops-icon icon-check-1"
+                                        v-if="entry.status === 'success'"
+                                    ></i>
                                     <p class="step-label">{{ entry.name }}</p>
                                 </div>
                                 <div class="retry-bth">
-                                    <span class="test-btn"
-                                        v-if="entry.code === 'commit' && ['doing','success'].includes(entry.status) && !isOver">
+                                    <span
+                                        class="test-btn"
+                                        v-if="entry.code === 'commit' && ['doing','success'].includes(entry.status) && !isOver"
+                                    >
                                         <span @click="$refs.upload[0].click()">{{ $t('store.重新传包') }}</span>
                                         <span class="retry-pkgName">{{ versionDetail.pkgName }}</span>
-                                        <input ref="upload" type="file" title="" class="upload-input" @change="selectFile" accept="application/zip">
+                                        <input
+                                            ref="upload"
+                                            type="file"
+                                            title=""
+                                            class="upload-input"
+                                            @change="selectFile"
+                                            accept="application/zip"
+                                        >
                                     </span>
                                 </div>
                                 <div class="retry-bth">
-                                    <span class="test-btn"
-                                        v-if="entry.code === 'test' && entry.status === 'doing'">
-                                        <a target="_blank" :href="`/console/pipeline/${versionDetail.projectCode}/list`"> {{ $t('store.测试') }} </a>
+                                    <span
+                                        class="test-btn"
+                                        v-if="entry.code === 'test' && entry.status === 'doing'"
+                                    >
+                                        <a
+                                            target="_blank"
+                                            :href="`/console/pipeline/${versionDetail.projectCode}`"
+                                        > {{ $t('store.测试') }} </a>
                                     </span>
                                 </div>
-                                <bk-button :class="[{ 'small-left': progressStatus.length === 6 }, 'pass-btn']"
+                                <bk-button
+                                    :class="[{ 'small-left': progressStatus.length === 6 }, 'pass-btn']"
                                     theme="primary"
                                     size="small"
-                                    v-if="entry.code === 'test'"
+                                    v-if="entry.code === 'test' && !versionDetail.branchTestFlag"
                                     :disabled="entry.status !== 'doing' || !permission"
                                     @click.stop="passTest"
                                     :title="permissionMsg"
-                                > {{ $t('store.继续') }} </bk-button>
+                                >
+                                    {{ $t('store.继续') }}
+                                </bk-button>
                             </div>
                         </div>
                     </div>
                 </div>
-                <div class="detail-title version-detail-title" v-if="!isOver">
+                <div
+                    class="detail-title version-detail-title"
+                    v-if="!isOver"
+                >
                     <p class="form-title"> {{ $t('store.版本详情') }} </p>
                     <hr class="cut-line">
                     <div class="atom-version-detail">
@@ -77,11 +122,23 @@
                         <div class="detail-form-item multi-item">
                             <div class="detail-form-item">
                                 <div class="info-label"> {{ $t('store.操作系统：') }} </div>
-                                <div class="info-value" v-if="versionDetail.os">
+                                <div
+                                    class="info-value"
+                                    v-if="versionDetail.os"
+                                >
                                     <span v-if="versionDetail.jobType === 'AGENT'">
-                                        <i class="devops-icon icon-linux-view" v-if="versionDetail.os.indexOf('LINUX') !== -1"></i>
-                                        <i class="devops-icon icon-windows" v-if="versionDetail.os.indexOf('WINDOWS') !== -1"></i>
-                                        <i class="devops-icon icon-macos" v-if="versionDetail.os.indexOf('MACOS') !== -1"></i>
+                                        <i
+                                            class="devops-icon icon-linux-view"
+                                            v-if="versionDetail.os.indexOf('LINUX') !== -1"
+                                        ></i>
+                                        <i
+                                            class="devops-icon icon-windows"
+                                            v-if="versionDetail.os.indexOf('WINDOWS') !== -1"
+                                        ></i>
+                                        <i
+                                            class="devops-icon icon-macos"
+                                            v-if="versionDetail.os.indexOf('MACOS') !== -1"
+                                        ></i>
                                     </span>
                                 </div>
                             </div>
@@ -89,7 +146,13 @@
                         <div class="detail-form-item">
                             <div class="info-label"> {{ $t('store.功能标签：') }} </div>
                             <div class="info-value feature-label">
-                                <div class="label-card" v-for="(label, index) in versionDetail.labels" :key="index">{{ label }}</div>
+                                <div
+                                    class="label-card"
+                                    v-for="(label, index) in versionDetail.labels"
+                                    :key="index"
+                                >
+                                    {{ label }}
+                                </div>
                             </div>
                         </div>
                         <div class="detail-form-item">
@@ -98,7 +161,11 @@
                         </div>
                         <div class="detail-form-item">
                             <div class="info-label"> {{ $t('store.详细描述：') }} </div>
-                            <div class="info-value markdown-editor-show" ref="editor" :class="{ 'overflow': !isDropdownShow }">
+                            <div
+                                class="info-value markdown-editor-show"
+                                ref="editor"
+                                :class="{ 'overflow': !isDropdownShow }"
+                            >
                                 <mavon-editor
                                     :editable="false"
                                     default-open="preview"
@@ -106,13 +173,19 @@
                                     :toolbars-flag="false"
                                     :external-link="false"
                                     :box-shadow="false"
+                                    :language="mavenLang"
                                     preview-background="#fafbfd"
                                     v-model="versionDetail.description"
                                 >
                                 </mavon-editor>
                             </div>
                         </div>
-                        <div class="toggle-btn" v-if="isOverflow" @click="toggleShow()">{{ isDropdownShow ? $t('store.收起') : $t('store.展开') }}
+                        <div
+                            class="toggle-btn"
+                            v-if="isOverflow"
+                            @click="toggleShow()"
+                        >
+                            {{ isDropdownShow ? $t('store.收起') : $t('store.展开') }}
                             <i :class="['devops-icon icon-angle-down', { 'icon-flip': isDropdownShow }]"></i>
                         </div>
                         <div class="detail-form-item">
@@ -141,6 +214,7 @@
                                     :toolbars-flag="false"
                                     :external-link="false"
                                     :box-shadow="false"
+                                    :language="mavenLang"
                                     preview-background="#fafbfd"
                                     v-model="versionDetail.versionContent"
                                 >
@@ -149,16 +223,37 @@
                         </div>
                     </div>
                     <div class="atom-logo-box">
-                        <img :src="versionDetail.logoUrl" v-if="versionDetail.logoUrl">
-                        <i class="devops-icon icon-placeholder atom-logo" v-else></i>
+                        <img
+                            :src="versionDetail.logoUrl"
+                            v-if="versionDetail.logoUrl"
+                        >
+                        <i
+                            class="devops-icon icon-placeholder atom-logo"
+                            v-else
+                        ></i>
                     </div>
                 </div>
             </div>
-            <div class="released-tips" v-if="isOver">
+            <div
+                class="released-tips"
+                v-if="isOver"
+            >
                 <h3> {{ $t('store.恭喜，成功发布到商店!') }} </h3>
                 <div class="handle-btn">
-                    <bk-button class="bk-button bk-primary" size="small" @click="toAtomList"> {{ $t('store.工作台') }} </bk-button>
-                    <bk-button class="bk-button bk-default" size="small" @click="toAtomStore"> {{ $t('store.研发商店') }} </bk-button>
+                    <bk-button
+                        class="bk-button bk-primary"
+                        size="small"
+                        @click="toAtomList"
+                    >
+                        {{ $t('store.工作台') }}
+                    </bk-button>
+                    <bk-button
+                        class="bk-button bk-default"
+                        size="small"
+                        @click="toAtomStore"
+                    >
+                        {{ $t('store.研发商店') }}
+                    </bk-button>
                 </div>
             </div>
         </div>
@@ -166,9 +261,10 @@
 </template>
 
 <script>
-    import cookie from 'js-cookie'
-    import webSocketMessage from '@/utils/webSocketMessage'
     import breadCrumbs from '@/components/bread-crumbs.vue'
+    import webSocketMessage from '@/utils/webSocketMessage'
+    import cookie from 'js-cookie'
+    import { mapActions } from 'vuex'
 
     const CSRFToken = cookie.get('backend_csrftoken')
 
@@ -185,7 +281,7 @@
                 currentBuildNo: '',
                 currentPipelineId: '',
                 timer: -1,
-                docsLink: `${DOCS_URL_PREFIX}/Services/Store/start-new-task.md`,
+                docsLink: this.BKCI_DOCS.PLUGIN_GUIDE_DOC,
                 showContent: false,
                 isOverflow: false,
                 isDropdownShow: false,
@@ -248,12 +344,15 @@
                     { name: this.versionDetail.atomCode, to: { name: 'statisticData', params: { code: this.versionDetail.atomCode, type: 'atom' } } },
                     { name: this.curTitle }
                 ]
+            },
+            mavenLang () {
+                return this.$i18n.locale === 'en-US' ? 'en' : this.$i18n.locale
             }
         },
 
         async created () {
-            await this.requestRelease(this.routerParams.atomId)
-            await this.requestAtomDetail(this.routerParams.atomId)
+            await this.getRelease(this.routerParams.atomId)
+            await this.getAtomDetail(this.routerParams.atomId)
             webSocketMessage.installWsMessage(this.handleRelease)
         },
         beforeDestroy () {
@@ -261,6 +360,10 @@
             webSocketMessage.unInstallWsMessage()
         },
         methods: {
+            ...mapActions('store', [
+                'requestAtomDetail',
+                'requestRelease'
+            ]),
             toAtomList () {
                 this.$router.push({
                     name: 'atomWork'
@@ -271,11 +374,11 @@
                     name: 'atomHome'
                 })
             },
-            async requestAtomDetail (atomId) {
+            async getAtomDetail (atomId) {
                 this.loading.isLoading = true
 
                 try {
-                    const res = await this.$store.dispatch('store/requestAtomDetail', {
+                    const res = await this.requestAtomDetail({
                         atomId: atomId
                     })
 
@@ -284,11 +387,9 @@
                         return item.labelName
                     })
 
-                    this.$nextTick(() => {
-                        setTimeout(() => {
-                            this.isOverflow = this.$refs.editor && this.$refs.editor.scrollHeight > 180
-                        }, 1000)
-                    })
+                    setTimeout(() => {
+                        this.isOverflow = this.$refs.editor && this.$refs.editor.scrollHeight > 180
+                    }, 1000)
                 } catch (err) {
                     const message = err.message ? err.message : err
                     const theme = 'error'
@@ -311,16 +412,13 @@
                     this.storeBuildInfo = res.storeBuildInfo
                 }
             },
-            async requestRelease (atomId) {
+            async getRelease (atomId) {
                 try {
-                    const res = await this.$store.dispatch('store/requestRelease', {
+                    const res = await this.requestRelease({
                         atomId: atomId
                     })
 
                     this.handleRelease(res)
-                    // if (!this.isOver) {
-                    //     this.loopCheck()
-                    // }
                 } catch (err) {
                     const message = err.message ? err.message : err
                     const theme = 'error'
@@ -342,7 +440,6 @@
 
                     message = this.$t('store.操作成功')
                     theme = 'success'
-                    // this.requestRelease(this.routerParams.atomId)
                 } catch (err) {
                     message = err.message ? err.message : err
                     theme = 'error'
@@ -356,21 +453,52 @@
             handlerCancel () {
                 if (!this.permission) return
 
+                const isBranchTest = this.versionDetail.branchTestFlag
                 const h = this.$createElement
                 const subHeader = h('p', {
                     style: {
                         textAlign: 'center'
                     }
-                }, `${this.$t('store.确定取消发布该插件？')}`)
+                }, `${isBranchTest ? this.$t('store.确定结束该插件测试？') : this.$t('store.确定取消发布该插件？')}`)
 
                 this.$bkInfo({
-                    title: this.$t('store.取消发布'),
+                    title: isBranchTest ? this.$t('store.测试结束') : this.$t('store.取消发布'),
                     subHeader,
                     maskClose: true,
                     confirmFn: async () => {
-                        this.cancelRelease()
+                        if (isBranchTest) {
+                            this.endBranchTest()
+                        } else {
+                            this.cancelRelease()
+                        }
                     }
                 })
+            },
+            async endBranchTest () {
+                let message, theme
+
+                this.loading.isLoading = true
+                try {
+                    await this.$store.dispatch('store/endAtomBranchTest', {
+                        atomId: this.versionDetail.atomId
+                    })
+
+                    message = this.$t('store.测试结束成功')
+                    theme = 'success'
+                    this.toAtomList()
+                } catch (err) {
+                    message = err.message ? err.message : err
+                    theme = 'error'
+                } finally {
+                    this.$bkMessage({
+                        message,
+                        theme
+                    })
+
+                    setTimeout(() => {
+                        this.loading.isLoading = false
+                    }, 1000)
+                }
             },
             async cancelRelease () {
                 let message, theme
@@ -443,8 +571,8 @@
                                 theme = 'success'
                                 message = this.$t('store.上传成功')
 
-                                this.requestRelease(this.routerParams.atomId)
-                                this.requestAtomDetail(this.routerParams.atomId)
+                                this.getRelease(this.routerParams.atomId)
+                                this.getAtomDetail(this.routerParams.atomId)
                             } else if ([2120030, 2120031].includes(response.status)) {
                                 this.confirmSubmit(response.message, () => this.uploadFile(fileObj, true))
                                 return
@@ -598,6 +726,9 @@
             }
             .card-item {
                 text-align: center;
+                word-wrap: break-word;
+                word-break: break-all;
+                padding: 5px;
                 i {
                     font-size: 12px;
                     font-weight: bold;

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,7 +27,8 @@
 
 package com.tencent.devops.common.auth.utils
 
-import com.tencent.devops.common.api.exception.PermissionForbiddenException
+import com.tencent.devops.common.api.constant.CommonMessageCode.NOT_MEMBER_AND_NOT_OPEN_SOURCE
+import com.tencent.devops.common.api.exception.ErrorCodeException
 import com.tencent.devops.common.auth.api.AuthPermission
 
 object ActionTypeUtils {
@@ -116,6 +117,7 @@ object ActionTypeUtils {
         override fun permissionSet(): Set<AuthPermission> {
             val actions = mutableSetOf<AuthPermission>()
             actions.add(AuthPermission.VIEW)
+            actions.add(AuthPermission.VISIT)
             actions.add(AuthPermission.SHARE)
             actions.add(AuthPermission.LIST)
             return actions
@@ -164,7 +166,7 @@ object ActionTypeUtils {
             } else if (isPublicProject) {
                 return false
             } else {
-                throw PermissionForbiddenException("非项目成员且项目为非开源项目")
+                throw ErrorCodeException(errorCode = NOT_MEMBER_AND_NOT_OPEN_SOURCE)
             }
             return false
         }

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,15 +27,16 @@
 
 package com.tencent.devops.dispatch.service
 
-import com.tencent.devops.common.api.exception.ParamBlankException
+import com.tencent.devops.common.api.constant.CommonMessageCode.PARAMETER_IS_NULL
+import com.tencent.devops.common.api.exception.ErrorCodeException
 import com.tencent.devops.common.api.util.FileUtil
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import java.io.File
-import javax.ws.rs.NotFoundException
-import javax.ws.rs.core.MediaType
-import javax.ws.rs.core.Response
+import jakarta.ws.rs.NotFoundException
+import jakarta.ws.rs.core.MediaType
+import jakarta.ws.rs.core.Response
 
 @Service@Suppress("ALL")
 class DownloadScriptService {
@@ -46,12 +47,15 @@ class DownloadScriptService {
     fun downloadScript(scriptName: String, eTag: String?): Response {
         logger.info("downloadScript, scriptName: $scriptName, eTag: $eTag")
         if (scriptPath.isNullOrBlank()) {
-            throw ParamBlankException("脚本路径未配置")
+            throw ErrorCodeException(
+                errorCode = PARAMETER_IS_NULL,
+                params = arrayOf("scriptPath")
+            )
         }
 
         val scriptFile = File("$scriptPath/$scriptName")
         if (!scriptFile.exists() || !scriptFile.isFile) {
-            throw NotFoundException("脚本($scriptName)不存在")
+            throw NotFoundException("script($scriptName)not exist")
         }
 
         if (!eTag.isNullOrBlank()) {

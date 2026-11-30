@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -30,15 +30,22 @@ package com.tencent.devops.common.pipeline.type.agent
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.tencent.devops.common.api.util.EnvUtils
 import com.tencent.devops.common.pipeline.type.BuildType
-import com.tencent.devops.common.pipeline.type.DispatchType
 
 data class ThirdPartyAgentEnvDispatchType(
-    @JsonProperty("value") var envName: String,
+    @JsonProperty("value")
+    var envName: String,
+    override var workspace: String?,
+    // 共享环境时必填，值为提供共享环境的项目id
     var envProjectId: String?,
-    var workspace: String?,
-    val agentType: AgentType = AgentType.NAME
-) : DispatchType(
-    envName
+    override val agentType: AgentDispatchType = AgentDispatchType.NAME,
+    override val dockerInfo: ThirdPartyAgentDockerInfo?,
+    override var reusedInfo: ReusedInfo?
+) : ThirdPartyAgentDispatch(
+    value = envName,
+    workspace = workspace,
+    agentType = agentType,
+    dockerInfo = dockerInfo,
+    reusedInfo = reusedInfo
 ) {
     override fun cleanDataBeforeSave() {
         this.envName = this.envName.trim()
@@ -52,6 +59,7 @@ data class ThirdPartyAgentEnvDispatchType(
         if (!workspace.isNullOrBlank()) {
             workspace = EnvUtils.parseEnv(workspace!!, variables)
         }
+        dockerInfo?.replaceField(variables)
     }
 
     override fun buildType() = BuildType.valueOf(BuildType.THIRD_PARTY_AGENT_ENV.name)

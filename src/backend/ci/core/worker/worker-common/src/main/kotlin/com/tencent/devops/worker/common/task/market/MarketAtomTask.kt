@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,43 +28,66 @@
 package com.tencent.devops.worker.common.task.market
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.tencent.bkrepo.repository.pojo.token.TokenType
 import com.tencent.devops.artifactory.pojo.enums.ArtifactoryType
 import com.tencent.devops.common.api.annotation.SkipLogField
 import com.tencent.devops.common.api.constant.ARTIFACT
 import com.tencent.devops.common.api.constant.ARTIFACTORY_TYPE
 import com.tencent.devops.common.api.constant.LABEL
+import com.tencent.devops.common.api.constant.LOCALE_LANGUAGE
+import com.tencent.devops.common.api.constant.META_DATA
 import com.tencent.devops.common.api.constant.PATH
 import com.tencent.devops.common.api.constant.REPORT
 import com.tencent.devops.common.api.constant.REPORT_TYPE
+import com.tencent.devops.common.api.constant.SENSITIVE
 import com.tencent.devops.common.api.constant.STRING
 import com.tencent.devops.common.api.constant.TYPE
 import com.tencent.devops.common.api.constant.URL
 import com.tencent.devops.common.api.constant.VALUE
 import com.tencent.devops.common.api.enums.OSType
+import com.tencent.devops.common.api.exception.RemoteServiceException
 import com.tencent.devops.common.api.exception.TaskExecuteException
+import com.tencent.devops.common.api.factory.BkDiskLruFileCacheFactory
+import com.tencent.devops.common.api.pojo.AtomMonitorData
 import com.tencent.devops.common.api.pojo.ErrorCode
 import com.tencent.devops.common.api.pojo.ErrorType
-import com.tencent.devops.common.api.util.EnvUtils
 import com.tencent.devops.common.api.util.JsonUtil
+import com.tencent.devops.common.api.util.MessageUtil
+import com.tencent.devops.common.api.util.ObjectReplaceEnvVarUtil
 import com.tencent.devops.common.api.util.ShaUtils
 import com.tencent.devops.common.archive.element.ReportArchiveElement
+import com.tencent.devops.common.pipeline.EnvReplacementParser
 import com.tencent.devops.common.pipeline.container.VMBuildContainer
+import com.tencent.devops.common.pipeline.dialect.IPipelineDialect
+import com.tencent.devops.common.pipeline.dialect.PipelineDialectUtil
 import com.tencent.devops.common.pipeline.enums.BuildStatus
+import com.tencent.devops.common.pipeline.pojo.element.Element
+import com.tencent.devops.common.service.utils.CommonUtils
+import com.tencent.devops.common.webhook.pojo.code.BK_CI_RUN
+import com.tencent.devops.dispatch.constants.ENV_PUBLIC_HOST_MAX_ATOM_FILE_CACHE_SIZE
+import com.tencent.devops.dispatch.constants.ENV_THIRD_HOST_MAX_ATOM_FILE_CACHE_SIZE
 import com.tencent.devops.process.pojo.BuildTask
 import com.tencent.devops.process.pojo.BuildTemplateAcrossInfo
 import com.tencent.devops.process.pojo.BuildVariables
 import com.tencent.devops.process.pojo.report.enums.ReportTypeEnum
 import com.tencent.devops.process.utils.PIPELINE_ATOM_CODE
 import com.tencent.devops.process.utils.PIPELINE_ATOM_NAME
+import com.tencent.devops.process.utils.PIPELINE_ATOM_TIMEOUT
 import com.tencent.devops.process.utils.PIPELINE_ATOM_VERSION
+import com.tencent.devops.process.utils.PIPELINE_DIALECT
+import com.tencent.devops.process.utils.PIPELINE_START_CHANNEL
 import com.tencent.devops.process.utils.PIPELINE_START_USER_ID
 import com.tencent.devops.process.utils.PIPELINE_STEP_ID
 import com.tencent.devops.process.utils.PIPELINE_TASK_NAME
+import com.tencent.devops.process.utils.PipelineVarUtil
 import com.tencent.devops.store.pojo.atom.AtomEnv
 import com.tencent.devops.store.pojo.atom.enums.AtomStatusEnum
 import com.tencent.devops.store.pojo.common.ATOM_POST_ENTRY_PARAM
+import com.tencent.devops.store.pojo.common.ATOM_POST_PARENT_ELEMENT_ID
+import com.tencent.devops.store.pojo.common.ATOM_POST_PARENT_TASK_ID
 import com.tencent.devops.store.pojo.common.KEY_TARGET
 import com.tencent.devops.store.pojo.common.enums.BuildHostTypeEnum
+import com.tencent.devops.worker.common.BK_CI_ATOM_EXECUTE_ENV_PATH
 import com.tencent.devops.worker.common.CI_TOKEN_CONTEXT
 import com.tencent.devops.worker.common.CommonEnv
 import com.tencent.devops.worker.common.JAVA_PATH_ENV
@@ -73,28 +96,36 @@ import com.tencent.devops.worker.common.PIPELINE_SCRIPT_ATOM_CODE
 import com.tencent.devops.worker.common.WORKSPACE_CONTEXT
 import com.tencent.devops.worker.common.WORKSPACE_ENV
 import com.tencent.devops.worker.common.api.ApiFactory
+import com.tencent.devops.worker.common.api.archive.ArchiveSDKApi
 import com.tencent.devops.worker.common.api.archive.ArtifactoryBuildResourceApi
-import com.tencent.devops.worker.common.api.archive.pojo.TokenType
 import com.tencent.devops.worker.common.api.atom.AtomArchiveSDKApi
+import com.tencent.devops.worker.common.api.atom.StoreSdkApi
 import com.tencent.devops.worker.common.api.quality.QualityGatewaySDKApi
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.BK_ATOM_HAS_BEEN_REMOVED
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.BK_ATOM_IS_IN_THE_TRANSITION_PERIOD_OF_DELISTING
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.BK_GET_OUTPUT_ARTIFACTVALUE_ERROR
 import com.tencent.devops.worker.common.env.AgentEnv
 import com.tencent.devops.worker.common.env.BuildEnv
 import com.tencent.devops.worker.common.env.BuildType
+import com.tencent.devops.worker.common.exception.TaskExecuteExceptionDecorator
+import com.tencent.devops.worker.common.expression.SpecialFunctions
 import com.tencent.devops.worker.common.logger.LoggerService
-import com.tencent.devops.worker.common.service.RepoServiceFactory
+import com.tencent.devops.worker.common.service.CIKeywordsService
+import com.tencent.devops.worker.common.service.SensitiveValueService
 import com.tencent.devops.worker.common.task.ITask
 import com.tencent.devops.worker.common.task.TaskFactory
 import com.tencent.devops.worker.common.utils.ArchiveUtils
 import com.tencent.devops.worker.common.utils.BatScriptUtil
+import com.tencent.devops.worker.common.utils.CredentialUtils
 import com.tencent.devops.worker.common.utils.CredentialUtils.parseCredentialValue
 import com.tencent.devops.worker.common.utils.FileUtils
 import com.tencent.devops.worker.common.utils.ShellUtil
 import com.tencent.devops.worker.common.utils.TaskUtil
 import com.tencent.devops.worker.common.utils.TemplateAcrossInfoUtil
-import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Paths
+import org.slf4j.LoggerFactory
 
 /**
  * 构建脚本任务
@@ -104,20 +135,26 @@ open class MarketAtomTask : ITask() {
 
     private val atomApi = ApiFactory.create(AtomArchiveSDKApi::class)
 
+    private val storeApi = ApiFactory.create(StoreSdkApi::class)
+
+    private val archiveApi = ApiFactory.create(ArchiveSDKApi::class)
+
     private val outputFile = "output.json"
 
     private val inputFile = "input.json"
 
     private val sdkFile = ".sdk.json"
+
     private val paramFile = ".param.json"
 
-    private lateinit var atomExecuteFile: File
+    private val atomExecuteFileDir = "store${File.separator}cache${File.separator}plugins"
 
     private val qualityGatewayResourceApi = ApiFactory.create(QualityGatewaySDKApi::class)
 
     @Suppress("UNCHECKED_CAST")
     override fun execute(buildTask: BuildTask, buildVariables: BuildVariables, workspace: File) {
         val taskParams = buildTask.params ?: mapOf()
+        val projectId = buildVariables.projectId
         val taskName = taskParams["name"] as String
         val atomCode = taskParams["atomCode"] as String
         val atomVersion = taskParams["version"] as String
@@ -133,7 +170,15 @@ open class MarketAtomTask : ITask() {
         )
 
         // 获取插件基本信息
-        val atomEnvResult = atomApi.getAtomEnv(buildVariables.projectId, atomCode, atomVersion)
+        val atomEnvResult = atomApi.getAtomEnv(
+            projectCode = buildVariables.projectId,
+            atomCode = atomCode,
+            atomVersion = atomVersion,
+            osName = AgentEnv.getOS().name,
+            osArch = System.getProperty("os.arch"),
+            // 传递当次构建的渠道，供服务端判断是否为创作流以转换文档链接
+            channelCode = buildVariables.variables[PIPELINE_START_CHANNEL]
+        )
         logger.info("atomEnvResult is:$atomEnvResult")
         val atomData =
             atomEnvResult.data ?: throw TaskExecuteException(
@@ -146,10 +191,10 @@ open class MarketAtomTask : ITask() {
         val atomTmpSpace = Files.createTempDirectory("${atomCode}_${buildTask.taskId}_data").toFile()
         buildTask.elementVersion = atomData.version
         if (!atomTmpSpace.exists() && !atomTmpSpace.mkdirs()) {
-            atomEnvResult.data ?: throw TaskExecuteException(
+            throw TaskExecuteException(
                 errorMsg = "create directory fail! please check ${atomTmpSpace.absolutePath}",
-                errorType = ErrorType.SYSTEM,
-                errorCode = ErrorCode.SYSTEM_WORKER_LOADING_ERROR
+                errorType = ErrorType.USER,
+                errorCode = ErrorCode.USER_RESOURCE_NOT_FOUND
             )
         }
 
@@ -158,35 +203,17 @@ open class MarketAtomTask : ITask() {
         // 将Job传入的流水线变量先进行凭据替换
         // 插件接收的流水线参数 = Job级别参数 + Task调度时参数 + 本插件上下文 + 编译机环境参数
         val acrossInfo by lazy { TemplateAcrossInfoUtil.getAcrossInfo(buildVariables.variables, buildTask.taskId) }
-        var variables = buildVariables.variables.map {
+        var variables = buildVariables.variables.plus(buildTask.buildVariable ?: emptyMap()).map {
             it.key to it.value.parseCredentialValue(
                 context = buildTask.buildVariable,
                 acrossProjectId = acrossInfo?.targetProjectId
             )
-        }.toMap().plus(buildTask.buildVariable ?: emptyMap())
+        }.toMap()
 
         // 解析输入输出字段模板
         val props = JsonUtil.toMutableMap(atomData.props!!)
         val inputTemplate = props["input"]?.let { it as Map<String, Map<String, Any>> } ?: mutableMapOf()
         val outputTemplate = props["output"]?.let { props["output"] as Map<String, Map<String, Any>> } ?: mutableMapOf()
-
-        // 解析并打印插件执行传入的所有参数
-        val inputParams = map["input"]?.let { input ->
-            parseInputParams(
-                inputMap = input as Map<String, Any>,
-                variables = variables.plus(getContainerVariables(buildTask, buildVariables, workspacePath)),
-                acrossInfo = acrossInfo
-            )
-        } ?: emptyMap()
-        printInput(atomData, inputParams, inputTemplate)
-
-        if (atomData.target?.isBlank() == true) {
-            throw TaskExecuteException(
-                errorMsg = "can not found any plugin cmd",
-                errorType = ErrorType.SYSTEM,
-                errorCode = ErrorCode.SYSTEM_WORKER_LOADING_ERROR
-            )
-        }
 
         // 插件SDK输入 = 所有变量 + 预置变量 + 敏感信息 + 处理后的插件参数
         // 增加插件名称和任务名称变量，设置是否是测试版本的标识
@@ -203,12 +230,45 @@ open class MarketAtomTask : ITask() {
                 PIPELINE_ATOM_NAME to atomData.atomName,
                 PIPELINE_ATOM_CODE to atomData.atomCode,
                 PIPELINE_ATOM_VERSION to atomData.version,
-                PIPELINE_TASK_NAME to taskName
+                PIPELINE_TASK_NAME to taskName,
+                PIPELINE_ATOM_TIMEOUT to TaskUtil.getTimeOut(buildTask).toString(),
+                LOCALE_LANGUAGE to (AgentEnv.getLocaleLanguage())
             )
         )
+
+        val dialect = PipelineDialectUtil.getPipelineDialect(variables[PIPELINE_DIALECT])
+        // 解析并打印插件执行传入的所有参数
+        val inputParams = map["input"]?.let { input ->
+            parseInputParams(
+                inputMap = input as Map<String, Any>,
+                variables = variables.plus(getContainerVariables(buildTask, buildVariables, workspacePath)),
+                acrossInfo = acrossInfo,
+                dialect = dialect
+            )
+        } ?: emptyMap()
+        printInput(atomData, inputParams, inputTemplate)
+
+        if (atomData.target?.isBlank() == true) {
+            throw TaskExecuteException(
+                errorMsg = "can not found any plugin cmd",
+                errorType = ErrorType.SYSTEM,
+                errorCode = ErrorCode.SYSTEM_WORKER_LOADING_ERROR
+            )
+        }
+
         buildTask.stepId?.let { variables = variables.plus(PIPELINE_STEP_ID to it) }
 
-        writeInputFile(atomTmpSpace, variables.plus(inputParams).plus(getAtomSensitiveConfMap(atomCode)))
+        val inputVariables = if (dialect.supportUseExpression()) {
+            // 如果开启PAC,插件入参增加旧变量，防止开启PAC后,插件获取参数失败
+            PipelineVarUtil.mixOldVarAndNewVar(variables.toMutableMap())
+        } else {
+            variables
+        }.plus(inputParams).toMutableMap<String, Any>()
+        val atomSensitiveConfWriteSwitch = System.getProperty("BK_CI_ATOM_PRIVATE_CONFIG_WRITE_SWITCH")?.toBoolean()
+        if (atomSensitiveConfWriteSwitch != false) {
+            // 开关关闭则不再写入插件私有配置到input.json中
+            inputVariables.putAll(getAtomSensitiveConfMap(atomCode))
+        }
         writeSdkEnv(atomTmpSpace, buildTask, buildVariables)
         writeParamEnv(atomCode, atomTmpSpace, workspace, buildTask, buildVariables)
 
@@ -218,23 +278,24 @@ open class MarketAtomTask : ITask() {
                 DIR_ENV to atomTmpSpace.absolutePath,
                 INPUT_ENV to inputFile,
                 OUTPUT_ENV to outputFile,
-                JAVA_PATH_ENV to getJavaFile().absolutePath
+                JAVA_PATH_ENV to AgentEnv.getRuntimeJdkPath()
             )
         ).toMutableMap()
 
         var error: Throwable? = null
         try {
-            // 下载atom执行文件
             LoggerService.addFoldStartLine("[Install plugin]")
-            atomExecuteFile = downloadAtomExecuteFile(
-                projectId = buildVariables.projectId,
-                atomFilePath = atomData.pkgPath!!,
-                atomCreateTime = atomData.createTime,
-                workspace = atomTmpSpace,
-                isVmBuildEnv = TaskUtil.isVmBuildEnv(buildVariables.containerType)
+            // 获取插件执行包文件
+            val atomExecuteFile = getAtomExecuteFile(
+                atomData = atomData,
+                atomTmpSpace = atomTmpSpace,
+                workspace = workspace,
+                projectId = projectId,
+                buildId = buildTask.buildId,
+                containerType = buildTask.containerType
             )
-
-            checkSha1(atomExecuteFile, atomData.shaContent!!)
+            // 检查插件包的完整性
+            checkSha(atomExecuteFile, atomData.shaContent!!)
             val buildHostType = if (BuildEnv.isThirdParty()) BuildHostTypeEnum.THIRD else BuildHostTypeEnum.PUBLIC
             val atomLanguage = atomData.language!!
             val atomDevLanguageEnvVarsResult = atomApi.getAtomDevLanguageEnvVars(
@@ -249,75 +310,101 @@ open class MarketAtomTask : ITask() {
 
             // #7023 找回重构导致的逻辑丢失： runtime 覆盖 system 环境变量
             systemEnvVariables.forEach { runtimeVariables.putIfAbsent(it.key, it.value) }
-
             val preCmd = atomData.preCmd
             val buildEnvs = buildVariables.buildEnvs
-            if (!preCmd.isNullOrBlank()) {
-                val preCmds = mutableListOf<String>()
-                if (preCmd.contains(Regex("^\\s*\\[[\\w\\s\\S\\W]*]\\s*$"))) {
-                    preCmds.addAll(JsonUtil.to(preCmd))
-                } else {
-                    preCmds.add(preCmd)
-                }
-                runPreCmds(
-                    preCmds = preCmds,
-                    buildVariables = buildVariables,
-                    atomTmpSpace = atomTmpSpace,
-                    workspace = workspace,
-                    runtimeVariables = runtimeVariables,
-                    buildEnvs = buildEnvs,
-                    buildTask = buildTask
-                )
-            }
             LoggerService.addFoldEndLine("-----")
             LoggerService.addNormalLine("")
-            val atomTargetHandleService = AtomTargetFactory.createAtomTargetHandleService(atomLanguage)
-            val additionalOptions = taskParams["additionalOptions"]
+            val atomRunConditionHandleService = AtomRunConditionFactory.createAtomRunConditionHandleService(
+                language = atomLanguage
+            )
+            atomData.runtimeVersion?.let {
+                // 准备插件运行环境，返回虚拟环境bin路径
+                val atomExecutePath = atomRunConditionHandleService.prepareRunEnv(
+                    atomCode = atomCode,
+                    osType = AgentEnv.getOS(),
+                    language = atomLanguage,
+                    runtimeVersion = it,
+                    workspace = workspace,
+                    atomTmpSpace = atomTmpSpace,
+                    runtimeVariables = runtimeVariables
+                )
+                atomExecutePath?.let { envPath ->
+                    runtimeVariables[BK_CI_ATOM_EXECUTE_ENV_PATH] = envPath
+                }
+            }
             // 获取插件post操作入口参数
+            val additionalOptions = taskParams[Element::additionalOptions.name]
             var postEntryParam: String? = null
             if (additionalOptions != null) {
                 val additionalOptionMap = JsonUtil.toMutableMap(additionalOptions)
                 val elementPostInfoMap = additionalOptionMap["elementPostInfo"] as? Map<String, Any>
                 postEntryParam = elementPostInfoMap?.get(ATOM_POST_ENTRY_PARAM)?.toString()
+                val parentTaskId = elementPostInfoMap?.get(ATOM_POST_PARENT_ELEMENT_ID)?.toString()
+                if (!parentTaskId.isNullOrBlank()) {
+                    inputVariables[ATOM_POST_PARENT_TASK_ID] = parentTaskId
+                }
             }
-            val atomTarget = atomTargetHandleService.handleAtomTarget(
+
+            writeInputFile(atomTmpSpace, inputVariables)
+            val atomExecuteEnvPath = runtimeVariables[BK_CI_ATOM_EXECUTE_ENV_PATH]
+            val atomTarget = atomRunConditionHandleService.handleAtomTarget(
                 target = atomData.target!!,
                 osType = AgentEnv.getOS(),
-                buildHostType = buildHostType,
-                systemEnvVariables = systemEnvVariables,
-                buildEnvs = buildEnvs,
-                postEntryParam = postEntryParam
+                postEntryParam = postEntryParam,
+                atomExecuteEnvPath = atomExecuteEnvPath
             )
-
+            val runCmds = mutableListOf<String>()
+            if (!preCmd.isNullOrBlank()) {
+                val preCmdList = CommonUtils.strToList(preCmd).map { cmd ->
+                    // 若虚拟环境路径存在，将pip命令替换为绝对路径
+                    if (!atomExecuteEnvPath.isNullOrBlank()) {
+                        replacePipWithAbsolutePath(cmd = cmd, envPath = atomExecuteEnvPath)
+                    } else {
+                        cmd
+                    }
+                }
+                runCmds.addAll(preCmdList)
+            }
+            runCmds.add(atomTarget)
             // 运行阶段单独处理执行失败错误
             try {
                 val errorMessage = "Fail to run the plugin"
                 when (AgentEnv.getOS()) {
                     OSType.WINDOWS -> {
+                        val script = runCmds.joinToString(
+                            separator = "\r\n"
+                        ) { "\r\n$it" }
                         BatScriptUtil.execute(
                             buildId = buildVariables.buildId,
-                            script = "\r\n$atomTarget\r\n",
+                            script = script,
                             runtimeVariables = runtimeVariables,
                             dir = atomTmpSpace,
                             workspace = workspace,
                             errorMessage = errorMessage,
                             jobId = buildVariables.jobId,
-                            stepId = buildTask.stepId
+                            stepId = buildTask.stepId,
+                            taskId = buildTask.taskId
                         )
                     }
+
                     OSType.LINUX, OSType.MAC_OS -> {
+                        val script = runCmds.joinToString(
+                            separator = "\n"
+                        ) { "\n$it" }
                         ShellUtil.execute(
                             buildId = buildVariables.buildId,
-                            script = "\n$atomTarget\n",
+                            script = script,
                             dir = atomTmpSpace,
                             workspace = workspace,
                             buildEnvs = buildEnvs,
                             runtimeVariables = runtimeVariables,
                             errorMessage = errorMessage,
                             jobId = buildVariables.jobId,
-                            stepId = buildTask.stepId
+                            stepId = buildTask.stepId,
+                            taskId = buildTask.taskId
                         )
                     }
+
                     else -> {
                     }
                 }
@@ -330,44 +417,196 @@ open class MarketAtomTask : ITask() {
                 )
             }
         } catch (e: Throwable) {
-            error = e
+            error = TaskExecuteExceptionDecorator.decorate(e)
         } finally {
             output(buildTask, atomTmpSpace, File(bkWorkspacePath), buildVariables, outputTemplate, namespace, atomCode)
+            atomData.finishKillFlag?.let { addFinishKillFlag(it) }
             if (error != null) {
-                val defaultMessage = StringBuilder("Market atom env load exit with StackTrace:\n")
-                defaultMessage.append(error.toString())
-                error.stackTrace.forEach {
-                    with(it) {
-                        defaultMessage.append("\n    at $className.$methodName($fileName:$lineNumber)")
-                    }
-                }
                 throw if (error is TaskExecuteException) {
                     error
-                } else TaskExecuteException(
-                    errorType = ErrorType.SYSTEM,
-                    errorCode = ErrorCode.SYSTEM_INNER_TASK_ERROR,
-                    errorMsg = defaultMessage.toString()
-                )
+                } else {
+                    val defaultMessage = StringBuilder("Market atom env load exit with StackTrace:\n")
+                    defaultMessage.append(error.toString())
+                    error.stackTrace.forEach {
+                        with(it) { defaultMessage.append("\n    at $className.$methodName($fileName:$lineNumber)") }
+                    }
+                    TaskExecuteException(
+                        errorType = ErrorType.SYSTEM,
+                        errorCode = ErrorCode.SYSTEM_INNER_TASK_ERROR,
+                        errorMsg = defaultMessage.toString()
+                    )
+                }
             }
         }
+    }
+
+    /** 将pip命令替换为虚拟环境内的绝对路径 */
+    private fun replacePipWithAbsolutePath(cmd: String, envPath: String): String {
+        val pipCommands = listOf("pip3", "pip2", "pip")
+        for (pipCmd in pipCommands) {
+            // 检查命令是否以pip命令开头且后面是空格或行尾（等价于\b边界匹配）
+            if (cmd == pipCmd || cmd.startsWith("$pipCmd ")) {
+                val absolutePath = "$envPath${File.separator}$pipCmd"
+                val quotedPath = if (AgentEnv.getOS() == OSType.WINDOWS) "\"$absolutePath\"" else absolutePath
+                return quotedPath + cmd.substring(pipCmd.length)
+            }
+        }
+        return cmd
+    }
+
+    private fun getAtomExecuteFile(
+        atomData: AtomEnv,
+        atomTmpSpace: File,
+        workspace: File,
+        projectId: String,
+        buildId: String,
+        containerType: String? = null
+    ): File {
+        // 取插件文件名
+        val atomFilePath = atomData.pkgPath!!
+        val lastFx = atomFilePath.lastIndexOf("/")
+        val atomExecuteFile = if (lastFx > 0) {
+            File(atomTmpSpace, atomFilePath.substring(lastFx + 1))
+        } else {
+            File(atomTmpSpace, atomFilePath)
+        }
+        if (atomExecuteFile.exists() && atomExecuteFile.length() > 0) {
+            return atomExecuteFile
+        }
+        val atomExecuteFileName = atomExecuteFile.name
+        // 从缓存中获取插件执行包文件
+        val cacheDirPrefix = if (BuildEnv.isThirdParty()) {
+            // 如果是第三方构建机，插件包缓存放入构建机的公共区域
+            System.getProperty("user.dir")
+        } else {
+            // 如果是公共构建机，插件包缓存放入流水线的工作空间上一级目录中
+            // 如果workspace路径是相对路径.，workspace.parentFile会为空，故需用file对象包装一下
+            File(workspace.parentFile, "cache").absolutePath
+        }
+        val fileCacheDir = "$cacheDirPrefix${File.separator}$atomExecuteFileDir"
+        // 获取构建机缓存文件区域大小
+        val maxFileCacheSize = if (BuildEnv.isThirdParty()) {
+            AgentEnv.getEnvProp(ENV_THIRD_HOST_MAX_ATOM_FILE_CACHE_SIZE)?.toLong()
+                ?: DEFAULT_THIRD_HOST_MAX_ATOM_FILE_CACHE_SIZE
+        } else {
+            AgentEnv.getEnvProp(ENV_PUBLIC_HOST_MAX_ATOM_FILE_CACHE_SIZE)?.toLong()
+                ?: DEFAULT_PUBLIC_HOST_MAX_ATOM_FILE_CACHE_SIZE
+        }
+        logger.info("getDiskLruFileCache fileCacheDir:$fileCacheDir,maxFileCacheSize:$maxFileCacheSize")
+        val bkDiskLruFileCache = BkDiskLruFileCacheFactory.getDiskLruFileCache(fileCacheDir, maxFileCacheSize)
+        val fileCacheKey = "${atomData.atomCode}-${atomData.version}-$atomExecuteFileName"
+        val shaContent = atomData.shaContent
+        // 后端返回的 shaContent 为空说明数据异常，无法保证文件完整性，直接报错
+        if (shaContent.isNullOrBlank()) {
+            error(
+                "shaContent is null or blank for ${atomData.atomCode}:${atomData.version}, " +
+                    "cannot verify file integrity"
+            )
+        }
+        bkDiskLruFileCache.get(fileCacheKey, atomExecuteFile)
+        // cacheInvalid 标志：缓存文件无效（SHA校验失败或删除失败），强制触发重新下载
+        var cacheInvalid = false
+        try {
+            // 插件缓存文件本地缓存探测功能
+            if (atomExecuteFile.exists() && atomExecuteFile.length() > 0) {
+                try {
+                    checkSha(atomExecuteFile, shaContent)
+                } catch (ignored: Throwable) {
+                    // 缓存文件损坏，删除并从缓存中移除，后续会重新下载
+                    LoggerService.addNormalLine(
+                        "getAtomExecuteFile Cached atom file is corrupted! " +
+                            "atomCode=${atomData.atomCode}, version=${atomData.version}, " +
+                            "file=${atomExecuteFile.absolutePath}, error=${ignored.message}"
+                    )
+                    val deleted = atomExecuteFile.delete()
+                    if (deleted) {
+                        LoggerService.addNormalLine("Corrupted cache file removed, will re-download from repo")
+                    } else {
+                        // 文件删除失败，通过 cacheInvalid 标志强制走重新下载覆盖逻辑
+                        LoggerService.addNormalLine(
+                            "Failed to delete corrupted cache file: ${atomExecuteFile.absolutePath}. " +
+                                "Will force re-download and overwrite via cacheInvalid flag."
+                        )
+                        cacheInvalid = true
+                    }
+                    bkDiskLruFileCache.remove(fileCacheKey)
+                }
+            }
+
+            if (!atomExecuteFile.exists() || atomExecuteFile.length() < 1 || cacheInvalid) {
+                logger.info("local file[$atomExecuteFileName] is not exist,start downloading from the repo!")
+                val cacheFlag = atomData.atomStatus !in setOf(
+                    AtomStatusEnum.TESTING.name,
+                    AtomStatusEnum.CODECCING.name,
+                    AtomStatusEnum.AUDITING.name
+                )
+
+                downloadAtomExecuteFile(
+                    projectId = projectId,
+                    atomFilePath = atomFilePath,
+                    atomExecuteFile = atomExecuteFile,
+                    authFlag = atomData.authFlag ?: true,
+                    queryCacheFlag = cacheFlag,
+                    containerType = containerType
+                )
+
+                val shouldCache = atomData.authFlag != true &&
+                    checkSha(atomExecuteFile, shaContent) &&
+                    cacheFlag &&
+                    !fileCacheDir.contains(buildId)
+
+                if (shouldCache) {
+                    // 无需鉴权的插件包且插件包内容是完整的才放入缓存中
+                    // 未发布的插件版本内容可能会变化故也不存入缓存、工作空间如果以构建ID为维度没法实现资源复用故也不存入缓存
+                    bkDiskLruFileCache.put(fileCacheKey, atomExecuteFile)
+                }
+            } else if (atomData.authFlag == true) {
+                bkDiskLruFileCache.remove(fileCacheKey)
+            }
+        } finally {
+            bkDiskLruFileCache.close()
+        }
+        return atomExecuteFile
     }
 
     private fun parseInputParams(
         inputMap: Map<String, Any>,
         variables: Map<String, String>,
-        acrossInfo: BuildTemplateAcrossInfo?
+        acrossInfo: BuildTemplateAcrossInfo?,
+        dialect: IPipelineDialect
     ): Map<String, String> {
         val atomParams = mutableMapOf<String, String>()
         try {
-            inputMap.forEach { (name, value) ->
-                // 修复插件input环境变量替换问题 #5682
-                atomParams[name] = EnvUtils.parseEnv(
-                    command = JsonUtil.toJson(value),
-                    data = variables
-                ).parseCredentialValue(null, acrossInfo?.targetProjectId)
+            if (dialect.supportUseExpression()) {
+                val customReplacement = EnvReplacementParser.getCustomExecutionContextByMap(
+                    variables = variables,
+                    extendNamedValueMap = listOf(
+                        CredentialUtils.CredentialRuntimeNamedValue(targetProjectId = acrossInfo?.targetProjectId),
+                        CIKeywordsService.CIKeywordsRuntimeNamedValue()
+                    )
+                )
+                inputMap.forEach { (name, value) ->
+                    logger.info("parseInputParams|name=$name|value=$value")
+                    atomParams[name] = EnvReplacementParser.parse(
+                        value = JsonUtil.toJson(value),
+                        contextMap = variables,
+                        dialect = dialect,
+                        contextPair = customReplacement,
+                        functions = SpecialFunctions.functions,
+                        output = SpecialFunctions.output
+                    ).parseCredentialValue(null, acrossInfo?.targetProjectId)
+                }
+            } else {
+                inputMap.forEach { (name, value) ->
+                    // 修复插件input环境变量替换问题 #5682
+                    atomParams[name] = JsonUtil.toJson(
+                        ObjectReplaceEnvVarUtil.replaceEnvVar(value, variables)
+                    ).parseCredentialValue(null, acrossInfo?.targetProjectId)
+                }
             }
         } catch (e: Throwable) {
             logger.error("plugin input illegal! ", e)
+            LoggerService.addErrorLine("plugin input illegal! ${e.message}")
             throw TaskExecuteException(
                 errorMsg = "plugin input illegal",
                 errorType = ErrorType.SYSTEM,
@@ -380,62 +619,12 @@ open class MarketAtomTask : ITask() {
     private fun getAtomSensitiveConfMap(atomCode: String): Map<String, MutableMap<String, String>> {
         // 查询插件的敏感信息
         val atomSensitiveConfResult = atomApi.getAtomSensitiveConf(atomCode)
-        logger.info("atomCode is:$atomCode ,atomSensitiveConfResult is:$atomSensitiveConfResult")
         val atomSensitiveConfList = atomSensitiveConfResult.data
         val atomSensitiveConfMap = mutableMapOf<String, String>()
         atomSensitiveConfList?.forEach {
             atomSensitiveConfMap[it.fieldName] = it.fieldValue
         }
         return mapOf("bkSensitiveConfInfo" to atomSensitiveConfMap)
-    }
-
-    private fun runPreCmds(
-        preCmds: List<String>,
-        buildVariables: BuildVariables,
-        atomTmpSpace: File,
-        workspace: File,
-        runtimeVariables: Map<String, String>,
-        buildEnvs: List<com.tencent.devops.store.pojo.app.BuildEnv>,
-        buildTask: BuildTask
-    ) {
-        val preCmdErrorMessage = "Fail to run the plugin demand command"
-        when (AgentEnv.getOS()) {
-            OSType.WINDOWS -> {
-                if (preCmds.isNotEmpty()) {
-                    val preCommand = preCmds.joinToString(
-                        separator = "\r\n"
-                    ) { "\r\n$it" }
-                    BatScriptUtil.execute(
-                        buildId = buildVariables.buildId,
-                        script = preCommand,
-                        runtimeVariables = runtimeVariables,
-                        dir = atomTmpSpace,
-                        workspace = workspace,
-                        errorMessage = preCmdErrorMessage,
-                        stepId = buildTask.stepId
-                    )
-                }
-            }
-            OSType.LINUX, OSType.MAC_OS -> {
-                if (preCmds.isNotEmpty()) {
-                    val preCommand = preCmds.joinToString(
-                        separator = "\n"
-                    ) { "\n$it" }
-                    ShellUtil.execute(
-                        buildId = buildVariables.buildId,
-                        script = preCommand,
-                        dir = atomTmpSpace,
-                        workspace = workspace,
-                        buildEnvs = buildEnvs,
-                        runtimeVariables = runtimeVariables,
-                        errorMessage = preCmdErrorMessage,
-                        stepId = buildTask.stepId
-                    )
-                }
-            }
-            else -> {
-            }
-        }
     }
 
     private fun printInput(
@@ -461,12 +650,17 @@ open class MarketAtomTask : ITask() {
         val atomStatus = AtomStatusEnum.getAtomStatus(atomData.atomStatus)
         if (atomStatus == AtomStatusEnum.UNDERCARRIAGED) {
             LoggerService.addWarnLine(
-                "[警告]该插件已被下架，有可能无法正常工作！\n[WARNING]The plugin has been removed and may not work properly."
+                MessageUtil.getMessageByLocale(
+                    messageCode = BK_ATOM_HAS_BEEN_REMOVED,
+                    language = AgentEnv.getLocaleLanguage()
+                )
             )
         } else if (atomStatus == AtomStatusEnum.UNDERCARRIAGING) {
             LoggerService.addWarnLine(
-                "[警告]该插件处于下架过渡期，后续可能无法正常工作！\n" +
-                    "[WARNING]The plugin is in the transition period and may not work properly in the future."
+                MessageUtil.getMessageByLocale(
+                    messageCode = BK_ATOM_IS_IN_THE_TRANSITION_PERIOD_OF_DELISTING,
+                    language = AgentEnv.getLocaleLanguage()
+                )
             )
         }
         LoggerService.addFoldEndLine("-----")
@@ -477,6 +671,10 @@ open class MarketAtomTask : ITask() {
                 val def = inputTemplate[key] as Map<String, Any>
                 val sensitiveFlag = def["isSensitive"]
                 if (sensitiveFlag != null && sensitiveFlag.toString() == "true") {
+                    // 将敏感输入值注册到脱敏服务，确保插件内部日志也能脱敏
+                    if (value.isNotBlank()) {
+                        SensitiveValueService.addSensitiveValue(value)
+                    }
                     LoggerService.addWarnLine("input(sensitive): (${def["label"]})$key=******")
                 } else {
                     LoggerService.addNormalLine("input(normal): (${def["label"]})$key=$value")
@@ -492,7 +690,7 @@ open class MarketAtomTask : ITask() {
     private fun writeSdkEnv(workspace: File, buildTask: BuildTask, buildVariables: BuildVariables) {
         val inputFileFile = File(workspace, sdkFile)
         val sdkEnv: SdkEnv = when (BuildEnv.getBuildType()) {
-            BuildType.AGENT, BuildType.DOCKER, BuildType.MACOS -> {
+            BuildType.AGENT, BuildType.DOCKER, BuildType.MACOS, BuildType.MACOS_NEW -> {
                 SdkEnv(
                     buildType = BuildEnv.getBuildType(),
                     projectId = buildVariables.projectId,
@@ -502,9 +700,11 @@ open class MarketAtomTask : ITask() {
                     vmSeqId = buildTask.vmSeqId,
                     gateway = AgentEnv.getGateway(),
                     fileGateway = getFileGateway(buildVariables.containerType),
-                    taskId = buildTask.taskId ?: ""
+                    taskId = buildTask.taskId ?: "",
+                    executeCount = buildTask.executeCount ?: 1
                 )
             }
+
             BuildType.WORKER -> {
                 SdkEnv(
                     buildType = BuildEnv.getBuildType(),
@@ -515,7 +715,8 @@ open class MarketAtomTask : ITask() {
                     vmSeqId = buildTask.vmSeqId,
                     gateway = AgentEnv.getGateway(),
                     fileGateway = getFileGateway(buildVariables.containerType),
-                    taskId = buildTask.taskId ?: ""
+                    taskId = buildTask.taskId ?: "",
+                    executeCount = buildTask.executeCount ?: 1
                 )
             }
         }
@@ -524,6 +725,9 @@ open class MarketAtomTask : ITask() {
     }
 
     private fun getFileGateway(containerType: String?): String {
+        if (!AgentEnv.getFileGateway().isNullOrBlank()) {
+            return AgentEnv.getFileGateway()!!
+        }
         val vmBuildEnvFlag = TaskUtil.isVmBuildEnv(containerType)
         var fileDevnetGateway = CommonEnv.fileDevnetGateway
         var fileIdcGateway = CommonEnv.fileIdcGateway
@@ -574,7 +778,8 @@ open class MarketAtomTask : ITask() {
         val buildId: String,
         val vmSeqId: String,
         val fileGateway: String,
-        val taskId: String
+        val taskId: String,
+        val executeCount: Int
     )
 
     private fun writeInputFile(
@@ -597,22 +802,47 @@ open class MarketAtomTask : ITask() {
     ) {
         val atomResult = readOutputFile(atomTmpSpace)
         logger.info("the atomResult from Market is :\n$atomResult")
+        deletePluginFile(atomTmpSpace)
         // 添加插件监控数据
         val monitorData = atomResult?.monitorData
         if (monitorData != null) {
             addMonitorData(monitorData)
         }
-        // 添加插件对接平台错误码信息
+        // 对windows市场插件bat启动脚本执行失败进行监控
+        if (BatScriptUtil.retryTimes() > 0) {
+            val extData: MutableMap<String, Any> = getMonitorData()[AtomMonitorData::extData.name]?.let {
+                JsonUtil.toMutableMap(it)
+            } ?: mutableMapOf()
+            extData["market-atom-start-bat-auto-retry-times"] = BatScriptUtil.retryTimes()
+            addMonitorData(mapOf(AtomMonitorData::extData.name to extData))
+            BatScriptUtil.retryClean()
+        }
+        // 校验插件对接平台错误码信息失败
         val platformCode = atomResult?.platformCode
         if (!platformCode.isNullOrBlank()) {
-            addPlatformCode(platformCode)
-            atomApi.addAtomDockingPlatforms(atomCode, setOf(platformCode))
+            var isPlatformCodeRegistered = false
+            try {
+                isPlatformCodeRegistered = storeApi.isPlatformCodeRegistered(platformCode).data ?: false
+            } catch (e: RemoteServiceException) {
+                logger.warn(
+                    "Failed to verify the error code information of the atom " +
+                        "docking platformm $platformCode | ${e.errorMessage}"
+                )
+            }
+            if (isPlatformCodeRegistered) {
+                addPlatformCode(platformCode)
+                atomApi.addAtomDockingPlatforms(atomCode, setOf(platformCode))
+                val platformErrorCode = atomResult.platformErrorCode
+                if (platformErrorCode != null) {
+                    addPlatformErrorCode(platformErrorCode)
+                }
+            } else {
+                logger.warn(
+                    "PlatformCode:$platformCode has not been registered and failed to enter " +
+                        "the library. Please contact Devops-helper to register first"
+                )
+            }
         }
-        val platformErrorCode = atomResult?.platformErrorCode
-        if (platformErrorCode != null) {
-            addPlatformErrorCode(platformErrorCode)
-        }
-        deletePluginFile(atomTmpSpace)
         val success: Boolean
         if (atomResult == null) {
             LoggerService.addWarnLine("No output")
@@ -625,6 +855,7 @@ open class MarketAtomTask : ITask() {
             LoggerService.addFoldStartLine("[Output]")
             outputData?.forEach { (varKey, output) ->
                 val type = output[TYPE]
+                val isSensitive = output[SENSITIVE] as? Boolean ?: false
                 val key = if (!namespace.isNullOrBlank()) {
                     "${namespace}_$varKey" // 用户前缀_插件输出变量名
                 } else {
@@ -661,6 +892,7 @@ open class MarketAtomTask : ITask() {
                         buildVariables = buildVariables,
                         atomWorkspace = bkWorkspace
                     )
+
                     ARTIFACT -> env[key] = archiveArtifact(
                         buildTask = buildTask,
                         varKey = varKey,
@@ -673,27 +905,47 @@ open class MarketAtomTask : ITask() {
                 // #4518 如果定义了插件上下文标识ID，进行上下文outputs输出
                 // 即使没有jobId也以containerId前缀输出
                 val value = env[key] ?: ""
+
+                // 检查是否为敏感输出（来自 task.json 定义或运行时输出）
+                val sensitiveFlag = outputTemplate[varKey]?.let {
+                    it["isSensitive"] as Boolean? ?: false
+                } ?: false
+                val isSensitiveOutput = sensitiveFlag || isSensitive
+
+                // 敏感输出值注册到 SensitiveValueService，确保当前 Job 后续步骤日志脱敏
+                if (isSensitiveOutput && value.isNotBlank()) {
+                    SensitiveValueService.addSensitiveValue(value)
+                    // 收集敏感 Key，用于上报给后端持久化
+                    addSensitiveKey(key)
+                }
+
                 if (!buildTask.stepId.isNullOrBlank() &&
                     !buildVariables.jobId.isNullOrBlank() &&
                     !key.startsWith("variables.")
                 ) {
                     val contextKey = "jobs.${buildVariables.jobId}.steps.${buildTask.stepId}.outputs.$key"
                     env[contextKey] = value
-                    // TODO 待定：是否进行原变量名输出，暂时保留
-                    // env.remove(key)
+                    // 如果是敏感输出，上下文 Key 也需要标记为敏感
+                    if (isSensitiveOutput) {
+                        addSensitiveKey(contextKey)
+                    }
+                    // 原变量名输出只在未开启 pipeline as code 的逻辑中保留
+                    if (
+                    // TODO 暂时只对stream进行拦截原key
+                        buildVariables.variables[BK_CI_RUN] == "true" &&
+                        buildVariables.pipelineAsCodeSettings?.enable == true
+                    ) env.remove(key)
                 }
 
                 TaskUtil.removeTaskId()
                 if (outputTemplate.containsKey(varKey)) {
-                    val outPutDefine = outputTemplate[varKey]
-                    val sensitiveFlag = outPutDefine!!["isSensitive"] as Boolean? ?: false
-                    if (sensitiveFlag) {
+                    if (isSensitiveOutput) {
                         LoggerService.addNormalLine("output(sensitive): $key=******")
                     } else {
                         LoggerService.addNormalLine("output(normal): $key=$value")
                     }
                 } else {
-                    LoggerService.addWarnLine("output(except): $key=$value")
+                    LoggerService.addWarnLine("output(except): $key=${if (isSensitive) "******" else value}")
                 }
             }
 
@@ -728,13 +980,21 @@ open class MarketAtomTask : ITask() {
                     )
                 }
             } else {
-                if (atomResult.qualityData != null && atomResult.qualityData.isNotEmpty()) {
+                if (!atomResult.qualityData.isNullOrEmpty()) {
                     logger.warn("qualityData is not empty, but type is ${atomResult.type}, expected 'quality' !")
                 }
             }
 
             // 若插件执行失败返回错误信息
             if (!success) {
+                // RunScript 的 ::set-error 直接作为步骤错误。没打合法命令时仍保留原来的插件结果包装。
+                if (isRunScriptUserError(atomCode, atomResult)) {
+                    throw TaskExecuteException(
+                        errorMsg = atomResult.message ?: "",
+                        errorType = ErrorType.USER,
+                        errorCode = atomResult.errorCode ?: ErrorCode.PLUGIN_DEFAULT_ERROR
+                    )
+                }
                 throw TaskExecuteException(
                     errorMsg = "[Finish task] status: ${atomResult.status}, errorType: ${atomResult.errorType}, " +
                         "errorCode: ${atomResult.errorCode}, message: ${atomResult.message}",
@@ -748,6 +1008,20 @@ open class MarketAtomTask : ITask() {
                 )
             }
         }
+    }
+
+    /**
+     * RunScript 作者上报的错误码是 8 开头的 6 位数字，且不是插件自己的 800001–800006。
+     * 这类错误的结论和错误列表用上报原文，不再套上 [Finish task]。
+     */
+    private fun isRunScriptUserError(atomCode: String, atomResult: AtomResult): Boolean {
+        if (atomCode != "run") return false
+        val code = atomResult.errorCode ?: return false
+        if (code in RUN_ATOM_OWN_ERROR_CODES) return false
+        val text = code.toString()
+        if (text.length != 6 || !text.startsWith("8")) return false
+        val message = atomResult.message ?: return false
+        return message.isNotBlank() && !message.startsWith("[Finish task]")
     }
 
     private fun deletePluginFile(atomWorkspace: File) {
@@ -768,7 +1042,7 @@ open class MarketAtomTask : ITask() {
         var oneArtifact = ""
         val artifactoryType = (output[ARTIFACTORY_TYPE] as? String) ?: ArtifactoryType.PIPELINE.name
         val customFlag = artifactoryType == ArtifactoryType.CUSTOM_DIR.name
-        val token = RepoServiceFactory.getInstance().getRepoToken(
+        val token = archiveApi.getRepoToken(
             userId = buildVariables.variables[PIPELINE_START_USER_ID] ?: "",
             projectId = buildVariables.projectId,
             repoName = if (customFlag) "custom" else "pipeline",
@@ -778,6 +1052,7 @@ open class MarketAtomTask : ITask() {
         )
         try {
             val artifacts = output[VALUE] as List<String>
+            val metadata = output[META_DATA]?.let { it as Map<String, String> } ?: emptyMap()
             artifacts.forEach { artifact ->
                 oneArtifact = artifact
                 if (artifactoryType == ArtifactoryType.PIPELINE.name) {
@@ -785,7 +1060,8 @@ open class MarketAtomTask : ITask() {
                         filePath = artifact,
                         workspace = atomWorkspace,
                         buildVariables = buildVariables,
-                        token = token
+                        token = token,
+                        metadata = metadata
                     )
                 } else if (artifactoryType == ArtifactoryType.CUSTOM_DIR.name) {
                     output[PATH] ?: throw TaskExecuteException(
@@ -799,13 +1075,19 @@ open class MarketAtomTask : ITask() {
                         destPath = destPath,
                         workspace = atomWorkspace,
                         buildVariables = buildVariables,
-                        token = token
+                        token = token,
+                        metadata = metadata
                     )
                 }
             }
         } catch (e: Exception) {
-            LoggerService.addErrorLine("获取输出构件[artifact]值错误：${e.message}")
-            logger.error("获取输出构件[artifact]值错误", e)
+            LoggerService.addErrorLine(
+                MessageUtil.getMessageByLocale(
+                    messageCode = BK_GET_OUTPUT_ARTIFACTVALUE_ERROR,
+                    language = AgentEnv.getLocaleLanguage()
+                ) + "：${e.message}"
+            )
+            logger.error("Get output artifact [artifact] value error", e)
         }
         return oneArtifact
     }
@@ -900,52 +1182,68 @@ open class MarketAtomTask : ITask() {
         return JsonUtil.to(json, AtomResult::class.java)
     }
 
-    private fun checkSha1(file: File, sha1: String) {
-        val fileSha1 = file.inputStream().use { ShaUtils.sha1InputStream(it) }
-        if (fileSha1 != sha1) {
+    /**
+     * 校验文件SHA哈希值，确保文件完整性
+     * 该方法用于验证下载的插件文件是否与预期的SHA值匹配，防止文件被篡改或损坏
+     *
+     * @param file 需要校验的文件对象
+     * @param sha 预期的SHA哈希值字符串
+     * @return Boolean 校验结果，true表示校验通过
+     * @throws TaskExecuteException 当文件SHA值与预期不符时抛出异常
+     *
+     * 算法选择逻辑：
+     * - SHA256：当SHA字符串长度为64字符时使用（SHA256哈希值为64位十六进制字符串）
+     * - SHA1：当SHA字符串长度不为64时使用（SHA1哈希值为40位十六进制字符串）
+     *
+     * 使用场景：
+     * - 插件文件下载后的完整性校验
+     * - 确保从市场下载的插件文件未被篡改
+     * - 防止恶意文件注入和传输过程中的数据损坏
+     */
+    private fun checkSha(file: File, sha: String): Boolean {
+        // 根据SHA字符串长度选择算法：64位为SHA256，其他为SHA1
+        val fileSha = if (sha.length == 64) {
+            // 使用SHA256算法计算文件哈希值
+            file.inputStream().use { ShaUtils.sha256InputStream(it) }
+        } else {
+            // 使用SHA1算法计算文件哈希值
+            file.inputStream().use { ShaUtils.sha1InputStream(it) }
+        }
+        if (fileSha != sha) {
+            // SHA值不匹配，抛出异常并记录错误的SHA值
             throw TaskExecuteException(
-                errorMsg = "Plugin File Sha1 is wrong! wrong sha1: $fileSha1",
+                errorMsg = "Plugin File Sha is wrong! wrong sha: $fileSha",
                 errorType = ErrorType.SYSTEM,
                 errorCode = ErrorCode.SYSTEM_WORKER_LOADING_ERROR
             )
         }
+        return true
     }
 
     private fun downloadAtomExecuteFile(
         projectId: String,
         atomFilePath: String,
-        atomCreateTime: Long,
-        workspace: File,
-        isVmBuildEnv: Boolean
+        atomExecuteFile: File,
+        authFlag: Boolean,
+        queryCacheFlag: Boolean,
+        containerType: String? = null
     ): File {
         try {
-            // 取插件文件名
-            val lastFx = atomFilePath.lastIndexOf("/")
-            val file = if (lastFx > 0) {
-                File(workspace, atomFilePath.substring(lastFx + 1))
-            } else {
-                File(workspace, atomFilePath)
-            }
             atomApi.downloadAtom(
                 projectId = projectId,
                 atomFilePath = atomFilePath,
-                atomCreateTime = atomCreateTime,
-                file = file,
-                isVmBuildEnv = isVmBuildEnv
+                file = atomExecuteFile,
+                authFlag = authFlag,
+                queryCacheFlag = queryCacheFlag,
+                containerType = containerType
             )
-            return file
+            return atomExecuteFile
         } catch (t: Throwable) {
             logger.error("download plugin execute file fail:", t)
-            LoggerService.addErrorLine("download plugin execute file fail: ${t.message}")
-            throw TaskExecuteException(
-                errorMsg = "download plugin execute file fail",
-                errorType = ErrorType.SYSTEM,
-                errorCode = ErrorCode.SYSTEM_WORKER_LOADING_ERROR
-            )
+            LoggerService.addErrorLine("download plugin execute file fail: $t")
+            throw TaskExecuteExceptionDecorator.decorate(t)
         }
     }
-
-    private fun getJavaFile() = File(System.getProperty("java.home"), "/bin/java")
 
     private fun getContainerVariables(
         buildTask: BuildTask,
@@ -979,6 +1277,9 @@ open class MarketAtomTask : ITask() {
         private const val DIR_ENV = "bk_data_dir"
         private const val INPUT_ENV = "bk_data_input"
         private const val OUTPUT_ENV = "bk_data_output"
+        private const val DEFAULT_PUBLIC_HOST_MAX_ATOM_FILE_CACHE_SIZE = 209715200L
+        private const val DEFAULT_THIRD_HOST_MAX_ATOM_FILE_CACHE_SIZE = 2147483648L
         private val logger = LoggerFactory.getLogger(MarketAtomTask::class.java)
+        private val RUN_ATOM_OWN_ERROR_CODES = setOf(800001, 800002, 800003, 800004, 800005, 800006)
     }
 }

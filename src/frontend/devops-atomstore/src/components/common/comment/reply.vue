@@ -1,17 +1,39 @@
 <template>
-    <h3 class="comment-main" :class="{ 'comment-reply': isReply }">
-        <img :src="comment.profileUrl" class="comment-photo">
+    <h3
+        class="comment-main"
+        :class="{ 'comment-reply': isReply }"
+    >
+        <img
+            :src="comment.profileUrl"
+            class="comment-photo"
+        >
         <h5 class="commenter-info">
-            <span>{{comment.commenter}}</span><span>{{comment.commenterDept}}</span>
+            <span>{{ comment.commenter }}</span><span>{{ comment.commenterDept }}</span>
         </h5>
-        <p class="comment-content">{{comment.commentContent}}</p>
+        <p class="comment-content">{{ comment.commentContent }}</p>
         <h5 class="comment-static">
-            <comment-rate :rate="comment.score" :width="11" :height="12" class="commet-rate" v-if="!isReply"></comment-rate>
-            <span>{{comment.updateTime|timeFilter}}</span>
-            <span class="comment-replay" @click="clickReply"> {{ $t('store.回复') }} <span v-if="+comment.replyCount">({{comment.replyCount}})</span>
+            <comment-rate
+                :rate="comment.score"
+                :width="11"
+                :height="12"
+                class="commet-rate"
+                v-if="!isReply"
+            ></comment-rate>
+            <span>{{ comment.updateTime|timeFilter }}</span>
+            <span
+                class="comment-replay"
+                @click="clickReply"
+            > {{ $t('store.回复') }} <span v-if="+comment.replyCount">({{ comment.replyCount }})</span>
             </span>
-            <icon class="comment-praise" :style="{ 'fill': comment.praiseFlag ? '#979BA5' : 'none' }" name="praise" size="14" @click.native="priase" v-if="!isReply" />
-            <span v-if="!isReply">{{comment.praiseCount}}</span>
+            <icon
+                class="comment-praise"
+                :style="{ 'fill': comment.praiseFlag ? '#979BA5' : 'none' }"
+                name="praise"
+                size="14"
+                @click.native="priase"
+                v-if="!isReply"
+            />
+            <span v-if="!isReply">{{ comment.praiseCount }}</span>
         </h5>
     </h3>
 </template>
@@ -44,18 +66,6 @@
 
         data () {
             return {
-                funObj: {
-                    expandReplys: {
-                        atom: (id) => this.requestAtomReplyList(id),
-                        template: (id) => this.requestTemplateReplyList(id),
-                        image: (id) => this.requestImageReplyList(id)
-                    },
-                    priase: {
-                        atom: (id) => this.requestAtomPraiseComment(id),
-                        template: (id) => this.requestTemplatePraiseComment(id),
-                        image: (id) => this.requestImagePraiseComment(id)
-                    }
-                },
                 hadShowMore: false
             }
         },
@@ -80,12 +90,8 @@
             ...mapActions('store', [
                 'setCommentReplay',
                 'setCommentPraise',
-                'requestAtomReplyList',
-                'requestAtomPraiseComment',
-                'requestTemplatePraiseComment',
-                'requestTemplateReplyList',
-                'requestImageReplyList',
-                'requestImagePraiseComment',
+                'requestReplyList',
+                'requestPraiseComment',
                 'clearCommentReply'
             ]),
 
@@ -109,24 +115,31 @@
                 this.$emit('replyComment', toUser)
             },
 
+            // 构建评论请求参数
+            getCommentParams () {
+                const type = this.$route.params.type
+                const id = this.commentData.commentId
+                return {
+                    id,
+                }
+            },
+
             expandReplys () {
                 if (this.isReply) return Promise.resolve()
 
-                const type = this.$route.params.type
-                const id = this.commentData.commentId
+                const data = this.getCommentParams()
 
-                return this.funObj.expandReplys[type](id).then((res) => {
-                    this.setCommentReplay({ id, newList: res, isAdd: false })
+                return this.requestReplyList(data).then((res) => {
+                    this.setCommentReplay({ id: data.id, newList: res, isAdd: false })
                     this.hadShowMore = true
                 }).catch(err => this.$bkMessage({ message: (err.message || err), theme: 'error' }))
             },
 
             priase () {
-                const type = this.$route.params.type
-                const id = this.commentData.commentId
+                const data = this.getCommentParams()
 
-                this.funObj.priase[type](id).then((count) => {
-                    this.setCommentPraise({ id, count })
+                this.requestPraiseComment(data).then((count) => {
+                    this.setCommentPraise({ id: data.id, count })
                 }).catch(err => this.$bkMessage({ message: (err.message || err), theme: 'error' }))
             }
         }

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -17,12 +17,99 @@
  * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
+import { buildEnvMap, jobConst, semverVersionKeySet, VERSION_STATUS_ENUM } from '@/utils/pipelineConst'
+import { buildPipelineSnapshot, isPipelineModified } from '@/utils/pipelineSnapshotUtil'
 import Vue from 'vue'
+import { getAtomModalKey, isCodePullAtom, isNewAtomTemplate, isNormalContainer, isTriggerContainer, isVmContainer } from './atomUtil'
 import { buildNoRules, defaultBuildNo, platformList } from './constants'
-import { getAtomModalKey, isVmContainer, isTriggerContainer, isNormalContainer, isCodePullAtom, isNewAtomTemplate } from './atomUtil'
-import { jobConst, buildEnvMap } from '@/utils/pipelineConst'
+import { VAR_MAX_LENGTH } from '@/store/constants'
+
+function isSkip (status) {
+    return status === 'SKIP'
+}
 
 export default {
+    instanceFromTemplate: state => state.pipelineInfo?.instanceFromTemplate ?? false,
+    isTemplate: state => state.pipelineInfo?.isTemplate ?? false,
+    isCurPipelineLocked: state => {
+        return state.pipelineInfo?.locked ?? false
+    },
+    isCurPipelineYamlLocked: state => {
+        return state.pipelineInfo?.yamlLocked ?? false
+    },
+    // 这个仅在编辑页中判断是否可以进行草稿差异对比以及版本列表操作栏编辑和回滚按钮展示的判断
+    hasDraftPipeline: state => {
+        return state.pipelineInfo?.version !== state.pipelineInfo?.releaseVersion
+    },
+    getDraftBaseVersionName: (state, getters) => {
+        return getters.hasDraftPipeline ? (state.pipelineInfo?.baseVersionName ?? '--') : '--'
+    },
+    pipelineHistoryViewable: state => {
+        return [
+            VERSION_STATUS_ENUM.BRANCH,
+            VERSION_STATUS_ENUM.RELEASED
+        ].includes(state.pipelineInfo?.latestVersionStatus)
+    },
+    isBranchVersion: state => {
+        return state.activePipelineVersion?.status === VERSION_STATUS_ENUM.BRANCH
+    },
+    isReleasePipeline: state => {
+        return state.pipelineInfo?.latestVersionStatus === VERSION_STATUS_ENUM.RELEASED
+    },
+    onlyBranchPipeline: state => {
+        return state.pipelineInfo?.latestVersionStatus === VERSION_STATUS_ENUM.BRANCH
+    },
+    isCommittingPipeline: state => {
+        return state.pipelineInfo?.latestVersionStatus === VERSION_STATUS_ENUM.COMMITTING
+    },
+    isReleaseVersion: state => {
+        return state.activePipelineVersion?.version === state.pipelineInfo?.releaseVersion && state.activePipelineVersion?.status === VERSION_STATUS_ENUM.RELEASED
+    },
+    isOutdatedVersion: state => {
+        return state.activePipelineVersion?.version < state.pipelineInfo?.releaseVersion
+    },
+    isActiveDraftVersion: state => {
+        return state.activePipelineVersion?.isDraft ?? false
+    },
+    pacEnabled: state => {
+        return state.pipelineInfo?.pipelineAsCodeSettings?.enable ?? false
+    },
+    failIfVariableInvalid: state => {
+        console.log(state?.pipelineSetting?.failIfVariableInvalid)
+        return state?.pipelineSetting?.failIfVariableInvalid ?? false
+    },
+    yamlInfo: state => {
+        return state.pipelineInfo?.yamlInfo
+    },
+    getPipelineSubscriptions: state => type => {
+        return state.pipelineSetting?.[`${type}SubscriptionList`] ?? []
+    },
+    curPipelineParams: state => {
+        const firstJob = state.pipeline?.stages?.[0]?.containers?.[0]
+        return firstJob?.params?.filter(param => !semverVersionKeySet.has(param.id)) ?? []
+    },
+    curPipelineBuildNoConfig: state => {
+        const firstJob = state.pipeline?.stages?.[0]?.containers?.[0]
+        const semver = firstJob?.params?.filter(param => semverVersionKeySet.has(param.id))
+        return firstJob?.buildNo
+            ? {
+                ...firstJob.buildNo,
+                semver: semver.reduce((acc, cur) => ({
+                    ...acc,
+                    [cur.id]: cur.defaultValue
+                }), {})
+            }
+            : null
+    },
+    fullPipeline: state => {
+        return {
+            ...state.pipeline,
+            stages: [
+                state.pipeline.stages[0],
+                ...state.pipelineWithoutTrigger.stages
+            ]
+        }
+    },
     getAtomCodeListByCategory: state => category => {
         return state.atomCodeList.filter(atomCode => {
             const atom = state.atomMap[atomCode]
@@ -42,7 +129,7 @@ export default {
         })
         return list
     },
-    
+
     isAtomDisabled: state => ({ os, atom, category }) => {
         if (atom.category === 'TRIGGER') return atom.category !== category
         return (!os && atom.os.length > 0 && category !== 'TRIGGER') || (os && atom.os.length > 0 && !atom.os.includes(os)) || (os && atom.os.length === 0 && !atom.buildLessRunFlag) || false
@@ -105,27 +192,63 @@ export default {
         })
     },
     getEditingElementPos: state => state.editingElementPos,
-    isEditing: state => {
-        return state.pipeline && state.pipeline.editing
+    isEditing: (state, getters, rootState) => {
+        if (!state.originalPipelineSnapshot) {
+            return false
+        }
+        
+        // 显式访问响应式属性，让 Vue 追踪依赖
+        const _ = {
+            pipeline: state.pipeline,
+            pipelineSetting: state.pipelineSetting,
+            pipelineWithoutTrigger: state.pipelineWithoutTrigger,
+            mode: rootState.pipelineMode
+        }
+        
+        // 构建当前快照
+        const currentSnapshot = buildPipelineSnapshot(state, _.mode)
+        
+        // 直接深度对比快照
+        const result = isPipelineModified(currentSnapshot, state.originalPipelineSnapshot)
+        return result
     },
     checkPipelineInvalid: (state, getters) => (stages, pipelineSetting) => {
         try {
             let codeccCount = 0
             let manualTriggerCount = 0
-            let timerTriggerCount = 0
             let remoteTriggerCount = 0
 
             if (pipelineSetting && !pipelineSetting.pipelineName) {
                 throw new Error(window.pipelineVue.$i18n && window.pipelineVue.$i18n.t('settings.emptyPipelineName'))
             }
-           
+
             if (pipelineSetting && pipelineSetting.buildNumRule && !/^[\w-{}() +?.:$"]{1,256}$/.test(pipelineSetting.buildNumRule)) {
                 throw new Error(window.pipelineVue.$i18n && window.pipelineVue.$i18n.t('settings.correctBuildNumber'))
+            }
+
+            const savedArrival = state.concurrencyArrivalPolicy
+            const arrivalPolicy = savedArrival && savedArrival.pipelineId === pipelineSetting?.pipelineId
+                ? savedArrival.policy
+                : null
+            const isGroupLock = ['GROUP_LOCK', 'SINGLE'].includes(pipelineSetting?.runLockType)
+            const subGroup = (pipelineSetting?.concurrencySubGroup || '').trim()
+            if (isGroupLock && (arrivalPolicy === 'CANCEL_BATCH' || arrivalPolicy === 'KEEP_BATCH') && !subGroup) {
+                throw new Error(window.pipelineVue.$i18n && window.pipelineVue.$i18n.t('settings.subGroupRequired'))
             }
 
             if (stages.length > state.pipelineLimit.stageLimit) {
                 throw new Error(window.pipelineVue.$i18n && (window.pipelineVue.$i18n.t('storeMap.stageLimit') + state.pipelineLimit.stageLimit))
             }
+
+            stages.forEach((stage, index) => {
+                if (index !== 0 && stage.checkIn) {
+                    const { notifyType = [], notifyGroup = [], manualTrigger } = stage && stage.checkIn
+                    if (manualTrigger && notifyType.length && notifyType.includes('WEWORK_GROUP') && !notifyGroup.length) {
+                        Vue.set(stage.checkIn, 'isReviewError', true)
+                        throw new Error(window.pipelineVue.$i18n && window.pipelineVue.$i18n.t('storeMap.correctPipeline'))
+                    }
+                }
+            })
 
             if (stages.some(stage => stage.isError)) {
                 throw new Error(window.pipelineVue.$i18n && window.pipelineVue.$i18n.t('storeMap.correctPipeline'))
@@ -135,7 +258,26 @@ export default {
                 throw new Error(window.pipelineVue.$i18n && (window.pipelineVue.$i18n.t('storeMap.jobLimit') + state.pipelineLimit.jobLimit))
             }
 
+            
+
             const allContainers = getters.getAllContainers(stages)
+            if (allContainers.length > 0 && pipelineSetting?.failIfVariableInvalid) {
+                const invalidList = allContainers[0].params.filter(param => typeof param.defaultValue === 'string' && param.defaultValue.length > VAR_MAX_LENGTH)
+                if (invalidList.length) {
+                    invalidList.forEach(item => {
+                        Vue.set(item, 'isInvalid', true)
+                    })
+                    throw new Error(window.pipelineVue.$i18n && window.pipelineVue.$i18n.t('storeMap.paramLengthLimitTips', [invalidList[0].id, invalidList[0].defaultValue.length, VAR_MAX_LENGTH]))
+                }
+                
+            } else if (allContainers.length > 0) {
+                allContainers[0].params.forEach(item => {
+                    if (item.isInvalid) {
+                        Vue.set(item, 'isInvalid', false)
+                    }
+                })
+            }
+
 
             // 当前所有插件element
             const elementsMap = allContainers.reduce(function (prev, cur) {
@@ -165,18 +307,15 @@ export default {
                 atomCode === 'linuxPaasCodeCCScript' && codeccCount++
                 atomCode === 'CodeccCheckAtom' && codeccCount++
                 atomCode === 'manualTrigger' && manualTriggerCount++
-                atomCode === 'timerTrigger' && timerTriggerCount++
                 atomCode === 'remoteTrigger' && remoteTriggerCount++
 
-                return codeccCount > 1 || manualTriggerCount > 1 || timerTriggerCount > 1 || remoteTriggerCount > 1 || ele.isError
+                return codeccCount > 1 || manualTriggerCount > 1 || remoteTriggerCount > 1 || ele.isError
             })
 
             if (codeccCount > 1) {
                 throw new Error(window.pipelineVue.$i18n && window.pipelineVue.$i18n.t('storeMap.oneCodecc'))
             } else if (manualTriggerCount > 1) {
                 throw new Error(window.pipelineVue.$i18n && window.pipelineVue.$i18n.t('storeMap.oneManualTrigger'))
-            } else if (timerTriggerCount > 1) {
-                throw new Error(window.pipelineVue.$i18n && window.pipelineVue.$i18n.t('storeMap.oneTimerTrigger'))
             } else if (remoteTriggerCount > 1) {
                 throw new Error(window.pipelineVue.$i18n && window.pipelineVue.$i18n.t('storeMap.oneRemoteTrigger'))
             } else if (elementValid) {
@@ -188,6 +327,7 @@ export default {
                 message: ''
             }
         } catch (e) {
+            console.trace(e)
             return {
                 message: e.message,
                 inValid: true
@@ -201,13 +341,17 @@ export default {
     },
     getAllElements: state => stages => {
         const allElements = []
-        stages.map(stage => stage.containers.map(container => allElements.splice(0, 0, ...container.elements)))
+        stages.map(stage => stage?.containers?.map(container => allElements.splice(0, 0, ...container.elements)))
         return allElements
     },
     getAllContainers: state => stages => {
-        const allContainers = []
-        stages.map(stage => allContainers.splice(0, 0, ...stage.containers))
-        return allContainers
+        return stages.reduce((acc, stage) => {
+            acc = [
+                ...acc,
+                ...stage.containers
+            ]
+            return acc
+        }, [])
     },
     getStage: state => (stages, stageIndex) => {
         const stage = Array.isArray(stages) ? stages[stageIndex] : null
@@ -227,7 +371,7 @@ export default {
         } catch (_) {
             container = null
         }
-        if (container !== null) {
+        if (container) {
             if (isVmContainer(container['@type']) && !container.buildEnv) {
                 Vue.set(container, 'buildEnv', {})
             }
@@ -258,6 +402,12 @@ export default {
         }
         return container
     },
+    getRealSeqId: state => (stages, stageIndex, containerIndex) => {
+        return stages.slice(0, stageIndex).reduce((acc, stage) => {
+            acc += stage.containers.length
+            return acc
+        }, 0) + containerIndex
+    },
     isDockerBuildResource: state => container => {
         return container && ((container.dispatchType && container.dispatchType.buildType === 'DOCKER') || container.dockerBuildVersion)
     },
@@ -266,6 +416,24 @@ export default {
     },
     isPublicResource: state => container => {
         return container && container.dispatchType && container.dispatchType.buildType === 'ESXi'
+    },
+    isPublicDevCloudContainer: state => container => { // 是否是第三方构建机
+        return container && container.dispatchType && typeof container.dispatchType.buildType === 'string' && container.dispatchType.buildType === 'PUBLIC_DEVCLOUD'
+    },
+    isBcsContainer: state => container => { // 是否是第三方构建机
+        return container && container.dispatchType && typeof container.dispatchType.buildType === 'string' && container.dispatchType.buildType === 'PUBLIC_BCS'
+    },
+    isThirdDockerContainer: state => container => {
+        return container?.dispatchType?.buildType?.indexOf('THIRD_PARTY_') > -1 && container?.dispatchType?.dockerInfo && Object.keys(container?.dispatchType?.dockerInfo).length
+    },
+    checkShowDebugDockerBtn: (state, getters) => (container, routeName, execDetail) => {
+        const isDocker = getters.isDockerBuildResource(container)
+        const isPublicDevCloud = getters.isPublicDevCloudContainer(container)
+        const isBcsContainer = getters.isBcsContainer(container)
+        const isThirdDocker = getters.isThirdDockerContainer(container)
+        const isLatestExecDetail = execDetail && execDetail.buildNum === execDetail.latestBuildNum
+
+        return routeName !== 'templateEdit' && container.baseOS === 'LINUX' && (isDocker || isPublicDevCloud || isBcsContainer || isThirdDocker) && (['pipelinesEdit', 'pipelinesHistory'].includes(routeName) || container.status === 'RUNNING' || (routeName === 'pipelinesDetail' && isLatestExecDetail))
     },
     getElements: state => container => {
         return container && Array.isArray(container.elements)
@@ -277,8 +445,8 @@ export default {
             : []
     },
     getElement: state => (container, index) => {
-        const element = container && Array.isArray(container.elements) ? container.elements[index] : null
-        if (element !== null) {
+        const element = Array.isArray(container?.elements) ? container.elements[index] : null
+        if (element) {
             typeof element.isError === 'undefined' && Vue.set(element, 'isError', false)
         }
         return element
@@ -290,12 +458,55 @@ export default {
         }
     }),
     isVmContainer: state => container => isVmContainer(container['@type']),
-    isTriggerContainer: state => container => isTriggerContainer(container['@type']),
+    isTriggerContainer: state => container => isTriggerContainer(container?.['@type']),
     isCodePullAtom: state => atom => isCodePullAtom(atom['@type']),
     isNormalContainer: state => container => isNormalContainer(container['@type']),
     defaultBuildNo: state => defaultBuildNo,
     getPlatformList: state => platformList,
     getAtomModalKey: state => getAtomModalKey,
     isNewAtomTemplate: state => isNewAtomTemplate,
-    atomVersionChangedKeys: state => state.atomVersionChangedKeys
+    atomVersionChangedKeys: state => state.atomVersionChangedKeys,
+    getExecDetail: state => {
+        if (!state.execDetail) return null
+        if (!state.hideSkipExecTask) {
+            return state.execDetail
+        }
+
+        const stages = state.execDetail.model?.stages?.filter(stage => !isSkip(stage.status)).map(stage => {
+            const containers = stage.containers.filter((container) => !isSkip(container.status)).map(container => {
+                const elements = container.elements.filter(
+                    (element) => !isSkip(element.status)
+                )
+                if (container.matrixGroupFlag && Array.isArray(container.groupContainers)) {
+                    return {
+                        ...container,
+                        elements,
+                        groupContainers: container.groupContainers.filter(groupContainer => !isSkip(groupContainer.status)).map(groupContainer => {
+                            const subElements = groupContainer.elements.filter(
+                                (element, index) => !isSkip(element.status ?? elements[index]?.status)
+                            )
+                            return {
+                                ...groupContainer,
+                                elements: subElements
+                            }
+                        })
+                    }
+                }
+                return {
+                    ...container,
+                    elements
+                }
+            })
+            return {
+                ...stage,
+                containers
+            }
+        })
+        return Object.assign({}, state.execDetail, {
+            model: {
+                ...state.execDetail.model,
+                stages
+            }
+        })
+    }
 }

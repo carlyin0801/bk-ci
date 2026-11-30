@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,13 +27,13 @@
 
 package com.tencent.devops.plugin.worker.task.archive
 
+import com.tencent.bkrepo.repository.pojo.token.TokenType
 import com.tencent.devops.artifactory.pojo.enums.FileTypeEnum
 import com.tencent.devops.common.api.exception.ParamBlankException
 import com.tencent.devops.common.api.exception.TaskExecuteException
 import com.tencent.devops.common.api.pojo.ErrorCode
 import com.tencent.devops.common.api.pojo.ErrorType
 import com.tencent.devops.common.archive.element.BuildArchiveGetElement
-import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.process.pojo.BuildHistory
 import com.tencent.devops.process.pojo.BuildTask
 import com.tencent.devops.process.pojo.BuildVariables
@@ -41,10 +41,8 @@ import com.tencent.devops.process.utils.PIPELINE_START_USER_ID
 import com.tencent.devops.worker.common.api.ApiFactory
 import com.tencent.devops.worker.common.api.ArtifactApiFactory
 import com.tencent.devops.worker.common.api.archive.ArchiveSDKApi
-import com.tencent.devops.worker.common.api.archive.pojo.TokenType
 import com.tencent.devops.worker.common.api.process.BuildSDKApi
 import com.tencent.devops.worker.common.logger.LoggerService
-import com.tencent.devops.worker.common.service.RepoServiceFactory
 import com.tencent.devops.worker.common.task.ITask
 import com.tencent.devops.worker.common.task.TaskClassType
 import com.tencent.devops.worker.common.utils.TaskUtil
@@ -68,7 +66,11 @@ class BuildArchiveGetTask : ITask() {
         val taskParams = buildTask.params ?: mapOf()
         val pipelineId = taskParams["pipelineId"] ?: throw ParamBlankException("pipelineId is null")
         val buildNo = if (taskParams["buildNo"].isNullOrBlank()) "-1" else taskParams["buildNo"]!!
-        val buildId = getBuildId(pipelineId, buildVariables, buildNo).id
+        val buildId = if (pipelineId == buildVariables.pipelineId && buildNo == "-1") {
+            buildVariables.buildId
+        } else {
+            getBuildId(pipelineId, buildVariables, buildNo).id
+        }
         val destPath = File(workspace, taskParams["destPath"] ?: ".")
         val srcPaths = taskParams["srcPaths"] ?: throw ParamBlankException("srcPaths can not be null")
         val notFoundContinue = taskParams["notFoundContinue"] ?: "false"
@@ -104,7 +106,7 @@ class BuildArchiveGetTask : ITask() {
         count = files.size
         LoggerService.addNormalLine("total $count file(s) found")
         files.forEachIndexed { index, (fileUrl, file) ->
-            val token = RepoServiceFactory.getInstance().getRepoToken(
+            val token = archiveGetResourceApi.getRepoToken(
                 userId = buildVariables.variables[PIPELINE_START_USER_ID] ?: "",
                 projectId = buildVariables.projectId,
                 repoName = "pipeline",
@@ -136,7 +138,7 @@ class BuildArchiveGetTask : ITask() {
             projectId = buildVariables.projectId,
             pipelineId = pipelineId,
             buildNum = buildNo,
-            channelCode = ChannelCode.BS
+            buildId = buildVariables.buildId
         ).data ?: throw TaskExecuteException(
             errorCode = ErrorCode.USER_RESOURCE_NOT_FOUND,
             errorType = ErrorType.USER,

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -26,16 +26,26 @@
  */
 package com.tencent.devops.notify.model
 
+import com.tencent.devops.common.event.annotation.Event
+import com.tencent.devops.notify.constant.NotifyMQ.NOTIFY_WEWORK
 import com.tencent.devops.notify.pojo.WechatNotifyMessage
+import com.tencent.devops.notify.pojo.wework.WeworkTemplateCard
 
 @Suppress("ALL")
+@Event(NOTIFY_WEWORK)
 class WeworkNotifyMessageWithOperation : WechatNotifyMessage() {
     var id: String? = null
     var retryCount: Int = 0
     var lastError: String? = null
+    /** 兼容单卡发送；审核新链路请用 receiverTemplateCards */
+    var templateCard: WeworkTemplateCard? = null
+    /** 按接收人拆分的审核卡片。非空时每人独立发送，失败只给该人降级文本 */
+    var receiverTemplateCards: Map<String, WeworkTemplateCard>? = null
 
     override fun toString(): String {
-        return String.format("id(%s), retryCount(%s), message(%s) ",
-            id, retryCount, super.toString())
+        return String.format(
+            "id(%s), retryCount(%s), hasCard(%s), receiverCards(%s), message(%s) ",
+            id, retryCount, templateCard != null, receiverTemplateCards?.size ?: 0, super.toString()
+        )
     }
 }

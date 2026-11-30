@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,6 +28,7 @@
 package com.tencent.devops.process.engine.control
 
 import com.tencent.devops.common.api.util.Watcher
+import com.tencent.devops.common.event.dispatcher.SampleEventDispatcher
 import com.tencent.devops.common.event.dispatcher.pipeline.PipelineEventDispatcher
 import com.tencent.devops.common.event.enums.ActionType
 import com.tencent.devops.common.log.utils.BuildLogPrinter
@@ -36,10 +37,17 @@ import com.tencent.devops.common.pipeline.container.Container
 import com.tencent.devops.common.pipeline.container.NormalContainer
 import com.tencent.devops.common.pipeline.container.Stage
 import com.tencent.devops.common.pipeline.container.VMBuildContainer
+import com.tencent.devops.common.pipeline.enums.BuildEndType
 import com.tencent.devops.common.pipeline.enums.BuildStatus
+import com.tencent.devops.common.pipeline.pojo.BuildEndInfo
+import com.tencent.devops.common.pipeline.pojo.EndPosition
+import com.tencent.devops.common.pipeline.pojo.DependOnJobInfo
 import com.tencent.devops.common.pipeline.utils.BuildStatusSwitcher
 import com.tencent.devops.common.redis.RedisOperation
+import com.tencent.devops.common.service.prometheus.BkTimed
 import com.tencent.devops.common.service.utils.LogUtils
+import com.tencent.devops.process.constant.ProcessMessageCode
+import com.tencent.devops.process.engine.common.BS_CANCEL_BUILD_SOURCE
 import com.tencent.devops.process.engine.common.Timeout
 import com.tencent.devops.process.engine.common.VMUtils
 import com.tencent.devops.process.engine.control.lock.BuildIdLock
@@ -48,20 +56,21 @@ import com.tencent.devops.process.engine.pojo.PipelineBuildStage
 import com.tencent.devops.process.engine.pojo.event.PipelineBuildCancelEvent
 import com.tencent.devops.process.engine.pojo.event.PipelineBuildFinishEvent
 import com.tencent.devops.process.engine.pojo.event.PipelineBuildStageEvent
-import com.tencent.devops.process.engine.service.PipelineBuildDetailService
 import com.tencent.devops.process.engine.service.PipelineContainerService
 import com.tencent.devops.process.engine.service.PipelineRuntimeService
 import com.tencent.devops.process.engine.service.PipelineStageService
-import com.tencent.devops.process.engine.service.detail.ContainerBuildDetailService
 import com.tencent.devops.process.engine.service.measure.MeasureService
+import com.tencent.devops.process.engine.service.record.ContainerBuildRecordService
+import com.tencent.devops.process.engine.service.record.PipelineBuildRecordService
 import com.tencent.devops.process.engine.utils.BuildUtils
 import com.tencent.devops.process.pojo.mq.PipelineAgentShutdownEvent
-import com.tencent.devops.process.pojo.mq.PipelineBuildLessShutdownDispatchEvent
+import com.tencent.devops.process.pojo.mq.PipelineBuildLessShutdownEvent
 import com.tencent.devops.process.service.BuildVariableService
+import com.tencent.devops.process.util.TaskUtils
+import java.time.LocalDateTime
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
-import java.time.LocalDateTime
 
 @Suppress("LongParameterList", "ComplexCondition", "TooManyFunctions")
 @Service
@@ -69,11 +78,12 @@ class BuildCancelControl @Autowired constructor(
     private val mutexControl: MutexControl,
     private val redisOperation: RedisOperation,
     private val pipelineMQEventDispatcher: PipelineEventDispatcher,
+    private val routeEventDispatcher: SampleEventDispatcher,
     private val pipelineRuntimeService: PipelineRuntimeService,
     private val pipelineContainerService: PipelineContainerService,
     private val pipelineStageService: PipelineStageService,
-    private val pipelineBuildDetailService: PipelineBuildDetailService,
-    private val containerBuildDetailService: ContainerBuildDetailService,
+    private val pipelineBuildRecordService: PipelineBuildRecordService,
+    private val containerBuildRecordService: ContainerBuildRecordService,
     private val buildVariableService: BuildVariableService,
     private val buildLogPrinter: BuildLogPrinter,
     @Autowired(required = false)
@@ -85,6 +95,7 @@ class BuildCancelControl @Autowired constructor(
         private val LOG = LoggerFactory.getLogger(BuildCancelControl::class.java)
     }
 
+    @BkTimed
     fun handle(event: PipelineBuildCancelEvent) {
         val watcher = Watcher(id = "ENGINE|BuildCancel|${event.traceId}|${event.buildId}|${event.status}")
         val redisLock = BuildIdLock(redisOperation = redisOperation, buildId = event.buildId)
@@ -110,22 +121,60 @@ class BuildCancelControl @Autowired constructor(
             LOG.info("[$$buildId|${event.source}|REPEAT_CANCEL_EVENT|${event.status}| abandon!")
             return false
         }
+        // 执行次数不匹配的时间直接丢弃，防止异步延迟
+        if (event.executeCount?.let { buildInfo.executeCount != it } == true) {
+            LOG.info("[$$buildId|${event.source}|EXECUTE_COUNT_NOT_MATCH|${event.status}| abandon!")
+            return false
+        }
 
-        val model = pipelineBuildDetailService.getBuildModel(projectId = event.projectId, buildId = buildId)
+        val model = pipelineBuildRecordService.getRecordModel(
+            projectId = event.projectId,
+            pipelineId = event.pipelineId,
+            version = buildInfo.version,
+            buildId = buildId,
+            executeCount = buildInfo.executeCount,
+            debug = buildInfo.debug
+        )
         return if (model != null) {
             LOG.info("ENGINE|${event.buildId}|${event.source}|CANCEL|status=${event.status}")
             if (event.actionType != ActionType.TERMINATE) {
                 // 往redis中设置取消构建标识以防止重复提交
                 setBuildCancelActionRedisFlag(buildId)
             }
-            cancelAllPendingTask(event = event, model = model)
-            // 修改detail model
-            pipelineBuildDetailService.buildCancel(
-                projectId = event.projectId,
-                buildId = event.buildId,
-                buildStatus = event.status,
-                cancelUser = event.userId
-            )
+            val endPositions = cancelAllPendingTask(event = event, model = model)
+            event.buildEndInfo?.let { info ->
+                if (endPositions.isNotEmpty()) {
+                    info.withPositions(endPositions)
+                    refineUserCancelReason(info, endPositions.size)
+                }
+            }
+
+            if (event.actionType == ActionType.TERMINATE) {
+                pipelineBuildRecordService.buildCancel(
+                    projectId = event.projectId,
+                    pipelineId = event.pipelineId,
+                    buildId = event.buildId,
+                    buildStatus = event.status,
+                    // 与 cancelBuild 的取消人口径保持一致：系统取消时事件里的 userId 是启动人，
+                    // 不能覆盖成取消人，否则取消入口刚落的 System 占位又被改回真人。
+                    cancelUser = BuildEndInfo.inheritedCancelOperator(event.buildEndInfo, event.userId)
+                        ?: BuildEndInfo.SYSTEM_CANCEL_USER,
+                    executeCount = buildInfo.executeCount ?: 1,
+                    buildEndInfo = event.buildEndInfo
+                )
+                sendBuildFinishEvent(event)
+                return true
+            }
+
+            event.buildEndInfo?.let { info ->
+                pipelineBuildRecordService.saveBuildEndInfo(
+                    projectId = event.projectId,
+                    pipelineId = event.pipelineId,
+                    buildId = event.buildId,
+                    executeCount = buildInfo.executeCount ?: 1,
+                    buildEndInfo = info
+                )
+            }
 
             // 排队的则不再获取Pending Stage，防止Final Stage被执行
             val pendingStage: PipelineBuildStage? =
@@ -134,10 +183,20 @@ class BuildCancelControl @Autowired constructor(
                 } else {
                     pipelineStageService.getPendingStage(event.projectId, buildId)
                 }
-
             if (pendingStage != null) {
+                pipelineStageService.cancelQualityCheck(
+                    userId = event.userId,
+                    buildInfo = buildInfo,
+                    buildStage = pendingStage,
+                    timeout = false
+                )
                 if (pendingStage.status.isPause()) { // 处于审核暂停的Stage需要走取消Stage逻辑
-                    pipelineStageService.cancelStageBySystem(event.userId, pendingStage, timeout = false)
+                    pipelineStageService.cancelStageBySystem(
+                        userId = event.userId,
+                        buildInfo = buildInfo,
+                        buildStage = pendingStage,
+                        timeout = false
+                    )
                 } else {
                     pendingStage.dispatchEvent(event)
                 }
@@ -167,7 +226,7 @@ class BuildCancelControl @Autowired constructor(
     private fun sendBuildFinishEvent(event: PipelineBuildCancelEvent) {
         pipelineMQEventDispatcher.dispatch(
             PipelineBuildFinishEvent(
-                source = "cancel_build",
+                source = BS_CANCEL_BUILD_SOURCE,
                 projectId = event.projectId,
                 pipelineId = event.pipelineId,
                 userId = event.userId,
@@ -181,7 +240,7 @@ class BuildCancelControl @Autowired constructor(
         // #3138 buildCancel支持finallyStage
         pipelineMQEventDispatcher.dispatch(
             PipelineBuildStageEvent(
-                source = "cancel_build",
+                source = BS_CANCEL_BUILD_SOURCE,
                 projectId = projectId,
                 pipelineId = pipelineId,
                 userId = event.userId,
@@ -192,15 +251,58 @@ class BuildCancelControl @Autowired constructor(
         )
     }
 
+    /**
+     * 用户手动取消的文案需带出被终止的在途位置数，而位置要等到实际终止后才收集完成，
+     * 因此在此处补齐；强制终止、重启等其他用户取消场景有各自的文案，不做替换。
+     */
+    private fun refineUserCancelReason(buildEndInfo: BuildEndInfo, positionCount: Int) {
+        if (buildEndInfo.endType != BuildEndType.CANCEL_USER) return
+        if (buildEndInfo.reasonCode != ProcessMessageCode.BK_BUILD_CANCEL_USER_MANUAL) return
+        buildEndInfo.withReason(
+            reasonCode = ProcessMessageCode.BK_BUILD_CANCEL_USER_IN_FLIGHT_STOPPED,
+            reasonParams = listOf(positionCount.toString())
+        )
+    }
+
+    /**
+     * 取消位置收集的上下文，将Stage级和构建级公共参数封装为一个对象，避免方法参数过多
+     */
+    private data class EndPositionContext(
+        val projectId: String,
+        val pipelineId: String,
+        val buildId: String,
+        val executeCount: Int,
+        val stageIndex: Int,
+        val stageName: String,
+        val stageId: String,
+        val containerInfoMap: Map<String, ContainerBriefInfo>
+    )
+
+    private data class ContainerBriefInfo(
+        val name: String,
+        val matrixGroupFlag: Boolean?
+    )
+
     @Suppress("ALL")
-    private fun cancelAllPendingTask(event: PipelineBuildCancelEvent, model: Model) {
+    private fun cancelAllPendingTask(
+        event: PipelineBuildCancelEvent,
+        model: Model
+    ): List<EndPosition> {
         val projectId = event.projectId
+        val pipelineId = event.pipelineId
         val buildId = event.buildId
-        val variables: Map<String, String> by lazy { buildVariableService.getAllVariable(projectId, buildId) }
-        val executeCount: Int by lazy { buildVariableService.getBuildExecuteCount(projectId, buildId) }
+        val endPositions = mutableListOf<EndPosition>()
+        val variables: Map<String, String> by lazy {
+            buildVariableService.getAllVariable(
+                projectId,
+                pipelineId,
+                buildId
+            )
+        }
+        val executeCount: Int by lazy { buildVariableService.getBuildExecuteCount(projectId, pipelineId, buildId) }
         val stages = model.stages
         stages.forEachIndexed nextStage@{ index, stage ->
-            if (stage.status == null || index == 0) { // Trigger 和 未启动的忽略
+            if (stage.status.isNullOrBlank() || index == 0) { // Trigger 和 未启动的忽略
                 return@nextStage
             }
 
@@ -216,22 +318,38 @@ class BuildCancelControl @Autowired constructor(
                 }
             }
 
+            val ctx = EndPositionContext(
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildId = buildId,
+                executeCount = executeCount,
+                stageIndex = index,
+                stageName = stage.name ?: "",
+                stageId = stage.id ?: "",
+                containerInfoMap = buildContainerInfoMap(stage)
+            )
+            var containerSeq = 0
             stage.containers.forEach nextC@{ container ->
-                if (container.status == null) { // 未启动的忽略
+                containerSeq++
+                if (container.status.isNullOrBlank() || BuildStatus.parse(container.status).isFinish()) {
                     return@nextC
                 }
-                val stageId = stage.id ?: ""
+                collectEndPositions(endPositions, ctx, container, containerSeq)
                 cancelContainerPendingTask(
-                    stageId = stageId,
+                    stageId = ctx.stageId,
                     event = event,
                     variables = variables,
                     container = container,
                     executeCount = executeCount
                 )
-                container.fetchGroupContainers()?.forEach { c ->
+                container.fetchGroupContainers()?.forEach matrix@{ c ->
+                    if (c.status.isNullOrBlank() || BuildStatus.parse(c.status).isFinish()) {
+                        return@matrix
+                    }
+                    collectEndPositions(endPositions, ctx, c, containerSeq, matrixFlag = true)
                     cancelContainerPendingTask(
                         event = event,
-                        stageId = stageId,
+                        stageId = ctx.stageId,
                         variables = variables,
                         container = c,
                         executeCount = executeCount
@@ -239,6 +357,66 @@ class BuildCancelControl @Autowired constructor(
                 }
             }
         }
+        return endPositions
+    }
+
+    private fun buildContainerInfoMap(stage: Stage): Map<String, ContainerBriefInfo> {
+        val map = mutableMapOf<String, ContainerBriefInfo>()
+        stage.containers.forEach { c ->
+            val info = ContainerBriefInfo(name = c.name, matrixGroupFlag = c.matrixGroupFlag)
+            c.id?.let { map[it] = info }
+            c.containerId?.let { map[it] = info }
+            c.jobId?.let { map[it] = info }
+        }
+        return map
+    }
+
+    private fun collectEndPositions(
+        endPositions: MutableList<EndPosition>,
+        ctx: EndPositionContext,
+        container: Container,
+        containerSeq: Int,
+        matrixFlag: Boolean = false
+    ) {
+        val dependOnJobs = if (BuildStatus.parse(container.status) != BuildStatus.RUNNING) {
+            resolveDependOnJobs(container, ctx)
+        } else null
+        endPositions.addAll(
+            EndPositionUtils.collectContainerEndPositions(
+                stagePosition = StagePosition(ctx.stageIndex, ctx.stageName, ctx.stageId),
+                container = container,
+                containerSeq = containerSeq,
+                matrixFlag = matrixFlag,
+                dependOnJobs = dependOnJobs
+            )
+        )
+    }
+
+    private fun resolveDependOnJobs(
+        container: Container,
+        ctx: EndPositionContext
+    ): List<DependOnJobInfo>? {
+        val jobControlOption = when (container) {
+            is VMBuildContainer -> container.jobControlOption
+            is NormalContainer -> container.jobControlOption
+            else -> null
+        } ?: return null
+        val depMap = jobControlOption.dependOnContainerId2JobIds
+        if (depMap.isNullOrEmpty()) return null
+        val infos = depMap.mapNotNull { (depContainerId, _) ->
+            val depInfo = ctx.containerInfoMap[depContainerId] ?: return@mapNotNull null
+            DependOnJobInfo(
+                jobName = depInfo.name,
+                projectId = ctx.projectId,
+                pipelineId = ctx.pipelineId,
+                buildId = ctx.buildId,
+                executeCount = ctx.executeCount,
+                stageId = ctx.stageId,
+                containerId = depContainerId,
+                matrixFlag = depInfo.matrixGroupFlag?.takeIf { it }
+            )
+        }
+        return infos.ifEmpty { null }
     }
 
     private fun cancelContainerPendingTask(
@@ -249,29 +427,32 @@ class BuildCancelControl @Autowired constructor(
         executeCount: Int
     ) {
         val projectId = event.projectId
+        val pipelineId = event.pipelineId
         val buildId = event.buildId
-        val containerId = container.id ?: ""
-        val pipelineContainer = pipelineContainerService.getContainer(
-            projectId = projectId,
-            buildId = event.buildId,
-            stageId = stageId,
-            containerId = containerId
-        ) ?: run {
-            LOG.warn("ENGINE|$buildId|${event.source}|$stageId|j($containerId)|bad container")
-            return
-        }
+        val containerId = container.id ?: return
         val containerIdLock = ContainerIdLock(redisOperation, buildId, containerId)
         try {
             containerIdLock.lock()
+            val pipelineContainer = pipelineContainerService.getContainer(
+                projectId = projectId,
+                buildId = event.buildId,
+                stageId = stageId,
+                containerId = containerId
+            ) ?: run {
+                LOG.warn("ENGINE|$buildId|${event.source}|$stageId|j($containerId)|bad container")
+                return
+            }
             // 调整Container状态位
             val containerBuildStatus = BuildStatus.parse(container.status)
             // 取消构建,如果actionType不为TERMINATE那么当前运行的stage及当前stage下的job不能马上置为取消状态
-            if (
-                event.actionType == ActionType.TERMINATE ||
-                (!containerBuildStatus.isFinish() && containerBuildStatus != BuildStatus.RUNNING) ||
-                containerBuildStatus == BuildStatus.PREPARE_ENV ||
-                dependOnControl.dependOnJobStatus(pipelineContainer) != BuildStatus.SUCCEED
+            if (event.actionType == ActionType.TERMINATE ||
+                containerBuildStatus != BuildStatus.RUNNING || // 运行中的返回Stage流程进行闭环处理
+                dependOnControl.dependOnJobStatus(pipelineContainer) != BuildStatus.SUCCEED // 非运行中的判断是否有依赖
             ) {
+                // 删除redis中取消构建操作标识
+                redisOperation.delete(BuildUtils.getCancelActionBuildKey(buildId))
+                redisOperation.delete(TaskUtils.getCancelTaskIdRedisKey(buildId, containerId, false))
+                // 更新job状态
                 val switchedStatus = BuildStatusSwitcher.jobStatusMaker.cancel(containerBuildStatus)
                 pipelineContainerService.updateContainerStatus(
                     projectId = projectId,
@@ -282,16 +463,18 @@ class BuildCancelControl @Autowired constructor(
                     endTime = LocalDateTime.now(),
                     buildStatus = switchedStatus
                 )
-                containerBuildDetailService.updateContainerStatus(
+                containerBuildRecordService.updateContainerStatus(
                     projectId = projectId,
+                    pipelineId = pipelineId,
                     buildId = buildId,
                     containerId = containerId,
                     buildStatus = switchedStatus,
-                    executeCount = executeCount
+                    executeCount = executeCount,
+                    operation = "cancelContainerPendingTask#${container.containerId}"
                 )
                 // 释放互斥锁
                 unlockMutexGroup(
-                    variables = variables, container = container,
+                    variables = variables, container = container, pipelineId = event.pipelineId,
                     buildId = event.buildId, projectId = event.projectId, stageId = stageId
                 )
                 // 构建机关机
@@ -304,14 +487,17 @@ class BuildCancelControl @Autowired constructor(
                     buildId = buildId,
                     message = "[$executeCount]|Job#${container.id} was cancel by ${event.userId}",
                     tag = VMUtils.genStartVMTaskId(container.id!!),
-                    jobId = container.containerHashId,
-                    executeCount = executeCount
+                    containerHashId = container.containerHashId,
+                    executeCount = executeCount,
+                    jobId = container.jobId,
+                    stepId = VMUtils.genStartVMTaskId(container.id!!)
                 )
                 buildLogPrinter.stopLog(
                     buildId = buildId,
                     tag = VMUtils.genStartVMTaskId(container.id!!),
-                    jobId = container.containerHashId,
-                    executeCount = executeCount
+                    containerHashId = container.containerHashId,
+                    executeCount = executeCount,
+                    jobId = container.jobId
                 )
             }
         } finally {
@@ -335,8 +521,8 @@ class BuildCancelControl @Autowired constructor(
     }
 
     private fun NormalContainer.shutdown(event: PipelineBuildCancelEvent, executeCount: Int) {
-        pipelineMQEventDispatcher.dispatch(
-            PipelineBuildLessShutdownDispatchEvent(
+        routeEventDispatcher.dispatch(
+            PipelineBuildLessShutdownEvent(
                 source = "BuildCancelControl",
                 projectId = event.projectId,
                 pipelineId = event.pipelineId,
@@ -350,7 +536,7 @@ class BuildCancelControl @Autowired constructor(
     }
 
     private fun VMBuildContainer.shutdown(event: PipelineBuildCancelEvent, executeCount: Int) {
-        pipelineMQEventDispatcher.dispatch(
+        routeEventDispatcher.dispatch(
             PipelineAgentShutdownEvent(
                 source = "BuildCancelControl",
                 projectId = event.projectId,
@@ -360,7 +546,10 @@ class BuildCancelControl @Autowired constructor(
                 buildResult = false, // #5046 取消不是成功
                 vmSeqId = id,
                 routeKeySuffix = dispatchType?.routeKeySuffix?.routeKeySuffix,
-                executeCount = executeCount
+                executeCount = executeCount,
+                dispatchType = dispatchType!!,
+                jobId = jobId,
+                containerHashId = containerHashId
             )
         )
     }
@@ -368,6 +557,7 @@ class BuildCancelControl @Autowired constructor(
     private fun unlockMutexGroup(
         container: Container,
         buildId: String,
+        pipelineId: String,
         projectId: String,
         stageId: String,
         variables: Map<String, String>
@@ -382,6 +572,7 @@ class BuildCancelControl @Autowired constructor(
         if (mutexGroup?.enable == true && !mutexGroup.mutexGroupName.isNullOrBlank()) {
             mutexControl.releaseContainerMutex(
                 projectId = projectId,
+                pipelineId = pipelineId,
                 buildId = buildId,
                 stageId = stageId,
                 containerId = container.id!!,

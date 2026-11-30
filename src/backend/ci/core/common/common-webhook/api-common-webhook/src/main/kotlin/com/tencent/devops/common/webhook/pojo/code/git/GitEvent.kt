@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -63,6 +63,23 @@ data class GitCommit(
     val modified: List<String>?,
     val added: List<String>?,
     val removed: List<String>?
+)
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class GitDiffFile(
+    @JsonProperty("new_path")
+    val newPath: String,
+    @JsonProperty("old_path")
+    val oldPath: String,
+    @JsonProperty("a_mode")
+    val aMode: Long,
+    @JsonProperty("b_mode")
+    val bMode: Long,
+    @JsonProperty("new_file")
+    val newFile: Boolean,
+    @JsonProperty("renamed_file")
+    val renamedFile: Boolean,
+    @JsonProperty("deleted_file")
+    val deletedFile: Boolean
 )
 
 @JsonIgnoreProperties(ignoreUnknown = true)

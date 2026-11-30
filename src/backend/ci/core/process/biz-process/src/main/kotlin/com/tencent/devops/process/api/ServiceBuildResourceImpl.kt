@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,50 +27,119 @@
 
 package com.tencent.devops.process.api
 
+import com.tencent.bk.audit.annotations.AuditEntry
+import com.tencent.devops.common.api.constant.CommonMessageCode
+import com.tencent.devops.common.api.exception.ErrorCodeException
 import com.tencent.devops.common.api.exception.ParamBlankException
 import com.tencent.devops.common.api.pojo.BuildHistoryPage
 import com.tencent.devops.common.api.pojo.ErrorType
+import com.tencent.devops.common.api.pojo.Page
 import com.tencent.devops.common.api.pojo.Result
 import com.tencent.devops.common.api.pojo.SimpleResult
+import com.tencent.devops.common.api.util.PageUtil
+import com.tencent.devops.common.auth.api.ActionId
+import com.tencent.devops.common.auth.api.AuthPermission
+import com.tencent.devops.common.auth.api.AuthProjectApi
+import com.tencent.devops.common.auth.code.PipelineAuthServiceCode
+import com.tencent.devops.common.pipeline.enums.BuildRecordTimeStamp
 import com.tencent.devops.common.pipeline.enums.BuildStatus
 import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.common.pipeline.enums.StartType
+import com.tencent.devops.common.pipeline.pojo.BuildFormProperty
+import com.tencent.devops.common.pipeline.pojo.BuildFormValue
+import com.tencent.devops.common.pipeline.pojo.PipelineBuildQuery
 import com.tencent.devops.common.pipeline.pojo.StageReviewRequest
+import com.tencent.devops.common.pipeline.pojo.time.BuildTimestampType
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.process.api.service.ServiceBuildResource
-import com.tencent.devops.process.engine.service.PipelineBuildDetailService
+import com.tencent.devops.process.constant.ProcessMessageCode
+import com.tencent.devops.process.engine.pojo.BuildInfo
+import com.tencent.devops.process.engine.pojo.builds.BuildHistoryQueryParam
+import com.tencent.devops.process.engine.service.MutexGroupQueryService
+import com.tencent.devops.process.engine.service.PipelineRuntimeService
+import com.tencent.devops.process.engine.service.record.ContainerBuildRecordService
+import com.tencent.devops.process.engine.service.record.PipelineBuildRecordService
 import com.tencent.devops.process.engine.service.vmbuild.EngineVMBuildService
+import com.tencent.devops.process.pojo.BatchFetchBuildRecordData
+import com.tencent.devops.process.pojo.BatchFetchContainerRecordData
+import com.tencent.devops.process.pojo.BatchFetchContainerRecordResp
+import com.tencent.devops.process.pojo.BatchFetchRecordResp
 import com.tencent.devops.process.pojo.BuildBasicInfo
 import com.tencent.devops.process.pojo.BuildHistory
+import com.tencent.devops.process.pojo.BuildHistoryRemark
 import com.tencent.devops.process.pojo.BuildHistoryVariables
 import com.tencent.devops.process.pojo.BuildHistoryWithVars
 import com.tencent.devops.process.pojo.BuildId
 import com.tencent.devops.process.pojo.BuildManualStartupInfo
 import com.tencent.devops.process.pojo.BuildTaskPauseInfo
+import com.tencent.devops.process.pojo.LightBuildHistory
+import com.tencent.devops.process.pojo.MutexGroupTaskInfo
 import com.tencent.devops.process.pojo.ReviewParam
 import com.tencent.devops.process.pojo.StageQualityRequest
 import com.tencent.devops.process.pojo.VmInfo
+import com.tencent.devops.process.pojo.pipeline.BuildDetailSimple
 import com.tencent.devops.process.pojo.pipeline.ModelDetail
+import com.tencent.devops.process.pojo.pipeline.ModelRecord
 import com.tencent.devops.process.pojo.pipeline.PipelineLatestBuild
+import com.tencent.devops.process.pojo.pipeline.SubPipelineBuildLocateResult
+import com.tencent.devops.process.pojo.task.PipelineFailTaskDetail
 import com.tencent.devops.process.service.builds.PipelineBuildFacadeService
+import com.tencent.devops.process.service.builds.PipelineBuildMaintainFacadeService
 import com.tencent.devops.process.service.builds.PipelinePauseBuildFacadeService
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 
 @Suppress("ALL")
 @RestResource
 class ServiceBuildResourceImpl @Autowired constructor(
+    private val pipelineBuildMaintainFacadeService: PipelineBuildMaintainFacadeService,
     private val pipelineBuildFacadeService: PipelineBuildFacadeService,
     private val engineVMBuildService: EngineVMBuildService,
-    private val pipelineBuildDetailService: PipelineBuildDetailService,
-    private val pipelinePauseBuildFacadeService: PipelinePauseBuildFacadeService
+    private val pipelinePauseBuildFacadeService: PipelinePauseBuildFacadeService,
+    private val pipelineRuntimeService: PipelineRuntimeService,
+    private val containerBuildRecordService: ContainerBuildRecordService,
+    private val mutexGroupQueryService: MutexGroupQueryService,
+    private val authProjectApi: AuthProjectApi,
+    private val pipelineAuthServiceCode: PipelineAuthServiceCode,
+    private val pipelineBuildRecordService: PipelineBuildRecordService
 ) : ServiceBuildResource {
+
+    companion object {
+        private val logger = LoggerFactory.getLogger(ServiceBuildResourceImpl::class.java)
+        private const val MAX_BATCH_GET_BUILD_STATUS_ID_SIZE = 100
+    }
+
     override fun getPipelineIdFromBuildId(projectId: String, buildId: String): Result<String> {
         if (buildId.isBlank()) {
+            throw ParamBlankException("Invalid buildId, it must not empty.")
+        }
+        return Result(
+            pipelineRuntimeService.getBuildInfo(projectId, buildId)?.pipelineId
+                ?: throw ParamBlankException("Invalid buildId, please check if projectId & buildId are related")
+        )
+    }
+
+    override fun getPipelineVersionFromBuildId(projectId: String, buildId: String): Result<Int> {
+        if (buildId.isBlank()) {
+            throw ParamBlankException("Invalid buildId, it must not empty.")
+        }
+        return Result(
+            data = pipelineRuntimeService.getBuildInfo(projectId, buildId)?.version
+                ?: throw ParamBlankException("Invalid buildId, please check if projectId & buildId are related")
+        )
+    }
+
+    override fun getBuildIdFromBuildNumber(projectId: String, pipelineId: String, buildNumber: Int): Result<String> {
+        if (pipelineId.isBlank()) {
             throw ParamBlankException("Invalid buildId")
         }
         return Result(
-            pipelineBuildDetailService.getBuildDetailPipelineId(projectId, buildId)
-                ?: throw ParamBlankException("Invalid buildId")
+            pipelineRuntimeService.getBuildHistoryByBuildNum(
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildNum = buildNumber,
+                statusSet = null
+            )?.id ?: throw ParamBlankException("build not find, check projectId & pipelineId & buildNumber ")
         )
     }
 
@@ -106,14 +175,39 @@ class ServiceBuildResourceImpl @Autowired constructor(
         userId: String,
         projectId: String,
         pipelineId: String,
-        channelCode: ChannelCode
+        version: Int?,
+        channelCode: ChannelCode,
+        branch: String?
     ): Result<BuildManualStartupInfo> {
         checkUserId(userId)
         checkParam(projectId, pipelineId)
         return Result(
             pipelineBuildFacadeService.buildManualStartupInfo(
-                userId, projectId, pipelineId,
-                channelCode, ChannelCode.isNeedAuth(channelCode)
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                version = version,
+                channelCode = channelCode,
+                checkPermission = ChannelCode.isNeedAuth(channelCode),
+                branch = branch
+            )
+        )
+    }
+
+    override fun manualSearchOptions(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        search: String?,
+        buildFormProperty: BuildFormProperty
+    ): Result<List<BuildFormValue>> {
+        return Result(
+            pipelineBuildFacadeService.buildManualSearchOptions(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                search = search,
+                property = buildFormProperty
             )
         )
     }
@@ -124,7 +218,8 @@ class ServiceBuildResourceImpl @Autowired constructor(
         pipelineId: String,
         values: Map<String, String>,
         channelCode: ChannelCode,
-        buildNo: Int?
+        buildNo: Int?,
+        version: Int?
     ): Result<BuildId> {
         return manualStartupNew(
             userId = userId,
@@ -132,6 +227,7 @@ class ServiceBuildResourceImpl @Autowired constructor(
             projectId = projectId,
             pipelineId = pipelineId,
             values = values,
+            version = version,
             channelCode = channelCode,
             buildNo = buildNo
         )
@@ -154,20 +250,41 @@ class ServiceBuildResourceImpl @Autowired constructor(
             throw ParamBlankException("Invalid buildId")
         }
         return Result(
-            BuildId(
-                pipelineBuildFacadeService.retry(
-                    userId = userId,
-                    projectId = projectId,
-                    pipelineId = pipelineId,
-                    buildId = buildId,
-                    taskId = taskId,
-                    failedContainer = failedContainer,
-                    skipFailedTask = skipFailedTask,
-                    isMobile = false,
-                    channelCode = channelCode,
-                    checkPermission = ChannelCode.isNeedAuth(channelCode),
-                    checkManualStartup = checkManualStartup ?: false
-                )
+            pipelineBuildFacadeService.retry(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildId = buildId,
+                taskId = taskId,
+                failedContainer = failedContainer,
+                skipFailedTask = skipFailedTask,
+                isMobile = false,
+                channelCode = channelCode,
+                checkPermission = ChannelCode.isNeedAuth(channelCode),
+                checkManualStartup = checkManualStartup ?: false
+            )
+        )
+    }
+
+    override fun replayByBuild(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        forceTrigger: Boolean?
+    ): Result<BuildId> {
+        checkUserId(userId)
+        checkParam(projectId, pipelineId)
+        if (buildId.isBlank()) {
+            throw ParamBlankException("Invalid buildId")
+        }
+        return Result(
+            pipelineBuildFacadeService.replayBuild(
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildId = buildId,
+                userId = userId,
+                forceTrigger = forceTrigger ?: false
             )
         )
     }
@@ -177,7 +294,8 @@ class ServiceBuildResourceImpl @Autowired constructor(
         projectId: String,
         pipelineId: String,
         buildId: String,
-        channelCode: ChannelCode
+        channelCode: ChannelCode,
+        terminateFlag: Boolean?
     ): Result<Boolean> {
         checkUserId(userId)
         checkParam(projectId, pipelineId)
@@ -185,8 +303,13 @@ class ServiceBuildResourceImpl @Autowired constructor(
             throw ParamBlankException("Invalid buildId")
         }
         pipelineBuildFacadeService.buildManualShutdown(
-            userId, projectId, pipelineId, buildId, channelCode,
-            ChannelCode.isNeedAuth(channelCode)
+            userId = userId,
+            projectId = projectId,
+            pipelineId = pipelineId,
+            buildId = buildId,
+            channelCode = channelCode,
+            checkPermission = ChannelCode.isNeedAuth(channelCode),
+            terminateFlag = terminateFlag
         )
         return Result(true)
     }
@@ -210,8 +333,33 @@ class ServiceBuildResourceImpl @Autowired constructor(
         projectId: String,
         pipelineId: String,
         buildId: String,
-        elementId: String,
+        elementId: String?,
         params: ReviewParam,
+        channelCode: ChannelCode,
+        stepId: String?
+    ): Result<Boolean> {
+        checkUserId(userId)
+        checkParam(projectId, pipelineId)
+        if (buildId.isBlank()) {
+            throw ParamBlankException("Invalid buildId")
+        }
+        if (elementId.isNullOrBlank() && stepId.isNullOrBlank()) {
+            throw ParamBlankException("Invalid elementId&stepId")
+        }
+        pipelineBuildFacadeService.buildManualReview(
+            userId = userId, projectId = projectId, pipelineId = pipelineId, buildId = buildId, elementId = elementId,
+            params = params, channelCode = channelCode, checkPermission = ChannelCode.isNeedAuth(channelCode),
+            stepId = stepId
+        )
+        return Result(true)
+    }
+
+    override fun buildTriggerReview(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        approve: Boolean,
         channelCode: ChannelCode
     ): Result<Boolean> {
         checkUserId(userId)
@@ -219,14 +367,17 @@ class ServiceBuildResourceImpl @Autowired constructor(
         if (buildId.isBlank()) {
             throw ParamBlankException("Invalid buildId")
         }
-        if (elementId.isBlank()) {
-            throw ParamBlankException("Invalid buildId")
-        }
-        pipelineBuildFacadeService.buildManualReview(
-            userId, projectId, pipelineId, buildId, elementId,
-            params, channelCode, ChannelCode.isNeedAuth(channelCode)
+        return Result(
+            pipelineBuildFacadeService.buildTriggerReview(
+                userId = userId,
+                buildId = buildId,
+                pipelineId = pipelineId,
+                projectId = projectId,
+                approve = approve,
+                channelCode = channelCode,
+                checkPermission = ChannelCode.isNeedAuth(channelCode)
+            )
         )
-        return Result(true)
     }
 
     override fun getBuildDetail(
@@ -249,6 +400,86 @@ class ServiceBuildResourceImpl @Autowired constructor(
         )
     }
 
+    override fun getBuildDetailSimple(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        channelCode: ChannelCode
+    ): Result<BuildDetailSimple> {
+        checkUserId(userId)
+        checkParam(projectId, pipelineId)
+        if (buildId.isBlank()) {
+            throw ParamBlankException("Invalid buildId")
+        }
+        return Result(
+            pipelineBuildFacadeService.getBuildDetailSimple(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildId = buildId,
+                channelCode = channelCode,
+                checkPermission = ChannelCode.isNeedAuth(channelCode)
+            )
+        )
+    }
+
+    override fun locateSubPipelineBuild(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        parentTaskId: String,
+        parentExecuteCount: Int,
+        channelCode: ChannelCode
+    ): Result<SubPipelineBuildLocateResult> {
+        checkUserId(userId)
+        checkParam(projectId, pipelineId)
+        if (buildId.isBlank()) {
+            throw ParamBlankException("Invalid buildId")
+        }
+        if (parentTaskId.isBlank()) {
+            throw ParamBlankException("Invalid parentTaskId")
+        }
+        return Result(
+            pipelineBuildFacadeService.locateSubPipelineBuild(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildId = buildId,
+                parentTaskId = parentTaskId,
+                parentExecuteCount = parentExecuteCount,
+                checkPermission = ChannelCode.isNeedAuth(channelCode)
+            )
+        )
+    }
+
+    override fun getBuildRecordByExecuteCount(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        executeCount: Int?,
+        channelCode: ChannelCode,
+        archiveFlag: Boolean?
+    ): Result<ModelRecord> {
+        checkParam(projectId, pipelineId)
+        if (buildId.isBlank()) {
+            throw ParamBlankException("Invalid buildId")
+        }
+        return Result(
+            pipelineBuildFacadeService.getBuildRecord(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildId = buildId,
+                executeCount = executeCount,
+                channelCode = channelCode,
+                archiveFlag = archiveFlag
+            )
+        )
+    }
+
     override fun getHistoryBuild(
         userId: String,
         projectId: String,
@@ -256,19 +487,117 @@ class ServiceBuildResourceImpl @Autowired constructor(
         page: Int?,
         pageSize: Int?,
         channelCode: ChannelCode,
-        updateTimeDesc: Boolean?
+        updateTimeDesc: Boolean?,
+        materialAlias: List<String>?,
+        materialUrl: String?,
+        materialBranch: List<String>?,
+        materialCommitId: String?,
+        materialCommitMessage: String?,
+        status: List<BuildStatus>?,
+        trigger: List<StartType>?,
+        queueTimeStartTime: Long?,
+        queueTimeEndTime: Long?,
+        startTimeStartTime: Long?,
+        startTimeEndTime: Long?,
+        endTimeStartTime: Long?,
+        endTimeEndTime: Long?,
+        totalTimeMin: Long?,
+        totalTimeMax: Long?,
+        remark: String?,
+        buildNoStart: Int?,
+        buildNoEnd: Int?,
+        buildMsg: String?,
+        startUser: List<String>?,
+        archiveFlag: Boolean?,
+        debug: Boolean?,
+        triggerAlias: List<String>?,
+        triggerBranch: List<String>?,
+        triggerUser: List<String>?,
+        triggerEventTypes: List<String>?,
+        triggerNodeHashIds: List<String>?
     ): Result<BuildHistoryPage<BuildHistory>> {
         checkUserId(userId)
         checkParam(projectId, pipelineId)
-        val result = pipelineBuildFacadeService.getHistoryBuild(
-            userId = userId,
+        val queryParam = BuildHistoryQueryParam(
             projectId = projectId,
             pipelineId = pipelineId,
+            materialAlias = materialAlias?.filter { it.isNotBlank() },
+            materialUrl = materialUrl,
+            materialBranch = materialBranch?.filter { it.isNotBlank() },
+            materialCommitId = materialCommitId,
+            materialCommitMessage = materialCommitMessage,
+            // 可能出现[null] 的情况
+            status = status?.filterNotNull(),
+            trigger = trigger?.filterNotNull(),
+            queueTimeStartTime = queueTimeStartTime,
+            queueTimeEndTime = queueTimeEndTime,
+            startTimeStartTime = startTimeStartTime,
+            startTimeEndTime = startTimeEndTime,
+            endTimeStartTime = endTimeStartTime,
+            endTimeEndTime = endTimeEndTime,
+            totalTimeMin = totalTimeMin,
+            totalTimeMax = totalTimeMax,
+            remark = remark,
+            buildNoStart = buildNoStart,
+            buildNoEnd = buildNoEnd,
+            buildMsg = buildMsg,
+            startUser = startUser?.filter { it.isNotBlank() },
+            debug = debug,
+            triggerAlias = triggerAlias,
+            triggerBranch = triggerBranch,
+            triggerUser = triggerUser,
+            triggerEventTypes = triggerEventTypes,
+            triggerNodeHashIds = triggerNodeHashIds
+        )
+        val result = pipelineBuildFacadeService.getHistoryBuild(
+            userId = userId,
             page = page,
             pageSize = pageSize,
-            channelCode = channelCode,
+            queryParam = queryParam,
             checkPermission = ChannelCode.isNeedAuth(channelCode),
+            updateTimeDesc = updateTimeDesc,
+            archiveFlag = archiveFlag
+        )
+        return Result(result)
+    }
+
+    override fun getLightHistoryBuild(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        page: Int,
+        pageSize: Int,
+        status: List<BuildStatus>?,
+        startTimeFrom: String?,
+        startTimeTo: String?,
+        endTimeFrom: String?,
+        endTimeTo: String?,
+        buildNoStart: Int?,
+        buildNoEnd: Int?,
+        updateTimeDesc: Boolean?
+    ): Result<Page<LightBuildHistory>> {
+        checkUserId(userId)
+        checkParam(projectId, pipelineId)
+        val offset = PageUtil.convertPageSizeToSQLLimit(page, pageSize).offset
+        val query = PipelineBuildQuery(
+            projectId = projectId,
+            pipelineId = pipelineId,
+            status = status?.filterNotNull(),
+            startTimeFrom = startTimeFrom,
+            startTimeTo = startTimeTo,
+            endTimeFrom = endTimeFrom,
+            endTimeTo = endTimeTo,
+            offset = offset,
+            limit = pageSize,
+            buildNoStart = buildNoStart,
+            buildNoEnd = buildNoEnd,
             updateTimeDesc = updateTimeDesc
+        )
+        val result = pipelineBuildFacadeService.getLightHistoryBuild(
+            userId = userId,
+            page = page,
+            pageSize = pageSize,
+            query = query
         )
         return Result(result)
     }
@@ -412,6 +741,7 @@ class ServiceBuildResourceImpl @Autowired constructor(
         return Result(pipelineBuildFacadeService.batchServiceBasic(buildIds))
     }
 
+    @Deprecated("use batchGetBuildStatus instead")
     override fun getBatchBuildStatus(
         projectId: String,
         buildId: Set<String>,
@@ -429,6 +759,57 @@ class ServiceBuildResourceImpl @Autowired constructor(
                 channelCode = channelCode,
                 startBeginTime = startBeginTime,
                 endBeginTime = endBeginTime,
+                checkPermission = ChannelCode.isNeedAuth(channelCode)
+            )
+        )
+    }
+
+    override fun batchGetBuildStatus(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        channelCode: ChannelCode,
+        startBeginTime: String?,
+        endBeginTime: String?,
+        buildIdSet: Set<String>
+    ): Result<List<BuildHistory>> {
+        checkUserId(userId)
+        checkParam(projectId, pipelineId)
+        if (buildIdSet.size > MAX_BATCH_GET_BUILD_STATUS_ID_SIZE) {
+            throw ErrorCodeException(
+                errorCode = ProcessMessageCode.ERROR_MAX_BATCH_GET_BUILD_STATUS_ID_SIZE,
+                params = arrayOf(MAX_BATCH_GET_BUILD_STATUS_ID_SIZE.toString())
+            )
+        }
+        return Result(
+            pipelineBuildFacadeService.batchGetBuildStatus(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildIdSet = buildIdSet,
+                channelCode = channelCode,
+                startBeginTime = startBeginTime,
+                endBeginTime = endBeginTime,
+                checkPermission = ChannelCode.isNeedAuth(channelCode)
+            )
+        )
+    }
+
+    override fun getBuilds(
+        userId: String,
+        projectId: String,
+        pipelineId: String?,
+        buildStatus: Set<BuildStatus>?,
+        debugVersion: Int?,
+        channelCode: ChannelCode
+    ): Result<List<String>> {
+        return Result(
+            pipelineBuildFacadeService.getBuilds(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildStatus = buildStatus,
+                debugVersion = debugVersion,
                 checkPermission = ChannelCode.isNeedAuth(channelCode)
             )
         )
@@ -461,12 +842,11 @@ class ServiceBuildResourceImpl @Autowired constructor(
     override fun getSingleHistoryBuild(
         projectId: String,
         pipelineId: String,
-        buildNum: String,
-        channelCode: ChannelCode?
+        buildNum: String
     ): Result<BuildHistory?> {
         val history = pipelineBuildFacadeService.getSingleHistoryBuild(
-            projectId, pipelineId,
-            buildNum.toInt(), channelCode ?: ChannelCode.BS
+            projectId = projectId, pipelineId = pipelineId,
+            buildNum = buildNum.toInt(), buildId = null
         )
         return Result(history)
     }
@@ -477,17 +857,21 @@ class ServiceBuildResourceImpl @Autowired constructor(
         buildId: String,
         vmSeqId: String,
         nodeHashId: String?,
+        executeCount: Int?,
+        createMode: Boolean?,
         simpleResult: SimpleResult
-    ): Result<Boolean> {
-        pipelineBuildFacadeService.workerBuildFinish(
+    ): Result<Pair<String?, Boolean>> {
+        val starter = pipelineBuildFacadeService.workerBuildFinish(
             projectCode = projectId,
             pipelineId = pipelineId,
             buildId = buildId,
             vmSeqId = vmSeqId,
             nodeHashId = nodeHashId,
+            executeCount = executeCount,
+            createMode = createMode,
             simpleResult = simpleResult
         )
-        return Result(true)
+        return Result(starter)
     }
 
     override fun manualStartStage(
@@ -563,11 +947,13 @@ class ServiceBuildResourceImpl @Autowired constructor(
                 taskId = taskPauseExecute.taskId,
                 element = taskPauseExecute.element,
                 stageId = taskPauseExecute.stageId,
-                containerId = taskPauseExecute.containerId
+                containerId = taskPauseExecute.containerId,
+                stepId = taskPauseExecute.stepId
             )
         )
     }
 
+    @AuditEntry(actionId = ActionId.PIPELINE_EXECUTE)
     override fun manualStartupNew(
         userId: String,
         projectId: String,
@@ -575,27 +961,35 @@ class ServiceBuildResourceImpl @Autowired constructor(
         values: Map<String, String>,
         channelCode: ChannelCode,
         buildNo: Int?,
-        startType: StartType
+        startType: StartType,
+        version: Int?,
+        imateSessionId: String?,
+        branch: String?
     ): Result<BuildId> {
         checkUserId(userId)
         checkParam(projectId, pipelineId)
+        if (buildNo != null) {
+            logger.info("API|manualStartupNew|$userId|$projectId|$pipelineId|buildNo=$buildNo")
+        }
         return Result(
-            BuildId(
-                pipelineBuildFacadeService.buildManualStartup(
-                    userId = userId,
-                    startType = startType,
-                    projectId = projectId,
-                    pipelineId = pipelineId,
-                    values = values,
-                    channelCode = channelCode,
-                    buildNo = buildNo,
-                    checkPermission = ChannelCode.isNeedAuth(channelCode),
-                    frequencyLimit = true
-                )
+            pipelineBuildFacadeService.buildManualStartup(
+                userId = userId,
+                startType = startType,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                values = values,
+                channelCode = channelCode,
+                buildNo = buildNo,
+                version = version,
+                checkPermission = ChannelCode.isNeedAuth(channelCode),
+                frequencyLimit = true,
+                imateSessionId = imateSessionId,
+                branch = branch
             )
         )
     }
 
+    @AuditEntry(actionId = ActionId.PIPELINE_EXECUTE)
     override fun buildRestart(userId: String, projectId: String, pipelineId: String, buildId: String): Result<String> {
         return Result(
             pipelineBuildFacadeService.buildRestart(
@@ -603,6 +997,140 @@ class ServiceBuildResourceImpl @Autowired constructor(
                 projectId = projectId,
                 pipelineId = pipelineId,
                 buildId = buildId
+            )
+        )
+    }
+
+    override fun updateRemark(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        remark: BuildHistoryRemark?
+    ): Result<Boolean> {
+        checkParam(projectId, pipelineId)
+        pipelineBuildFacadeService.updateRemark(
+            userId = userId,
+            projectId = projectId,
+            pipelineId = pipelineId,
+            buildId = buildId,
+            remark = remark?.remark
+        )
+        return Result(true)
+    }
+
+    override fun tryFinishStuckBuilds(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        buildIds: Set<String>
+    ): Result<Boolean> {
+        return Result(
+            data = pipelineBuildMaintainFacadeService.tryFinishStuckBuilds(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildIds = buildIds
+            )
+        )
+    }
+
+    override fun updateContainerTimeout(
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        containerId: String,
+        executeCount: Int,
+        timestamps: Map<BuildTimestampType, BuildRecordTimeStamp>
+    ) {
+        containerBuildRecordService.updateContainerRecord(
+            projectId = projectId,
+            pipelineId = pipelineId,
+            buildId = buildId,
+            containerId = containerId,
+            executeCount = executeCount,
+            containerVar = emptyMap(),
+            buildStatus = null,
+            timestamps = timestamps
+        )
+    }
+
+    override fun getLatestBuildInfo(
+        projectId: String,
+        pipelineId: String,
+        debug: Boolean?
+    ): Result<BuildInfo?> {
+        return Result(
+            pipelineRuntimeService.getLastTimeBuild(
+                projectId = projectId,
+                pipelineId = pipelineId,
+                debug = debug ?: false
+            )
+        )
+    }
+
+    override fun getBuildFailedTasks(
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        executeCount: Int?
+    ): Result<List<PipelineFailTaskDetail>> {
+        return Result(
+            pipelineBuildFacadeService.getBuildFailedTasks(
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildId = buildId,
+                executeCount = executeCount
+            )
+        )
+    }
+
+    override fun getMutexGroupTasks(
+        userId: String,
+        projectId: String,
+        mutexGroupName: String
+    ): Result<List<MutexGroupTaskInfo>> {
+        checkUserId(userId)
+        checkProjectVisit(userId = userId, projectId = projectId)
+        return Result(
+            data = mutexGroupQueryService.queryMutexGroupTasks(
+                projectId = projectId,
+                mutexGroupName = mutexGroupName
+            )
+        )
+    }
+
+    private fun checkProjectVisit(userId: String, projectId: String) {
+        if (!authProjectApi.validateUserProjectPermission(
+                user = userId,
+                serviceCode = pipelineAuthServiceCode,
+                projectCode = projectId,
+                permission = AuthPermission.VISIT,
+            )
+        ) {
+            throw ErrorCodeException(
+                errorCode = CommonMessageCode.USER_NOT_HAVE_PROJECT_PERMISSIONS,
+                params = arrayOf(userId, projectId),
+            )
+        }
+    }
+
+    override fun batchFetchBuildRecordStatus(
+        channelCode: ChannelCode,
+        data: BatchFetchBuildRecordData
+    ): Result<List<BatchFetchRecordResp>> {
+        return Result(pipelineBuildRecordService.batchFetchRecord(data.buildIds, data.executeCount))
+    }
+
+    override fun fetchContainerRecordStatus(
+        channelCode: ChannelCode,
+        data: BatchFetchContainerRecordData
+    ): Result<List<BatchFetchContainerRecordResp>> {
+        return Result(
+            containerBuildRecordService.batchFetchContainerStatus(
+                buildId = data.buildId,
+                containerIdList = data.containerIds,
+                executeCount = data.executeCount
             )
         )
     }

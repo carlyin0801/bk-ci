@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,13 +27,15 @@
 
 package com.tencent.devops.ticket.dao
 
+import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.model.ticket.tables.TCert
 import com.tencent.devops.model.ticket.tables.records.TCertRecord
+import com.tencent.devops.ticket.constant.TicketMessageCode.CERT_NOT_FOUND
+import java.time.LocalDateTime
+import jakarta.ws.rs.NotFoundException
 import org.jooq.DSLContext
 import org.jooq.Result
 import org.springframework.stereotype.Repository
-import java.time.LocalDateTime
-import javax.ws.rs.NotFoundException
 
 @Suppress("ALL")
 @Repository
@@ -52,7 +54,12 @@ class CertDao {
             return dslContext.selectFrom(this)
                     .where(PROJECT_ID.eq(projectId))
                     .and(CERT_ID.eq(certId))
-                    .fetchOne() ?: throw NotFoundException("证书($certId)不存在")
+                    .fetchOne() ?: throw NotFoundException(
+                I18nUtil.getCodeLanMessage(
+                    messageCode = CERT_NOT_FOUND,
+                    params = arrayOf(certId)
+                )
+            )
         }
     }
 
@@ -84,7 +91,8 @@ class CertDao {
         certTeamName: String,
         certUUID: String,
         certExpireDate: LocalDateTime,
-        credentialId: String?
+        credentialId: String?,
+        aesKeySha: String
     ) {
         val now = LocalDateTime.now()
         with(TCert.T_CERT) {
@@ -110,7 +118,8 @@ class CertDao {
                             CERT_EXPIRE_DATE,
                             CERT_CREATE_TIME,
                             CERT_UPDATE_TIME,
-                            CREDENTIAL_ID
+                            CREDENTIAL_ID,
+                            AES_KEY_SHA
                     )
                     .values(
                             projectId,
@@ -132,7 +141,8 @@ class CertDao {
                             certExpireDate,
                             now,
                             now,
-                            credentialId
+                            credentialId,
+                            aesKeySha
                     )
                     .execute()
         }
@@ -160,8 +170,8 @@ class CertDao {
     ) {
         with(TCert.T_CERT) {
             val step = dslContext.update(this)
-                    .set(CERT_USER_ID, certUserId)
-                    .set(CERT_REMARK, certRemark)
+                .set(CERT_USER_ID, certUserId)
+                .set(CERT_REMARK, certRemark)
 
             val step1 = if (certP12FileName != null) step.set(CERT_P12_FILE_NAME, certP12FileName) else step
             val step2 = if (certP12FileContent != null) step.set(CERT_P12_FILE_CONTENT, certP12FileContent) else step1
@@ -270,15 +280,17 @@ class CertDao {
 
     fun listByIds(
         dslContext: DSLContext,
+        projectId: String?,
         certIds: Set<String>
     ): Result<TCertRecord> {
         with(TCert.T_CERT) {
             return dslContext.selectFrom(this)
-                            .where(CERT_ID.`in`(certIds))
-                            .orderBy(CERT_CREATE_TIME.desc())
-                            .fetch()
-            }
+                .where(CERT_ID.`in`(certIds))
+                .let { if (projectId == null) it else it.and(PROJECT_ID.eq(projectId)) }
+                .orderBy(CERT_CREATE_TIME.desc())
+                .fetch()
         }
+    }
 
     fun delete(dslContext: DSLContext, projectId: String, certId: String) {
         with(TCert.T_CERT) {

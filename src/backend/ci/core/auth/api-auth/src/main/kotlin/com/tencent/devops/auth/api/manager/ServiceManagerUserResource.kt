@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,17 +29,17 @@ package com.tencent.devops.auth.api.manager
 
 import com.tencent.devops.auth.pojo.UserPermissionInfo
 import com.tencent.devops.common.api.pojo.Result
-import io.swagger.annotations.Api
-import io.swagger.annotations.ApiOperation
-import io.swagger.annotations.ApiParam
-import javax.ws.rs.Consumes
-import javax.ws.rs.GET
-import javax.ws.rs.Path
-import javax.ws.rs.PathParam
-import javax.ws.rs.Produces
-import javax.ws.rs.core.MediaType
+import io.swagger.v3.oas.annotations.tags.Tag
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import jakarta.ws.rs.Consumes
+import jakarta.ws.rs.GET
+import jakarta.ws.rs.Path
+import jakarta.ws.rs.PathParam
+import jakarta.ws.rs.Produces
+import jakarta.ws.rs.core.MediaType
 
-@Api(tags = ["AUTH_SERVICE_MANAGER_USER"], description = "权限-管理员")
+@Tag(name = "AUTH_SERVICE_MANAGER_USER", description = "权限-管理员")
 @Path("/service/auth/manager/users")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
@@ -47,10 +47,15 @@ interface ServiceManagerUserResource {
 
     @GET
     @Path("/{userId}")
-    @ApiOperation("用户管理员信息")
+    @Operation(summary = "用户管理员信息")
     fun getManagerInfo(
-        @ApiParam(name = "用户Id", required = true)
+        @Parameter(description = "用户Id", required = true)
         @PathParam("userId")
         userId: String
     ): Result<Map<String/*organizationId*/, UserPermissionInfo>?>
+
+    @GET
+    @Path("/")
+    @Operation(summary = "获取所有管理员用户")
+    fun getAllManagerUsers(): Result<List<String>>
 }

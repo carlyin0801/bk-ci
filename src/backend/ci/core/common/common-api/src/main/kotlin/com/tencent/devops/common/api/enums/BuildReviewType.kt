@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -37,5 +37,6 @@ enum class BuildReviewType {
     QUALITY_TASK_REVIEW_PASS,
     QUALITY_TASK_REVIEW_ABORT,
     QUALITY_CHECK_IN,
-    QUALITY_CHECK_OUT
+    QUALITY_CHECK_OUT,
+    TRIGGER_REVIEW
 }

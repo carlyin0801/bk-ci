@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,27 +28,26 @@
 package com.tencent.devops.repository.pojo.github
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import io.swagger.v3.oas.annotations.media.Schema
 
 /**
  * github获取分支列表:/repos/{owner}/{repo}/branches
-     {
-    "name": "release-1.2",
-    "commit": {
-    "sha": "7dcca23c12383c18d4b1710c42fe97adb44c7c8b",
-    "url": "https://api.github.com/repos/Tencent/bk-ci/commits/7dcca23c12383c18d4b1710c42fe97adb44c7c8b"
-    },
-    "protected": true
-    }
+ {
+ "name": "release-1.2",
+ "commit": {
+ "sha": "7dcca23c12383c18d4b1710c42fe97adb44c7c8b",
+ "url": "https://api.github.com/repos/Tencent/bk-ci/commits/7dcca23c12383c18d4b1710c42fe97adb44c7c8b"
+ },
+ "protected": true
+ }
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
-@ApiModel("仓库分支信息")
+@Schema(title = "仓库分支信息")
 data class GithubRepoBranch(
-    @ApiModelProperty("名称")
+    @get:Schema(title = "名称")
     val name: String,
-    @ApiModelProperty("提交信息")
+    @get:Schema(title = "提交信息")
     val commit: GithubRepoCommit,
-    @ApiModelProperty("是否是保护分支")
+    @get:Schema(title = "是否是保护分支")
     val protected: Boolean
 )

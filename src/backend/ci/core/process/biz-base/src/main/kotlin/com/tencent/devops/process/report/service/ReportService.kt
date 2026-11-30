@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,9 +27,14 @@
 
 package com.tencent.devops.process.report.service
 
+import com.tencent.bkrepo.common.api.constant.HttpHeaders
 import com.tencent.devops.common.api.exception.ErrorCodeException
+import com.tencent.devops.common.archive.pojo.ReportListDTO
+import com.tencent.devops.common.archive.pojo.TaskReport
 import com.tencent.devops.common.client.Client
+import com.tencent.devops.common.db.pojo.ARCHIVE_SHARDING_DSL_CONTEXT
 import com.tencent.devops.common.notify.enums.EnumEmailFormat
+import com.tencent.devops.common.service.utils.CommonUtils
 import com.tencent.devops.common.service.utils.HomeHostUtil
 import com.tencent.devops.model.process.tables.records.TReportRecord
 import com.tencent.devops.notify.api.service.ServiceNotifyResource
@@ -38,8 +43,6 @@ import com.tencent.devops.process.constant.ProcessMessageCode
 import com.tencent.devops.process.engine.service.PipelineRuntimeService
 import com.tencent.devops.process.engine.service.PipelineTaskService
 import com.tencent.devops.process.pojo.Report
-import com.tencent.devops.process.pojo.ReportListDTO
-import com.tencent.devops.process.pojo.TaskReport
 import com.tencent.devops.process.pojo.report.ReportEmail
 import com.tencent.devops.process.pojo.report.enums.ReportTypeEnum
 import com.tencent.devops.process.report.dao.ReportDao
@@ -49,7 +52,9 @@ import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
 import java.nio.file.Paths
-import javax.ws.rs.core.Response
+import jakarta.ws.rs.core.Response
+import org.springframework.web.context.request.RequestContextHolder
+import org.springframework.web.context.request.ServletRequestAttributes
 
 @Suppress("ALL")
 @Service
@@ -72,6 +77,13 @@ class ReportService @Autowired constructor(
         reportType: ReportTypeEnum,
         reportEmail: ReportEmail? = null
     ) {
+        val taskInfo = reportDao.getAtomInfo(
+                dslContext = dslContext,
+                projectId = projectId,
+                buildId = buildId,
+                taskId = taskId
+        )
+
         val indexFilePath = if (reportType == ReportTypeEnum.INTERNAL) {
             Paths.get(indexFile).normalize().toString()
         } else {
@@ -99,6 +111,8 @@ class ReportService @Autowired constructor(
                 indexFile = indexFilePath,
                 name = name,
                 type = reportType.name,
+                atomCode = taskInfo?.value1() ?: "",
+                taskName = taskInfo?.value2() ?: "",
                 id = client.get(ServiceAllocIdResource::class).generateSegmentId("REPORT").data
             )
 //        } else {
@@ -143,14 +157,19 @@ class ReportService @Autowired constructor(
 
     fun listContainTask(reportListDTO: ReportListDTO): List<TaskReport> {
         val projectId = reportListDTO.projectId
+        val archiveFlag = reportListDTO.archiveFlag
         val reportRecordList = reportDao.list(
-            dslContext = dslContext,
+            dslContext = CommonUtils.getJooqDslContext(archiveFlag, ARCHIVE_SHARDING_DSL_CONTEXT),
             projectId = projectId,
             pipelineId = reportListDTO.pipelineId,
             buildId = reportListDTO.buildId
         )
         return reportRecordList.map {
-            val taskRecord = pipelineTaskService.getBuildTask(projectId, reportListDTO.buildId, it.elementId)
+            val taskRecord = if (archiveFlag == true) {
+                null
+            } else {
+                pipelineTaskService.getBuildTask(projectId, reportListDTO.buildId, it.elementId)
+            }
             val atomCode = taskRecord?.atomCode ?: ""
             val atomName = taskRecord?.taskName ?: ""
             if (it.type == ReportTypeEnum.INTERNAL.name) {
@@ -167,7 +186,8 @@ class ReportService @Autowired constructor(
                     type = it.type,
                     taskId = it.elementId,
                     atomCode = atomCode,
-                    atomName = atomName
+                    atomName = atomName,
+                    createTime = it.createTime
                 )
             } else {
                 TaskReport(
@@ -176,7 +196,8 @@ class ReportService @Autowired constructor(
                     type = it.type,
                     taskId = it.elementId,
                     atomCode = atomCode,
-                    atomName = atomName
+                    atomName = atomName,
+                    createTime = it.createTime
                 )
             }
         }
@@ -187,7 +208,6 @@ class ReportService @Autowired constructor(
             ?: throw ErrorCodeException(
                 statusCode = Response.Status.NOT_FOUND.statusCode,
                 errorCode = ProcessMessageCode.ERROR_NO_BUILD_EXISTS_BY_ID,
-                defaultMessage = "构建任务${buildId}不存在",
                 params = arrayOf(buildId)
             )
         return getRootUrl(
@@ -198,8 +218,17 @@ class ReportService @Autowired constructor(
         )
     }
 
-    private fun getRootUrl(projectId: String, pipelineId: String, buildId: String, taskId: String): String =
-        "${HomeHostUtil.innerApiHost()}/artifactory/api-html/user/reports/$projectId/$pipelineId/$buildId/$taskId/"
+    private fun getRootUrl(projectId: String, pipelineId: String, buildId: String, taskId: String): String {
+        val request = (RequestContextHolder.currentRequestAttributes() as ServletRequestAttributes).request
+        val referer = request.getHeader(HttpHeaders.REFERER).orEmpty()
+        val devxApiHost = HomeHostUtil.devxApiHost()
+        val host = if (referer.contains(devxApiHost)) {
+            devxApiHost
+        } else {
+            HomeHostUtil.innerApiHost()
+        }
+        return "$host/artifactory/api-html/user/reports/$projectId/$pipelineId/$buildId/$taskId/"
+    }
 
     private fun sendEmail(receivers: Set<String>, title: String, html: String) {
         val emailNotifyMessage = EmailNotifyMessage()

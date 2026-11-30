@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,6 +28,7 @@
 package com.tencent.devops.process.engine.control
 
 import com.tencent.devops.common.pipeline.container.Container
+import com.tencent.devops.common.pipeline.container.NormalContainer
 import com.tencent.devops.common.pipeline.container.VMBuildContainer
 import com.tencent.devops.common.pipeline.enums.BuildStatus
 import com.tencent.devops.common.pipeline.enums.EnvControlTaskType
@@ -37,8 +38,8 @@ import com.tencent.devops.common.pipeline.pojo.element.RunCondition
 import com.tencent.devops.common.pipeline.type.BuildType
 import com.tencent.devops.process.engine.common.VMUtils
 import com.tencent.devops.process.engine.pojo.PipelineBuildTask
+import jakarta.xml.bind.Element
 import org.springframework.stereotype.Component
-import javax.xml.bind.Element
 
 /**
  * 生成运行环境操作的插件任务
@@ -55,11 +56,19 @@ class VmOperateTaskGenerator {
 
         fun isVmAtom(task: PipelineBuildTask) = isStartVM(task) || isStopVM(task)
 
+        fun isVmAtom(atomCode: String) = isStartVM(atomCode) || isStopVM(atomCode)
+
         fun isStartVM(task: PipelineBuildTask) =
             task.taskAtom == START_VM_TASK_ATOM || task.taskAtom == START_NORMAL_TASK_ATOM
 
         fun isStopVM(task: PipelineBuildTask) =
             task.taskAtom == SHUTDOWN_VM_TASK_ATOM || task.taskAtom == SHUTDOWN_NORMAL_TASK_ATOM
+
+        fun isStartVM(atomCode: String) =
+            atomCode.startsWith(START_VM_TASK_ATOM) || atomCode.startsWith(START_NORMAL_TASK_ATOM)
+
+        fun isStopVM(atomCode: String) =
+            atomCode.startsWith(SHUTDOWN_VM_TASK_ATOM) || atomCode.startsWith(SHUTDOWN_NORMAL_TASK_ATOM)
     }
 
     /**
@@ -78,36 +87,47 @@ class VmOperateTaskGenerator {
 
         val taskParams = container.genTaskParams()
         taskParams["elements"] = emptyList<Element>() // elements在此无用，还可能因为过多导致存储溢出问题，清0
-        val atomCode: String
-        val taskType: String
-        val taskName: String
-        val taskAtom: String
-        if (container is VMBuildContainer) {
-            val buildType = container.dispatchType?.buildType()?.name ?: BuildType.DOCKER.name
-            val baseOS = container.baseOS.name
-            atomCode = "$START_VM_TASK_ATOM-$buildType-$baseOS"
-            taskType = EnvControlTaskType.VM.name
-            taskName = "Prepare_Job#${container.id!!}"
-            taskAtom = START_VM_TASK_ATOM
-        } else {
-            atomCode = START_NORMAL_TASK_ATOM
-            taskType = EnvControlTaskType.NORMAL.name
-            taskName = "Prepare_Job#${container.id!!}(N)"
-            taskAtom = START_NORMAL_TASK_ATOM
+        val containerId = container.id!!
+        // 根据容器类型确定任务属性
+        val (atomCode, taskType, taskName, taskAtom) = when (container) {
+            is VMBuildContainer -> {
+                val buildType = container.dispatchType?.buildType()?.name ?: BuildType.DOCKER.name
+                val baseOS = container.baseOS?.name
+                arrayOf(
+                    "$START_VM_TASK_ATOM-$buildType-$baseOS",
+                    EnvControlTaskType.VM.name,
+                    "Prepare_Job#$containerId",
+                    START_VM_TASK_ATOM
+                )
+            }
+            else -> arrayOf(
+                START_NORMAL_TASK_ATOM,
+                EnvControlTaskType.NORMAL.name,
+                "Prepare_Job#$containerId(N)",
+                START_NORMAL_TASK_ATOM
+            )
+        }
+        // 统一提取超时配置
+        val jobControlOption = when (container) {
+            is VMBuildContainer -> container.jobControlOption
+            is NormalContainer -> container.jobControlOption
+            else -> null
         }
         val additionalOptions = ElementAdditionalOptions(
-            runCondition = RunCondition.PRE_TASK_FAILED_BUT_CANCEL
+            runCondition = RunCondition.PRE_TASK_FAILED_BUT_CANCEL,
+            timeout = jobControlOption?.timeout?.toLong(),
+            timeoutVar = jobControlOption?.timeoutVar
         )
         return PipelineBuildTask(
             projectId = projectId,
             pipelineId = pipelineId,
             buildId = buildId,
             stageId = stageId,
-            containerId = container.id!!,
+            containerId = containerId,
             containerHashId = container.containerHashId ?: "",
             containerType = container.getClassType(),
             taskSeq = taskSeq,
-            taskId = VMUtils.genStartVMTaskId(container.id!!),
+            taskId = VMUtils.genStartVMTaskId(containerId),
             taskName = taskName,
             taskType = taskType,
             taskAtom = taskAtom,
@@ -120,7 +140,8 @@ class VmOperateTaskGenerator {
             subBuildId = null,
             additionalOptions = additionalOptions,
             atomCode = atomCode,
-            stepId = null
+            stepId = null,
+            jobId = container.jobId
         )
     }
 
@@ -182,7 +203,8 @@ class VmOperateTaskGenerator {
                 subBuildId = null,
                 additionalOptions = additionalOptions,
                 atomCode = "$SHUTDOWN_VM_TASK_ATOM-END",
-                stepId = null
+                stepId = null,
+                jobId = container.jobId
             )
         )
 
@@ -216,7 +238,8 @@ class VmOperateTaskGenerator {
                 subBuildId = null,
                 additionalOptions = additionalOptions,
                 atomCode = "$SHUTDOWN_VM_TASK_ATOM-FINISH",
-                stepId = null
+                stepId = null,
+                jobId = container.jobId
             )
         )
 

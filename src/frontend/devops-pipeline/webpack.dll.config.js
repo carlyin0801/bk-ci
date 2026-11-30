@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -26,14 +26,22 @@ module.exports = (env = {}, argv) => {
         entry: [
             'axios',
             'vee-validate',
-            'bkui-pipeline',
-            'vue-i18n',
-            'moment'
+            'js-cookie',
+            'dayjs'
         ],
         output: {
+            publicPath: 'auto',
             filename: '[name].dll.js',
             library: 'lib',
             path: path.join(__dirname, 'dist')
+        },
+        externals: {
+            vue: {
+                commonjs: 'vue',
+                commonjs2: 'vue',
+                amd: 'vue',
+                root: 'Vue'
+            }
         },
         resolve: {
             fallback: {
@@ -83,7 +91,7 @@ module.exports = (env = {}, argv) => {
             ]
         },
         plugins: [
-            new webpack.ContextReplacementPlugin(/moment\/locale$/, /zh-cn/),
+            // new BundleAnalyzerPlugin(),
             new webpack.DllPlugin({
                 context: __dirname,
                 name: 'lib',

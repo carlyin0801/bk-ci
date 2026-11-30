@@ -1,7 +1,7 @@
 # 服务配置文件模板
 spring:
   datasource:
-    url: jdbc:mysql://__BK_CI_MYSQL_ADDR__/devops_ci_artifactory?useSSL=false&autoReconnect=true&serverTimezone=GMT%2B8&useUnicode=true&characterEncoding=utf8&allowMultiQueries=true&sessionVariables=sql_mode=%27STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION%27
+    url: jdbc:mysql://__BK_CI_MYSQL_ADDR__/devops_ci_artifactory?useSSL=false&autoReconnect=true&serverTimezone=GMT%2B8&useUnicode=true&characterEncoding=utf8&allowMultiQueries=true&sessionVariables=sql_mode=%27STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION%27
     username: __BK_CI_MYSQL_USER__
     password: __BK_CI_MYSQL_PASSWORD__
 
@@ -32,16 +32,33 @@ store:
   templateApproveSwitch: close
   imageApproveSwitch: close
   imageAgentTypes: "DOCKER"
+  defaultAtomErrorCodeLength: 6
+  defaultAtomErrorCodePrefix: "8"
+  defaultStaticFileFormat: jpg,png,svg,gif,jpeg
+  innerPipeline:
+    project: demo
+    user: admin
+  atom:
+    runInfo:
+      # 插件运行时信息 Redis 缓存过期时间（秒），默认 5 分钟
+      cacheExpireSeconds: 300
+
+  notify:
+    wework:
+      groupIds:
+        - "ww123"
+        - "ww456"
 
 logo:
-  allowUploadLogoTypes: jpg,png,svg
+  allowUploadLogoTypes: jpg,png
   allowUploadLogoWidth: 200
   allowUploadLogoHeight: 200
   maxUploadLogoSize: 2097152
 
 aes:
   # 部署前修改好，后续升级如果再修改，会导致历史数据读取不了，所以如果修改需要先解密重新入库
-  aesKey: "J%k^yO{?vt}3tXpG"
+  aesKey: __BK_CI_STORE_AES_KEY__
+  usedAesKeys: __BK_CI_STORE_USED_AES_KEYS__
   aesMock: "******"
   
 statistics:

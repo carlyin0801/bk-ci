@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,26 +28,28 @@
 package com.tencent.devops.common.web.handler
 
 import com.tencent.devops.common.api.exception.ErrorCodeException
-import com.tencent.devops.common.service.utils.MessageCodeUtil
 import com.tencent.devops.common.web.annotation.BkExceptionMapper
+import com.tencent.devops.common.web.utils.I18nUtil
+import jakarta.ws.rs.core.MediaType
+import jakarta.ws.rs.core.Response
+import jakarta.ws.rs.ext.ExceptionMapper
 import org.slf4j.LoggerFactory
-import javax.ws.rs.core.MediaType
-import javax.ws.rs.core.Response
-import javax.ws.rs.ext.ExceptionMapper
 
 @BkExceptionMapper
-class ErrorCodeExceptionMapper : ExceptionMapper<ErrorCodeException> {
+    class ErrorCodeExceptionMapper : ExceptionMapper<ErrorCodeException> {
     companion object {
         val logger = LoggerFactory.getLogger(ErrorCodeExceptionMapper::class.java)!!
     }
 
     override fun toResponse(exception: ErrorCodeException): Response {
         logger.warn("Failed with errorCode client exception:$exception")
-        val errorResult = MessageCodeUtil.generateResponseDataObject(
+        val errorResult = I18nUtil.generateResponseDataObject(
             messageCode = exception.errorCode,
             params = exception.params,
             data = null,
-            defaultMessage = exception.defaultMessage
+            language = I18nUtil.getLanguage(I18nUtil.getRequestUserId()),
+            defaultMessage = exception.defaultMessage,
+            channel = exception.channel
         )
 
         return Response.status(exception.statusCode).type(MediaType.APPLICATION_JSON_TYPE)

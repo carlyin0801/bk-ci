@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,34 +27,36 @@
 
 package com.tencent.devops.common.pipeline.enums
 
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import com.tencent.devops.common.api.context.ChannelContext
+import io.swagger.v3.oas.annotations.media.Schema
 
-@ApiModel("渠道代码")
+@Schema(title = "渠道代码")
 enum class ChannelCode {
-    @ApiModelProperty("蓝鲸持续集成平台")
+    @Schema(title = "蓝鲸持续集成平台")
     BS,
-    @ApiModelProperty("蓝鲸流水线插件市场")
+    @Schema(title = "蓝鲸流水线插件市场")
     AM,
-    @ApiModelProperty("蓝鲸代码检查平台")
+    @Schema(title = "蓝鲸代码检查平台")
     CODECC,
-    @ApiModelProperty("GCloud")
+    @Schema(title = "GCloud")
     GCLOUD,
-    @ApiModelProperty("工蜂")
+    @Schema(title = "工蜂")
     GIT,
-    @ApiModelProperty("开源扫描")
+    @Schema(title = "开源扫描")
     GONGFENGSCAN,
-    @ApiModelProperty("codecc回迁")
-    CODECC_EE;
+    @Schema(title = "codecc回迁")
+    CODECC_EE,
+    @Schema(title = "创作流")
+    CREATIVE_STREAM;
 
     companion object {
         // Only BS need to check the authentication for now
         fun isNeedAuth(channelCode: ChannelCode) =
-                channelCode == BS
+                channelCode == BS || channelCode == CREATIVE_STREAM
 
         // 页面可见channel
         fun webChannel(channelCode: ChannelCode): Boolean {
-            return channelCode == BS || channelCode == GIT
+            return channelCode == BS || channelCode == GIT || channelCode == CREATIVE_STREAM
         }
 
         fun getChannel(channel: String): ChannelCode? {
@@ -64,6 +66,21 @@ enum class ChannelCode {
                 }
             }
             return null
+        }
+
+        /**
+         * 获取请求的渠道代码
+         *
+         * 该方法从ChannelContext中获取渠道标识，并将其转换为对应的ChannelCode枚举值。
+         * 如果渠道标识为空或空白，或者无法转换为有效的ChannelCode，则返回默认的渠道代码。
+         *
+         * @return ChannelCode 请求的渠道代码，如果无法确定则返回返回默认的渠道代码
+         */
+        fun getRequestChannelCode(defaultChannelCode: ChannelCode = BS): ChannelCode {
+            val channel = ChannelContext.getChannel()
+            return channel?.takeIf { it.isNotBlank() }?.let {
+                runCatching { ChannelCode.valueOf(it) }.getOrDefault(defaultChannelCode)
+            } ?: defaultChannelCode
         }
     }
 }

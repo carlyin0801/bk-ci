@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,6 +27,8 @@
 
 package com.tencent.devops.common.auth.api
 
+import com.tencent.devops.common.api.context.ChannelContext
+
 enum class AuthResourceType(val value: String) {
     BCS_DEV_IMAGE("dev_image"), // bcs服务开发镜像
     BCS_PROD_IMAGE("prod_image"), // bcs服务生产镜像
@@ -34,6 +36,12 @@ enum class AuthResourceType(val value: String) {
     CODE_REPERTORY("repertory"), // code代码仓库
 
     PIPELINE_DEFAULT("pipeline"), // 流水线默认类型
+    PIPELINE_GROUP("pipeline_group"), // 流水线组类型
+    PIPELINE_TEMPLATE("pipeline_template"), // 流水线模板类型
+    CREATIVE_STREAM("creative_stream"), // 创作流类型
+    CREATIVE_STREAM_NODE("creative_stream_node"), // 创作流节点类型
+
+    PUBLIC_VAR_GROUP("public_variable"), // 公共变量组
 
     ARTIFACTORY_CUSTOM_DIR("custom_dir"), // 版本仓库自定义目录
 
@@ -58,8 +66,15 @@ enum class AuthResourceType(val value: String) {
     WETEST_EMAIL_GROUP("email_group"), // 体验组
 
     PROJECT("project"), // 项目管理
+    CGS("cgs"),
+    CGS_GROUP("cgs_group"),
 
-    CODECC_TASK("codecc_task"); // codecc任务
+    TURBO("turbo"), // 编译加速
+    CODECC_TASK("codecc_task"), // CodeCC任务
+    CODECC_IGNORE_TYPE("codecc_ignore_type"), // CodeCC忽略类型
+    CODECC_RULE_SET("codecc_rule_set"),
+    SCC_TASK("scc_task"), // SCC任务
+    SCC_SCAN_SCHEMA("scc_scan_schema"); // SCC扫描方案
 
     companion object {
         fun get(value: String): AuthResourceType {
@@ -67,6 +82,20 @@ enum class AuthResourceType(val value: String) {
                 if (value == it.value) return it
             }
             throw IllegalArgumentException("No enum for constant $value")
+        }
+
+        /**
+         * 根据Channel获取AuthResourceType
+         * @param defaultType 默认的AuthResourceType
+         * @return 根据channel确定的AuthResourceType
+         */
+        fun getAuthResourceTypeByChannel(defaultType: AuthResourceType): AuthResourceType {
+            val channel = ChannelContext.getChannel()
+            return if (channel == CREATIVE_STREAM.name && defaultType == PIPELINE_DEFAULT) {
+                CREATIVE_STREAM
+            } else {
+                defaultType
+            }
         }
     }
 }

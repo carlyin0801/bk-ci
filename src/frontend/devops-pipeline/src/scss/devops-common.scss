@@ -1,7 +1,7 @@
 /*!
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -22,6 +22,7 @@
  */
 
 @import './conf';
+@import './mixins/ellipsis';
 
 %clearfix {
     &:before,
@@ -57,6 +58,10 @@
 .text-link {
     font-size: 12px;
     color: $primaryColor;
+    display: inline-flex;
+    align-items: center;
+    grid-gap: 4px;
+    cursor: pointer;
     &.disabled {
         color: #ccc;
         cursor: not-allowed;
@@ -256,4 +261,38 @@ input[disabled="disabled"] {
     background-color: #fff4e2;
     border: 1px solid #ffdfac;
     padding: 10px;
+}
+
+
+.bk-select.is-default-trigger.is-unselected:before {
+    width: calc(100% - 36px);
+    @include ellipsis();
+}
+.primary-link,
+.primary-link:visited {
+    color: $primaryColor;
+    &:hover {
+        color: #699df4;
+    }
+}
+
+.is-diff-param {
+    background-color: #FDF4E8 !important;
+}
+
+.is-new-param {
+    background: #EBFAF0 !important;
+}
+.is-change-param {
+    background: #FDF4E8 !important;
+}
+.is-delete-param {
+    background: #FFF0F0 !important;
+}
+.is-new-param,
+.is-delete-param,
+.is-change-param {
+    &:focus {
+        background: #FFF !important;
+    }
 }

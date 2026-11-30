@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -71,6 +71,10 @@ class OPControlPointResourceImpl @Autowired constructor(
     override fun getElementName(userId: String): Result<List<ElementNameData>> {
         if (userId.isBlank()) throw ParamBlankException("Invalid userId")
         return Result(controlPointService.opGetElementNames())
+    }
+
+    override fun addHashId() {
+        controlPointService.addHashId()
     }
 
     private fun checkParams(userId: String, id: Long = 1) {

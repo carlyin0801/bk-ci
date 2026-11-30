@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -33,6 +33,8 @@ import com.tencent.devops.common.auth.api.AuthPermissionApi
 import com.tencent.devops.common.auth.api.AuthResourceApi
 import com.tencent.devops.common.auth.api.AuthResourceType
 import com.tencent.devops.common.auth.code.EnvironmentAuthServiceCode
+import com.tencent.devops.model.environment.tables.records.TEnvRecord
+import com.tencent.devops.model.environment.tables.records.TNodeRecord
 
 /**
  * 权限校验接口
@@ -61,6 +63,13 @@ abstract class AbstractEnvironmentPermissionService constructor(
         ).map { HashUtil.decodeIdToLong(it) }.toSet()
     }
 
+    override fun listEnvByViewPermission(
+        userId: String,
+        projectId: String
+    ): Set<Long> {
+        return listEnvByPermission(userId, projectId, AuthPermission.USE)
+    }
+
     override fun listEnvByPermissions(
         userId: String,
         projectId: String,
@@ -74,6 +83,10 @@ abstract class AbstractEnvironmentPermissionService constructor(
             permissions = permissions,
             supplier = supplierForEnvFakePermission(projectId)
         )
+    }
+
+    override fun getEnvListResult(canListEnv: List<TEnvRecord>, envRecordList: List<TEnvRecord>): List<TEnvRecord> {
+        return envRecordList
     }
 
     override fun checkEnvPermission(
@@ -133,11 +146,16 @@ abstract class AbstractEnvironmentPermissionService constructor(
         )
     }
 
-    override fun listNodeByPermission(userId: String, projectId: String, permission: AuthPermission): Set<Long> {
+    override fun listNodeByPermission(
+        userId: String,
+        projectId: String,
+        permission: AuthPermission,
+        resourceType: AuthResourceType
+    ): Set<Long> {
         return authPermissionApi.getUserResourceByPermission(
             user = userId,
             serviceCode = environmentAuthServiceCode,
-            resourceType = nodeResourceType,
+            resourceType = resourceType,
             projectCode = projectId,
             permission = permission,
             supplier = supplierForNodeFakePermission(projectId)
@@ -147,70 +165,105 @@ abstract class AbstractEnvironmentPermissionService constructor(
     override fun listNodeByPermissions(
         userId: String,
         projectId: String,
-        permissions: Set<AuthPermission>
+        permissions: Set<AuthPermission>,
+        resourceType: AuthResourceType
     ): Map<AuthPermission, List<String>> {
         return authPermissionApi.getUserResourcesByPermissions(
             user = userId,
             serviceCode = environmentAuthServiceCode,
-            resourceType = nodeResourceType,
+            resourceType = resourceType,
             projectCode = projectId,
             permissions = permissions,
             supplier = supplierForNodeFakePermission(projectId)
         )
     }
 
+    override fun listNodePermission(
+        userId: String,
+        projectId: String,
+        nodeRecordList: List<TNodeRecord>,
+        authPermission: AuthPermission,
+        resourceType: AuthResourceType
+    ): List<TNodeRecord> {
+        return nodeRecordList
+    }
+
     override fun checkNodePermission(
         userId: String,
         projectId: String,
         nodeId: Long,
-        permission: AuthPermission
+        permission: AuthPermission,
+        resourceType: AuthResourceType
     ): Boolean {
+        if (permission == AuthPermission.VIEW)
+            return true
         return authPermissionApi.validateUserResourcePermission(
             user = userId,
             serviceCode = environmentAuthServiceCode,
-            resourceType = nodeResourceType,
+            resourceType = resourceType,
             projectCode = projectId,
             resourceCode = HashUtil.encodeLongId(nodeId),
             permission = permission
         )
     }
 
-    override fun checkNodePermission(userId: String, projectId: String, permission: AuthPermission): Boolean {
+    override fun checkNodePermission(
+        userId: String,
+        projectId: String,
+        permission: AuthPermission,
+        resourceType: AuthResourceType
+    ): Boolean {
         return authPermissionApi.validateUserResourcePermission(
             user = userId,
             serviceCode = environmentAuthServiceCode,
-            resourceType = nodeResourceType,
+            resourceType = resourceType,
             projectCode = projectId,
             resourceCode = "*",
             permission = permission
         )
     }
 
-    override fun createNode(userId: String, projectId: String, nodeId: Long, nodeName: String) {
+    override fun createNode(
+        userId: String,
+        projectId: String,
+        nodeId: Long,
+        nodeName: String,
+        resourceType: AuthResourceType
+    ) {
         authResourceApi.createResource(
             user = userId,
             serviceCode = environmentAuthServiceCode,
-            resourceType = nodeResourceType,
+            resourceType = resourceType,
             projectCode = projectId,
             resourceCode = HashUtil.encodeLongId(nodeId),
             resourceName = nodeName
         )
     }
 
-    override fun updateNode(userId: String, projectId: String, nodeId: Long, nodeName: String) {
+    override fun updateNode(
+        userId: String,
+        projectId: String,
+        nodeId: Long,
+        nodeName: String,
+        resourceType: AuthResourceType
+    ) {
         authResourceApi.modifyResource(
             serviceCode = environmentAuthServiceCode,
-            resourceType = nodeResourceType,
+            resourceType = resourceType,
             projectCode = projectId,
             resourceCode = HashUtil.encodeLongId(nodeId),
             resourceName = nodeName
         )
     }
 
-    override fun deleteNode(projectId: String, nodeId: Long) {
+    override fun deleteNode(
+        projectId: String,
+        nodeId: Long,
+        resourceType: AuthResourceType
+    ) {
         authResourceApi.deleteResource(
             serviceCode = environmentAuthServiceCode,
-            resourceType = nodeResourceType,
+            resourceType = resourceType,
             projectCode = projectId,
             resourceCode = HashUtil.encodeLongId(nodeId)
         )

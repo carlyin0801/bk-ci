@@ -80,7 +80,7 @@ MySQL addr
 {{- if eq .Values.mysql.enabled true -}}
 {{- include "bkci.mysql.fullname" . -}}:3306
 {{- else -}}
-{{- .Value.externalMysql.host -}}:{{- .Value.externalMysql.port -}}
+{{- .Values.externalMysql.host -}}:{{- .Values.externalMysql.port -}}
 {{- end -}}
 {{- end -}}
 
@@ -107,13 +107,32 @@ MySQL password
 {{- end -}}
 
 {{/*
+MySQL Secret name. Matches Bitnami mysql 10.3.0 mysql.secretName
+(existingSecret, otherwise common.names.fullname of the mysql subchart).
+*/}}
+{{- define "bkci.mysql.secretName" -}}
+{{- if .Values.mysql.auth.existingSecret -}}
+{{- tpl .Values.mysql.auth.existingSecret . -}}
+{{- else if .Values.mysql.fullnameOverride -}}
+{{- .Values.mysql.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $name := default "mysql" .Values.mysql.nameOverride -}}
+{{- if contains $name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Elasticsearch host
 */}}
 {{- define "bkci.elasticsearchHost" -}}
 {{- if eq .Values.elasticsearch.enabled true -}}
 {{- include "bkci.elasticsearch.fullname" . -}}
 {{- else -}}
-{{- .Value.externalElasticsearch.host -}}
+{{- .Values.externalElasticsearch.host -}}
 {{- end -}}
 {{- end -}}
 
@@ -124,7 +143,7 @@ Elasticsearch port
 {{- if eq .Values.elasticsearch.enabled true -}}
 9200
 {{- else -}}
-{{- .Value.externalElasticsearch.port -}}
+{{- .Values.externalElasticsearch.port -}}
 {{- end -}}
 {{- end -}}
 
@@ -133,8 +152,9 @@ Elasticsearch username
 */}}
 {{- define "bkci.elasticsearchUsername" -}}
 {{- if eq .Values.elasticsearch.enabled true -}}
+""
 {{- else -}}
-{{- .Value.externalElasticsearch.username -}}
+{{- .Values.externalElasticsearch.username -}}
 {{- end -}}
 {{- end -}}
 
@@ -143,8 +163,9 @@ Elasticsearch password
 */}}
 {{- define "bkci.elasticsearchPassword" -}}
 {{- if eq .Values.elasticsearch.enabled true -}}
+""
 {{- else -}}
-{{- .Value.externalElasticsearch.password -}}
+{{- .Values.externalElasticsearch.password -}}
 {{- end -}}
 {{- end -}}
 
@@ -155,7 +176,7 @@ Redis host
 {{- if eq .Values.redis.enabled true -}}
 {{- include "bkci.redis.fullname" . -}}
 {{- else -}}
-{{- .Value.externalRedis.host -}}
+{{- .Values.externalRedis.host -}}
 {{- end -}}
 {{- end -}}
 
@@ -166,7 +187,7 @@ Redis port
 {{- if eq .Values.redis.enabled true -}}
 6379
 {{- else -}}
-{{- .Value.externalRedis.port -}}
+{{- .Values.externalRedis.port -}}
 {{- end -}}
 {{- end -}}
 
@@ -177,7 +198,7 @@ Redis password
 {{- if eq .Values.redis.enabled true -}}
 {{- .Values.redis.auth.password -}}
 {{- else -}}
-{{- .Value.externalRedis.password -}}
+{{- .Values.externalRedis.password -}}
 {{- end -}}
 {{- end -}}
 
@@ -188,7 +209,7 @@ Rabbitmq addr
 {{- if eq .Values.rabbitmq.enabled true -}}
 {{- include "bkci.rabbitmq.fullname" . -}}
 {{- else -}}
-{{- .Value.externalRabbitmq.host -}}
+{{- .Values.externalRabbitmq.host -}}
 {{- end -}}
 {{- end -}}
 
@@ -199,7 +220,7 @@ Rabbitmq user
 {{- if eq .Values.rabbitmq.enabled true -}}
 {{- .Values.rabbitmq.auth.username -}}
 {{- else -}}
-{{- .Value.externalRabbitmq.username -}}
+{{- .Values.externalRabbitmq.username -}}
 {{- end -}}
 {{- end -}}
 
@@ -210,7 +231,7 @@ Rabbitmq password
 {{- if eq .Values.rabbitmq.enabled true -}}
 {{- .Values.rabbitmq.auth.password -}}
 {{- else -}}
-{{- .Value.externalRabbitmq.password -}}
+{{- .Values.externalRabbitmq.password -}}
 {{- end -}}
 {{- end -}}
 
@@ -221,7 +242,7 @@ Rabbitmq vhost
 {{- if eq .Values.rabbitmq.enabled true -}}
 default-vhost
 {{- else -}}
-{{- .Value.externalRabbitmq.vhost -}}
+{{- .Values.externalRabbitmq.vhost -}}
 {{- end -}}
 {{- end -}}
 
@@ -232,7 +253,7 @@ Influxdb host
 {{- if eq .Values.influxdb.enabled true -}}
 {{- include "bkci.influxdb.fullname" . -}}
 {{- else -}}
-{{- .Value.externalInfluxdb.host -}}
+{{- .Values.externalInfluxdb.host -}}
 {{- end -}}
 {{- end -}}
 
@@ -313,4 +334,33 @@ Create a default fully qualified app name.
 */}}
 {{- define "bkci.names.fullname" -}}
 {{- printf "%s-%s" .Release.Name .Chart.Name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
+Return the bkci gateway image name
+*/}}
+{{- define "bkci-gateway.image" -}}
+{{ include "common.images.image" (dict "imageRoot" .Values.gatewayImage "global" .Values.global) }}
+{{- end -}}
+
+{{/*
+Return the bkci frontend image name
+*/}}
+{{- define "bkci-frontend.image" -}}
+{{ include "common.images.image" (dict "imageRoot" .Values.frontendImage "global" .Values.global) }}
+{{- end -}}
+
+{{/*
+Return the bkci backend image name
+*/}}
+{{- define "bkci-backend.image" -}}
+{{ include "common.images.image" (dict "imageRoot" .Values.backendImage "global" .Values.global) }}
+{{- end -}}
+
+
+{{/*
+Return the bkci turbo image name
+*/}}
+{{- define "bkci-turbo.image" -}}
+{{ include "common.images.image" (dict "imageRoot" .Values.turbo.image "global" .Values.global) }}
 {{- end -}}

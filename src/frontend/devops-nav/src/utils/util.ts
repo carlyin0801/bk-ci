@@ -1,4 +1,4 @@
-
+import { showLoginModal } from '@blueking/login-modal'
 export function firstUpperCase (str: string): string {
     try {
         return str[0].toUpperCase() + str.slice(1)
@@ -43,7 +43,7 @@ export function transformObj (obj: ObjectMap): ObjectMap {
 }
 
 export function getServiceLogoByPath (link: string): string {
-    return link.replace(/\/?(devops\/)?(\w+)\S*$/, '$2')
+    return link.replace(/\/?(devops\/)?([\w\-]+)\S*$/, '$2')
 }
 
 export function urlJoin (...args): string {
@@ -62,7 +62,7 @@ export function updateRecentVisitServiceList (path: string): void {
     try {
         const recentVisitService: string | null = localStorage.getItem('recentVisitService')
         const recentVisitServiceList = recentVisitService ? JSON.parse(recentVisitService) : []
-        const serviceReg: RegExp = /^\/(console\/)?(\w+)\/?/
+        const serviceReg: RegExp = /^\/(console\/)?([\w\-]+)\/?/
         const serviceMatch: object | null = path.match(serviceReg)
         const serviceKey: string = serviceMatch ? serviceMatch[2] : ''
 
@@ -125,7 +125,7 @@ export function importScript (src, oHead) {
     return new Promise(resolve => {
         const oScript = document.createElement('script')
         oScript.type = 'text\/javascript'
-        oScript.setAttribute('src', src)
+        oScript.setAttribute('src', window.PUBLIC_URL_PREFIX + src)
         oHead.appendChild(oScript)
 
         oScript.onload = resolve
@@ -138,7 +138,7 @@ export function importStyle (href, oHead) {
         const oStyle = document.createElement('link')
         oStyle.setAttribute('rel', 'stylesheet')
         oStyle.setAttribute('type', 'text/css')
-        oStyle.setAttribute('href', href)
+        oStyle.setAttribute('href', window.PUBLIC_URL_PREFIX + href)
         oHead.appendChild(oStyle)
 
         oStyle.onload = resolve
@@ -177,4 +177,35 @@ export function ifShowNotice (currentNotice) {
         }
     }
     return false
+}
+
+export function showLoginPopup () {
+    const successUrl = `${window.location.origin}/console/static/login_done.html`
+
+    // 系统的登录页地址
+    const siteLoginUrl = window.getLoginUrl()
+    if (!siteLoginUrl) {
+        console.error('Login URL not configured!')
+        return
+    }
+
+    // 处理登录地址为登录小窗需要的格式，主要是设置c_url参数
+    const loginURL = new URL(siteLoginUrl)
+    loginURL.searchParams.set('c_url', successUrl)
+    const pathname = loginURL.pathname.endsWith('/') ? loginURL.pathname : `${loginURL.pathname}/`
+    const loginUrl = `${loginURL.origin}${pathname}plain/${loginURL.search}`
+
+    // 传入最终的登录地址，弹出登录窗口，更多选项参考 Options
+    showLoginModal({ loginUrl })
+}
+
+/**
+ * 收藏项置顶，并按项目名称排序；未收藏项保持原相对顺序
+ */
+export function reorderProjectListByFavor (list: any[] = []): any[] {
+    const favored = list
+        .filter(project => project.favor)
+        .sort((a, b) => (a.projectName || '').localeCompare(b.projectName || '', 'zh-CN'))
+    const others = list.filter(project => !project.favor)
+    return [...favored, ...others]
 }

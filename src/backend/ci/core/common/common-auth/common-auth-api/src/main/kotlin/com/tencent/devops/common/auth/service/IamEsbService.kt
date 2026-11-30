@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -33,7 +33,8 @@ import com.tencent.devops.common.api.exception.RemoteServiceException
 import com.tencent.devops.common.api.util.OkhttpUtils
 import com.tencent.devops.common.auth.api.pojo.EsbCreateApiReq
 import com.tencent.devops.common.auth.api.pojo.EsbPermissionUrlReq
-import okhttp3.MediaType
+import okhttp3.Headers.Companion.toHeaders
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
 import okhttp3.RequestBody
 import org.slf4j.LoggerFactory
@@ -44,8 +45,10 @@ class IamEsbService {
 
     @Value("\${esb.code:#{null}}")
     val appCode: String? = null
+
     @Value("\${esb.secret:#{null}}")
     val appSecret: String? = null
+
     @Value("\${bk.paas.host:#{null}}")
     val iamHost: String? = null
 
@@ -57,18 +60,19 @@ class IamEsbService {
         val content = objectMapper.writeValueAsString(iamCreateApiReq)
         logger.info("v3 createRelationResource url[$url]")
         logger.info("v3 createRelationResource body[$content]")
-        val mediaType = MediaType.parse("application/json; charset=utf-8")
+        val mediaType = "application/json; charset=utf-8".toMediaTypeOrNull()
         val requestBody = RequestBody.create(mediaType, content)
         val request = Request.Builder().url(url)
-                .post(requestBody)
-                .build()
+            .headers(iamCreateApiReq.toMap().toHeaders())
+            .post(requestBody)
+            .build()
         OkhttpUtils.doHttp(request).use {
             if (!it.isSuccessful) {
                 logger.warn("bkiam v3 request failed url:$url response $it")
                 // 请求错误
                 throw RemoteServiceException("bkiam v3 request failed, response: ($it)")
             }
-            val responseStr = it.body()!!.string()
+            val responseStr = it.body!!.string()
             logger.info("v3 createRelationResource responseStr[$responseStr]")
             val iamApiRes = objectMapper.readValue<Map<String, Any>>(responseStr)
             if (iamApiRes["code"] != 0 || iamApiRes["result"] == false) {
@@ -87,19 +91,20 @@ class IamEsbService {
         iamPermissionUrl.bk_app_code = appCode!!
         iamPermissionUrl.bk_app_secret = appSecret!!
         val content = objectMapper.writeValueAsString(iamPermissionUrl)
-        val mediaType = MediaType.parse("application/json; charset=utf-8")
+        val mediaType = "application/json; charset=utf-8".toMediaTypeOrNull()
         val requestBody = RequestBody.create(mediaType, content)
         logger.info("getPermissionUrl url:$url")
         logger.info("getPermissionUrl content:$content body:$requestBody")
         val request = Request.Builder().url(url)
-                .post(requestBody)
-                .build()
+            .headers(iamPermissionUrl.toMap().toHeaders())
+            .post(requestBody)
+            .build()
         OkhttpUtils.doHttp(request).use {
             if (!it.isSuccessful) {
                 // 请求错误
                 throw RemoteServiceException("bkiam v3 request failed, response: ($it)")
             }
-            val responseStr = it.body()!!.string()
+            val responseStr = it.body!!.string()
             logger.info("v3 getPermissionUrl responseStr[$responseStr]")
             val iamApiRes = objectMapper.readValue<Map<String, Any>>(responseStr)
             if (iamApiRes["code"] != 0 || iamApiRes["result"] == false) {
@@ -113,8 +118,8 @@ class IamEsbService {
     }
 
     /**
-	 * 生成请求url
-	 */
+     * 生成请求url
+     */
     private fun getAuthRequestUrl(uri: String): String {
         val newUrl = if (iamHost?.endsWith("/")!!) {
             iamHost + uri

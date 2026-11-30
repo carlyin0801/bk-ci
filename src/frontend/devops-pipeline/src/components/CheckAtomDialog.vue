@@ -6,26 +6,63 @@
         :width="650"
         :position="{ top: '100' }"
         :auto-close="false"
-        @confirm="handleAtomCheck"
-        @cancel="cancleAtomCheck">
+    >
         <div v-bkloading="{ isLoading }">
-            <bk-form form-type="vertical" :model="data" ref="checkForm">
-                <bk-form-item v-if="data.desc" :label="$t('editPage.checkDesc')">
-                    <div style="white-space: pre-wrap;word-break:break-all;">{{data.desc}}</div>
+            <bk-form
+                form-type="vertical"
+                :model="data"
+                ref="checkForm"
+            >
+                <bk-form-item
+                    v-if="data.desc"
+                    :label="$t('editPage.checkDesc')"
+                >
+                    <mavon-editor
+                        class="markdown-desc"
+                        :editable="false"
+                        default-open="preview"
+                        :subfield="false"
+                        :toolbars-flag="false"
+                        :external-link="false"
+                        :box-shadow="false"
+                        preview-background="#fff"
+                        v-model="data.desc"
+                    >
+                    </mavon-editor>
                 </bk-form-item>
-                <bk-form-item :label="$t('editPage.checkResult')"
+                <bk-form-item
+                    :label="$t('editPage.checkResult')"
                     required
                     error-display-type="normal"
                     property="status"
                     :rules="[requireRule]"
                 >
                     <bk-radio-group v-model="data.status">
-                        <bk-radio class="choose-item" :value="'PROCESS'">{{ $t('editPage.agree') }}</bk-radio>
-                        <bk-radio class="choose-item" :value="'ABORT'">{{ $t('editPage.abort') }}</bk-radio>
+                        <bk-radio
+                            class="choose-item"
+                            :value="'PROCESS'"
+                        >
+                            {{ $t('editPage.agree') }}
+                        </bk-radio>
+                        <bk-radio
+                            class="choose-item"
+                            :value="'ABORT'"
+                        >
+                            {{ $t('editPage.abort') }}
+                        </bk-radio>
                     </bk-radio-group>
                 </bk-form-item>
-                <bk-form-item>
-                    <bk-input style="width: 98%" type="textarea" v-model="data.suggest" :placeholder="$t('editPage.checkSuggestTips')" class="check-suggest"></bk-input>
+                <bk-form-item
+                    v-bind="suggestFormItemProps"
+                    error-display-type="normal"
+                >
+                    <bk-input
+                        style="width: 98%"
+                        type="textarea"
+                        v-model="data.suggest"
+                        :placeholder="$t('editPage.checkSuggestTips')"
+                        class="check-suggest"
+                    ></bk-input>
                 </bk-form-item>
                 <bk-form-item>
                     <check-params
@@ -37,6 +74,22 @@
                 </bk-form-item>
             </bk-form>
         </div>
+        <template #footer>
+            <bk-button
+                :theme="'primary'"
+                :disabled="isReviewer"
+                @click="handleAtomCheck"
+                class="mr10"
+            >
+                {{ $t('confirm') }}
+            </bk-button>
+            <bk-button
+                :theme="'default'"
+                @click="cancelAtomCheck"
+            >
+                {{ $t('cancel') }}
+            </bk-button>
+        </template>
     </bk-dialog>
 </template>
 
@@ -84,11 +137,17 @@
                     status: '',
                     suggest: '',
                     desc: '',
-                    params: []
+                    params: [],
+                    suggestRequired: false
                 },
                 requireRule: {
                     required: true,
                     message: this.$t('editPage.checkResultTip'),
+                    trigger: 'blur'
+                },
+                suggestRequireRule: {
+                    regex: /\S+/,
+                    message: this.$t('editPage.checkSuggestTips'),
                     trigger: 'blur'
                 },
                 paramRequiredTips: {
@@ -101,6 +160,26 @@
         computed: {
             routerParams () {
                 return this.$route.params
+            },
+            isReviewer () {
+                return !this.data.buildId
+            },
+            suggestRequired () {
+                return this.data.suggestRequired ?? false
+            },
+            suggestFormItemProps () {
+                if (this.suggestRequired) {
+                    return {
+                        label: this.$t('editPage.checkSuggest'),
+                        required: true,
+                        property: 'suggest',
+                        rules: [this.suggestRequireRule],
+                        errorDisplayType: 'normal'
+                    }
+                }
+                return {
+                    label: this.$t('editPage.checkSuggest')
+                }
             }
         },
         watch: {
@@ -120,7 +199,7 @@
                 'getCheckAtomInfo',
                 'handleCheckAtom'
             ]),
-            cancleAtomCheck () {
+            cancelAtomCheck () {
                 this.toggleCheck(false)
                 this.$refs.checkForm.clearError()
             },
@@ -134,7 +213,11 @@
                         elementId: this.element.id
                     }
                     const res = await this.getCheckAtomInfo(postData)
-                    this.data = Object.assign(res, { status: '' })
+                    const action = this.$route.query.action
+                    const status = action === 'reject'
+                        ? 'ABORT'
+                        : (action === 'approve' || action === 'modify' ? 'PROCESS' : '')
+                    this.data = Object.assign(res, { status })
                 } catch (err) {
                     this.$showTips({
                         theme: 'error',
@@ -200,7 +283,7 @@
     }
 </script>
 
-<style lang="scss">
+<style lang="scss" scoped>
     .check-atom-form {
         .choose-item {
             margin-right: 30px;
@@ -208,5 +291,16 @@
         .check-suggest {
             margin-top: 0px;
         }
+    }
+    .markdown-desc {
+        min-height: 50px !important;
+        max-height: 300px !important;
+        ::v-deep .v-show-content {
+            word-break: break-word;
+            overflow-wrap: anywhere;
+        }
+    }
+    ::v-deep .bk-label-text {
+        font-weight: bold;
     }
 </style>

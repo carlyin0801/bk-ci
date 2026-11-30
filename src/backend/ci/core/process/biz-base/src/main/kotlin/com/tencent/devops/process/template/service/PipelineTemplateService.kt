@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,12 +27,18 @@
 
 package com.tencent.devops.process.template.service
 
+import com.tencent.devops.common.api.constant.CommonMessageCode
 import com.tencent.devops.common.api.pojo.Result
 import com.tencent.devops.common.api.util.JsonUtil
+import com.tencent.devops.common.client.Client
 import com.tencent.devops.common.pipeline.Model
+import com.tencent.devops.common.pipeline.container.VMBuildContainer
+import com.tencent.devops.common.pipeline.type.StoreDispatchType
+import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.process.engine.dao.template.TemplateDao
 import com.tencent.devops.process.pojo.template.TemplateDetailInfo
 import com.tencent.devops.process.pojo.template.TemplateType
+import com.tencent.devops.store.api.image.ServiceStoreImageResource
 import org.jooq.DSLContext
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
@@ -43,25 +49,67 @@ import org.springframework.util.StringUtils
 @Service
 class PipelineTemplateService @Autowired constructor(
     private val dslContext: DSLContext,
-    private val templateDao: TemplateDao
+    private val templateDao: TemplateDao,
+    private val client: Client
 ) {
 
-    fun getTemplateDetailInfo(templateCode: String): Result<TemplateDetailInfo?> {
+    fun getTemplateDetailInfo(templateCode: String): TemplateDetailInfo? {
         logger.info("getTemplateDetailInfo templateCode is:$templateCode")
         var templateRecord = templateDao.getLatestTemplate(dslContext, templateCode)
         if (templateRecord.srcTemplateId != null && templateRecord.type == TemplateType.CONSTRAINT.name) {
             templateRecord = templateDao.getLatestTemplate(dslContext, templateRecord.srcTemplateId)
         }
-        return Result(
-            TemplateDetailInfo(
+        return TemplateDetailInfo(
                 templateCode = templateRecord.id,
                 templateName = templateRecord.templateName,
                 templateModel = if (!StringUtils.isEmpty(templateRecord.template)) JsonUtil.to(
                     templateRecord.template,
                     Model::class.java
-                ) else null
+                ) else null,
+                templateVersion = templateRecord.version
             )
-        )
+    }
+
+    fun checkImageReleaseStatus(userId: String, templateCode: String): Result<String?> {
+        logger.info("start checkImageReleaseStatus templateCode is:$templateCode")
+        val templateModel = getTemplateDetailInfo(templateCode)?.templateModel
+            ?: return I18nUtil.generateResponseDataObject(
+                CommonMessageCode.SYSTEM_ERROR,
+                language = I18nUtil.getLanguage(userId)
+            )
+        var code: String? = null
+        val images = mutableSetOf<String>()
+        run releaseStatus@{
+            templateModel.stages.forEach { stage ->
+                stage.containers.forEach imageInfo@{ container ->
+                    if (container is VMBuildContainer && container.dispatchType is StoreDispatchType) {
+                        val imageCode = (container.dispatchType as StoreDispatchType).imageCode
+                        val imageVersion = (container.dispatchType as StoreDispatchType).imageVersion
+                        val image = imageCode + imageVersion
+                        if (imageCode.isNullOrBlank() || imageVersion.isNullOrBlank()) {
+                            return@imageInfo
+                        } else {
+                            if (images.contains(image)) {
+                                return@imageInfo
+                            } else {
+                                images.add(image)
+                            }
+                            if (!isRelease(imageCode, imageVersion)) {
+                                code = imageCode
+                            }
+                            return@releaseStatus
+                        }
+                    } else {
+                        return@imageInfo
+                    }
+                }
+            } }
+        return Result(code)
+    }
+
+    private fun isRelease(imageCode: String, imageVersion: String): Boolean {
+        return client.get(ServiceStoreImageResource::class)
+            .isReleasedStatus(imageCode, imageVersion).data!!
     }
 
     companion object {

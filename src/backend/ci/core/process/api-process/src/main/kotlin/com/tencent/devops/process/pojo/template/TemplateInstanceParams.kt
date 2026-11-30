@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,23 +27,40 @@
 
 package com.tencent.devops.process.pojo.template
 
+import com.tencent.devops.common.api.enums.ScmType
 import com.tencent.devops.common.pipeline.pojo.BuildFormProperty
 import com.tencent.devops.common.pipeline.pojo.BuildNo
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import com.tencent.devops.common.pipeline.pojo.TemplateInstanceField
+import com.tencent.devops.common.pipeline.pojo.element.Element
+import io.swagger.v3.oas.annotations.media.Schema
 
 /**
  * deng
  * 2019-01-10
  */
-@ApiModel("模板实例参数模型")
+@Schema(title = "模板实例参数模型")
 data class TemplateInstanceParams(
-    @ApiModelProperty("流水线模型", required = false)
+    @get:Schema(title = "流水线模型", required = false)
     val pipelineId: String,
-    @ApiModelProperty("流水线名称", required = false)
+    @get:Schema(title = "流水线名称", required = false)
     val pipelineName: String,
-    @ApiModelProperty("构建号，不建议使用", required = false)
+    @get:Schema(title = "构建号", required = false)
     val buildNo: BuildNo?,
-    @ApiModelProperty("流水线变量列表", required = false)
-    val param: List<BuildFormProperty>
+    @get:Schema(title = "流水线变量列表", required = false)
+    val param: List<BuildFormProperty>,
+    @get:Schema(title = "是否更新了推荐版本号基准值", required = false)
+    val updateBuildNo: Boolean? = null,
+    @get:Schema(title = "yaml文件代码库hashId", required = false)
+    val repoHashId: String? = null,
+    @get:Schema(title = "yaml文件路径", required = false)
+    val filePath: String? = null,
+    @get:Schema(title = "yaml文件代码库类型", required = false)
+    val scmType: ScmType? = null,
+    @get:Schema(title = "触发器", required = false)
+    val triggerElements: List<Element>? = null,
+    /**
+     * 流水线覆盖模版字段
+     */
+    @get:Schema(title = "覆盖模版字段", required = false)
+    var overrideTemplateField: TemplateInstanceField? = null
 )

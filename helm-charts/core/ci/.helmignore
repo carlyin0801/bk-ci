@@ -22,5 +22,5 @@
 *.tmproj
 .vscode/
 bk*.tgz
-build/
+base/
 build_chart.py

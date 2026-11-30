@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -33,26 +33,47 @@ import com.tencent.devops.repository.api.UserGithubResource
 import com.tencent.devops.repository.pojo.AuthorizeResult
 import com.tencent.devops.repository.pojo.github.GithubAppUrl
 import com.tencent.devops.repository.service.github.GithubOAuthService
-import com.tencent.devops.repository.service.github.GithubTokenService
 import com.tencent.devops.repository.service.github.IGithubService
 import org.springframework.beans.factory.annotation.Autowired
 
 @RestResource
 class UserGithubResourceImpl @Autowired constructor(
     private val githubService: IGithubService,
-    private val githubOAuthService: GithubOAuthService,
-    private val githubTokenService: GithubTokenService
+    private val githubOAuthService: GithubOAuthService
 ) : UserGithubResource {
-    override fun getProject(userId: String, projectId: String, repoHashId: String?): Result<AuthorizeResult> {
-        return Result(githubService.getProject(projectId, userId, repoHashId))
-    }
-
-    override fun deleteToken(userId: String): Result<Boolean> {
-        githubTokenService.deleteAccessToken(userId)
-        return Result(true)
+    override fun getProject(
+        userId: String,
+        projectId: String,
+        repoHashId: String?,
+        oauthUserId: String?
+    ): Result<AuthorizeResult> {
+        return Result(
+            githubService.getProject(
+                projectId = projectId,
+                userId = userId,
+                repoHashId = repoHashId,
+                oauthUserId = oauthUserId
+            )
+        )
     }
 
     override fun getGithubAppUrl(): Result<GithubAppUrl> {
         return Result(githubOAuthService.getGithubAppUrl())
+    }
+
+    override fun isOAuth(
+        userId: String,
+        projectId: String,
+        refreshToken: Boolean?,
+        resetType: String?
+    ): Result<AuthorizeResult> {
+        return Result(
+            githubService.isOAuth(
+                userId = userId,
+                projectId = projectId,
+                refreshToken = refreshToken,
+                resetType = resetType
+            )
+        )
     }
 }

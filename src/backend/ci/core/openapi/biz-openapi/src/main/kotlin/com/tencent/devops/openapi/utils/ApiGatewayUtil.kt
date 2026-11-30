@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -49,8 +49,10 @@ class ApiGatewayUtil @Autowired constructor(
             ChannelCode.GIT
         } else if (consulTag.contains("auto")) {
             ChannelCode.GONGFENGSCAN
+        } else if (consulTag.contains("creative")) {
+            ChannelCode.CREATIVE_STREAM
         } else {
-            ChannelCode.BS
+            ChannelCode.getRequestChannelCode()
         }
     }
 }

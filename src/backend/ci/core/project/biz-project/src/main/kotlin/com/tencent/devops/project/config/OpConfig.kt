@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,13 +27,12 @@
 
 package com.tencent.devops.project.config
 
+import com.tencent.devops.common.event.dispatcher.SampleEventDispatcher
 import com.tencent.devops.common.redis.RedisOperation
-import com.tencent.devops.common.service.gray.Gray
-import com.tencent.devops.common.service.gray.MacOSGray
 import com.tencent.devops.project.dao.ProjectDao
 import com.tencent.devops.project.dao.ProjectLabelRelDao
-import com.tencent.devops.project.dispatch.ProjectDispatcher
 import com.tencent.devops.project.service.OpProjectService
+import com.tencent.devops.project.service.ProjectService
 import com.tencent.devops.project.service.impl.DefaultOpProjectServiceImpl
 import org.jooq.DSLContext
 import org.springframework.beans.factory.annotation.Autowired
@@ -41,8 +40,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 
-@Suppress("ALL")
 @Configuration
+@Suppress("LongParameterList")
 class OpConfig {
 
     @Bean
@@ -51,17 +50,15 @@ class OpConfig {
         @Autowired dslContext: DSLContext,
         @Autowired projectDao: ProjectDao,
         @Autowired projectLabelRelDao: ProjectLabelRelDao,
-        @Autowired projectDispatcher: ProjectDispatcher,
+        @Autowired projectDispatcher: SampleEventDispatcher,
         @Autowired redisOperation: RedisOperation,
-        @Autowired gray: Gray,
-        @Autowired macosGray: MacOSGray
+        @Autowired projectService: ProjectService
     ) = DefaultOpProjectServiceImpl(
         dslContext = dslContext,
         projectDao = projectDao,
         projectLabelRelDao = projectLabelRelDao,
         projectDispatcher = projectDispatcher,
         redisOperation = redisOperation,
-        gray = gray,
-        macosGray = macosGray
+        projectService = projectService
     )
 }

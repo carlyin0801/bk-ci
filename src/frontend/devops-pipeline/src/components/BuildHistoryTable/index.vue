@@ -1,199 +1,852 @@
 <template>
-    <div class="build-history-table-container">
-        <bk-table
-            class="bkdevops-build-history-table"
-            :data="data"
-            :row-class-name="handleRowStyle"
-            :empty-text="$t('history.filterNullTips')"
-            @row-click="handleRowClick"
-            @header-dragend="handleDragend"
-            size="small">
-            <bk-table-column v-for="col in columnList" v-bind="col" :key="col.prop">
-                <template v-if="col.prop === 'buildNum'" v-slot="props">
-                    <span class="build-num-status">
-                        <router-link :class="{ [props.row.status]: true }" :to="getArchiveUrl(props.row)">{{ getBuildNumHtml(props.row) }}</router-link>
-                        <logo v-if="props.row.status === 'STAGE_SUCCESS'" v-bk-tooltips="$t('details.statusMap.STAGE_SUCCESS')" name="flag" class="devops-icon" size="12" fill="#34d97b" />
-                        <i v-else-if="retryable(props.row)" title="rebuild" class="devops-icon icon-retry" @click.stop="retry(props.row.id)" />
-                        <i v-else-if="props.row.status === 'QUEUE' || props.row.status === 'RUNNING' || !props.row.endTime"
-                            :class="{
-                                'devops-icon': true,
-                                'spin-icon': true,
-                                'running-icon': true,
-                                'icon-hourglass': props.row.status === 'QUEUE',
-                                'icon-circle-2-1': props.row.status === 'RUNNING' || !props.row.endTime
+    <div
+        class="build-history-table-container"
+        v-bkloading="{ isLoading }"
+    >
+        <filter-bar
+            @query="handlePageChange"
+        />
+        <bk-exception
+            class="no-build-history-exception"
+            v-if="!isLoading && !isQuerying && buildHistoryList.length === 0"
+            type="empty"
+        >
+            <div class="no-build-history-box">
+                <span>{{ $t(isDebug ? 'noDebugRecords' : 'noBuildHistory') }}</span>
+                <div class="no-build-history-box-tip">
+                    <div class="no-build-history-box-rows">
+                        <p
+                            v-for="(row, index) in emptyTips"
+                            :key="index"
+                        >
+                            {{ $t(row) }}
+                        </p>
+                    </div>
+                    <template v-if="!archiveFlag">
+                        <bk-button
+                            v-if="!isReleasePipeline && !isDebug"
+                            @click="goEdit"
+                            theme="primary"
+                            size="large"
+                            v-perm="{
+                                hasPermission: canEdit,
+                                disablePermissionApi: true,
+                                permissionData: {
+                                    projectId,
+                                    resourceType: RESOURCE_TYPE.PIPELINE,
+                                    resourceCode: pipelineId,
+                                    action: RESOURCE_ACTION.EDIT
+                                }
                             }"
                         >
-                        </i>
-                    </span>
-                </template>
-                <template v-else-if="col.prop === 'stageStatus'" v-slot="props">
-                    <stage-steps v-if="props.row.stageStatus" :steps="props.row.stageStatus"></stage-steps>
-                    <span v-else>--</span>
-                </template>
-                <template v-else-if="col.prop === 'material'" v-slot="props">
-                    <template v-if="Array.isArray(props.row.material) && props.row.material.length > 0">
-                        <div v-for="material in props.row.material" :key="material.aliasName" class="material-item">
-                            <p :title="generateMaterial(material)" :class="{ 'show-commit-times': material.commitTimes > 1 }">{{ generateMaterial(material) }}</p>
-                            <span class="material-commit-id" v-if="material.newCommitId" :title="material.newCommitId" @click.stop="goCodeRecords(props.row, material.aliasName)">
-                                <span class="commit-nums">{{ material.newCommitId.slice(0, 8) }}</span>
-                                <span class="commit-times" v-if="material.commitTimes > 1">{{ material.commitTimes }} commit</span>
+                            {{ $t('goEdit') }}
+                        </bk-button>
+                        <span
+                            v-else
+                            v-bk-tooltips="tooltip"
+                        >
+                            <bk-button
+                                :disabled="!executable"
+                                @click="buildNow"
+                                theme="primary"
+                                size="large"
+                                v-perm="{
+                                    hasPermission: canExecute,
+                                    disablePermissionApi: true,
+                                    permissionData: {
+                                        projectId,
+                                        resourceType: RESOURCE_TYPE.PIPELINE,
+                                        resourceCode: pipelineId,
+                                        action: RESOURCE_ACTION.EXECUTE
+                                    }
+                                }"
+                            >
+                                {{ $t(isDebug ? 'debugNow' : 'buildNow') }}
+                            </bk-button>
+                        </span>
+                    </template>
+                </div>
+            </div>
+        </bk-exception>
+        <div
+            class="bkdevops-build-history-table-wrapper"
+            ref="tableBox"
+            :style="{ height: `${tableHeight}px` }"
+            v-else
+        >
+            <bk-table
+                class="bkdevops-build-history-table"
+                :max-height="$refs?.tableBox?.offsetHeight"
+                :data="buildHistoryList"
+                :key="tableColumnKeys.join('-')"
+                :row-class-name="handleRowStyle"
+                :empty-text="$t('history.filterNullTips')"
+                :pagination="pagination"
+                @row-click="handleRowClick"
+                @header-dragend="handleDragend"
+                @page-change="handlePageChange"
+                @page-limit-change="handleLimitChange"
+            >
+                <bk-table-column
+                    :width="32"
+                    :resizable="false"
+                >
+                    <template v-slot="{ row }">
+                        <div
+                            v-if="row.artifactQuality && Object.keys(row.artifactQuality).length >= 3"
+                            @click.stop="toggleRowShowAll(row)"
+                        >
+                            <i :class="['devops-icon', 'shape-icon', row.showAll ? 'icon-down-shape' : 'icon-right-shape']" />
+                        </div>
+                    </template>
+                </bk-table-column>
+                <bk-table-column
+                    v-for="col in tableColumnFields"
+                    v-bind="col"
+                    :prop="col.id"
+                    :label="$t(col.label)"
+                    :key="col.id"
+                    show-overflow-tooltip
+                >
+                    <template
+                        v-if="col.id === 'buildNum'"
+                        v-slot="props"
+                    >
+                        <span class="build-num-status">
+                            <router-link
+                                :class="{ [props.row.status]: true }"
+                                :to="getArchiveUrl(props.row)"
+                            >
+                                {{ getBuildNumHtml(props.row) }}
+                            </router-link>
+                            <logo
+                                v-if="props.row.status === 'STAGE_SUCCESS'"
+                                v-bk-tooltips="$t('details.statusMap.STAGE_SUCCESS')"
+                                name="flag"
+                                class="devops-icon"
+                                size="12"
+                                fill="#34d97b"
+                            />
+                            <i
+                                v-else-if="
+                                    props.row.status === 'QUEUE' ||
+                                        props.row.status === 'RUNNING' ||
+                                        !props.row.endTime
+                                "
+                                :class="{
+                                    'devops-icon': true,
+                                    'icon-hourglass hourglass-queue': props.row.status === 'QUEUE',
+                                    'icon-circle-2-1 spin-icon': props.row.status === 'RUNNING' || !props.row.endTime
+                                }"
+                            >
+                            </i>
+                        </span>
+                    </template>
+                    <template
+                        v-else-if="col.id === 'stageStatus'"
+                        v-slot="props"
+                    >
+                        <stage-steps
+                            v-if="props.row.stageStatus"
+                            :steps="props.row.stageStatus"
+                            :build-id="props.row.id"
+                            :progress-loader="loadStageProgress"
+                            @show-progress-detail="showStageProgressDetail(props.row, $event)"
+                        ></stage-steps>
+                        <span v-else>--</span>
+                    </template>
+                    <template
+                        v-else-if="col.id === 'material'"
+                        v-slot="props"
+                    >
+                        <div
+                            class="build-material-cell"
+                            v-for="(material, mIndex) in props.row.visibleMaterial"
+                            :key="mIndex"
+                        >
+                            <MaterialItem
+                                :material="material"
+                                :show-more="false"
+                                :key="material.aliasName"
+                                @click.stop=""
+                            />
+                            <span
+                                :class="['commit-times', {
+                                    'commit-times-visible': material.commitTimes > 1
+                                }]"
+                            >
+                                {{ material.commitTimes }}
+                            </span>
+                            <span
+                                :class="['show-all-material-entry', 'history-text-link', {
+                                    'show-all-material-entry-visible': props.row.material.length > 3
+                                        && props.row.visibleMaterial.length === mIndex + 1
+                                }]"
+                                @click.stop="showMoreMaterial(props.row, mIndex)"
+                            >
+                                <i class="devops-icon icon-ellipsis" />
+                            </span>
+                        </div>
+                        <span v-if="props.row.visibleMaterial.length === 0">--</span>
+                    </template>
+                    <template
+                        v-else-if="col.id === 'artifactList'"
+                        v-slot="props"
+                    >
+                        <template v-if="props.row.hasArtifactories">
+                            <div class="artifact-list-cell">
+                                <p
+                                    class="artifact-entry history-text-link"
+                                    @click.stop="(e) => showArtifactoriesPopup(e, props.row.index)"
+                                    v-html="`${getArtifactUnitHtml(props.row)}<span>（${props.row.sumSize}）</span>`"
+                                />
+                                <div
+                                    v-if="props.row.shortUrl"
+                                    @click.stop=""
+                                >
+                                    <bk-popover
+                                        theme="light"
+                                        trigger="click"
+                                        placement="bottom-end"
+                                    >
+                                        <bk-button
+                                            text
+                                            theme="primary"
+                                        >
+                                            <i class="devops-icon icon-qrcode" />
+                                        </bk-button>
+                                        <div
+                                            class="build-qrcode-popup"
+                                            slot="content"
+                                        >
+                                            <span v-html="$t('scanQRCodeView')"></span>
+                                            <qrcode
+                                                :text="props.row.shortUrl"
+                                                :size="76"
+                                            >
+                                                {{ props.row.shortUrl }}
+                                            </qrcode>
+                                        </div>
+                                    </bk-popover>
+                                </div>
+                            </div>
+                        </template>
+                        <span v-else>--</span>
+                    </template>
+                    <template
+                        v-else-if="col.id === 'appVersions'"
+                        v-slot="props"
+                    >
+                        <template v-if="props.row.appVersions.length">
+                            <div
+                                class="build-app-version-list"
+                                v-bk-tooltips="versionToolTipsConf"
+                            >
+                                <p
+                                    v-for="(appVersion, index) in props.row.visibleAppVersions"
+                                    :key="index"
+                                >
+                                    {{ appVersion }}
+                                </p>
+                            </div>
+                            <div id="app-version-tooltip-content">
+                                <p
+                                    v-for="(appVersion, index) in props.row.appVersions"
+                                    :key="index"
+                                >
+                                    {{ appVersion }}
+                                </p>
+                            </div>
+                        </template>
+                        <span v-else>--</span>
+                    </template>
+                    <template
+                        v-else-if="col.id === 'artifactQuality'"
+                        v-slot="{ row }"
+                    >
+                        <div
+                            v-if="row.artifactQuality && Object.keys(row.artifactQuality).length"
+                            class="artifact-quality"
+                        >
+                            <ArtifactQuality
+                                :data="row.showAll ? row.artifactQuality : getSlicedData(row)"
+                            />
+                            <div
+                                v-if="Object.keys(row.artifactQuality).length >= 3"
+                                class="more-btn"
+                                @click.stop="toggleRowShowAll(row)"
+                            >
+                                <span>
+                                    {{ row.showAll ? $t('settings.fold') : $t('totalArtifactCount', [Object.keys(row.artifactQuality).length]) }}
+                                    <i :class="['devops-icon', 'angle-icon', row.showAll ? 'icon-angle-up' : 'icon-angle-down']" />
+                                </span>
+                            </div>
+                        </div>
+                        <span v-else>--</span>
+                    </template>
+                    <template
+                        v-else-if="col.id === 'startType'"
+                        v-slot="props"
+                    >
+                        <p class="trigger-cell">
+                            <logo
+                                size="14"
+                                :name="props.row.startType"
+                            />
+                            <span>{{ props.row.userId }}</span>
+                        </p>
+                    </template>
+                    <template
+                        v-else-if="col.id === 'entry'"
+                        v-slot="props"
+                    >
+                        <p
+                            class="entry-link"
+                            @click.stop="showLog(props.row)"
+                        >
+                            {{ $t("history.completedLog") }}
+                        </p>
+                    </template>
+                    <template
+                        v-else-if="col.id === 'remark'"
+                        v-slot="props"
+                    >
+                        <div class="remark-cell">
+                            <div
+                                @click.stop=""
+                                v-if="activeRemarkIndex === props.row.index"
+                                class="pipeline-build-remark-editor"
+                            >
+                                <bk-input
+                                    type="textarea"
+                                    ref="remarkInput"
+                                    rows="3"
+                                    :disabled="isChangeRemark"
+                                    :maxlength="4096"
+                                    class="remark-input"
+                                    v-model.trim="tempRemark"
+                                />
+                                <i
+                                    v-if="isChangeRemark"
+                                    class="devops-icon icon-circle-2-1 spin-icon"
+                                />
+                                <template v-else>
+                                    <i
+                                        class="devops-icon icon-check-small"
+                                        @click.stop="handleRemarkChange(props.row)"
+                                    />
+                                    <i
+                                        class="devops-icon icon-close-small"
+                                        @click.stop="resetRemark"
+                                    />
+                                </template>
+                            </div>
+                            <template v-else>
+                                <span
+                                    :class="{ 'remark-span': true, active: props.row.active }"
+                                    v-bk-tooltips="{
+                                        allowHTML: false,
+                                        content: props.row.remark,
+                                        maxWidth: 500,
+                                        disabled: !props.row.remark, delay: [300, 0]
+                                    }"
+                                >
+                                    {{ props.row.remark || "--" }}
+                                </span>
+                                <i
+                                    v-if="!archiveFlag"
+                                    class="devops-icon icon-edit-line remark-entry"
+                                    @click.stop="activeRemarkInput(props.row)"
+                                />
+                                <i
+                                    v-if="!archiveFlag && props.row.remark"
+                                    class="bk-icon icon-copy remark-entry"
+                                    @click.stop="coptRemark(props.row)"
+                                />
+                            </template>
+                        </div>
+                    </template>
+                    <template
+                        v-else-if="col.id === 'pipelineVersion'"
+                        v-slot="props"
+                    >
+                        <div>
+                            <span>{{ props.row.pipelineVersionName ?? '--' }}</span>
+                            <span
+                                v-if="props.row.versionChange"
+                                @click.stop="showVersionDiffDialog(props.row.index)"
+                            >
+                                <logo
+                                    v-bk-tooltips="$t('details.pipelineVersionDiffTips')"
+                                    size="12"
+                                    class="version-tips"
+                                    name="warning-circle"
+                                />
                             </span>
                         </div>
                     </template>
-                    <span v-else>--</span>
-                </template>
-                <template v-else-if="col.prop === 'artifactList'" v-slot="props">
-                    <template v-if="props.row.hasArtifactories">
-                        <div class="artifact-list-cell">
-                            <qrcode v-if="props.row.active && props.row.shortUrl" :text="props.row.shortUrl" :size="76">{{props.row.shortUrl}}</qrcode>
-                            <p class="artifact-entry history-text-link" @click.stop="e => showArtifactoriesPopup(e, props.row.index)">{{ $t('history.fileUnit', [props.row.artifactList.length]) }}（{{props.row.sumSize}}）</p>
+                    <template
+                        v-else-if="col.id === 'errorCode'"
+                        v-slot="props"
+                    >
+                        <div
+                            v-if="props.row.errorInfoList.length > 0"
+                            class="error-code-cell"
+                        >
+                            <ul class="error-code-list">
+                                <li
+                                    class="error-code-item"
+                                    v-for="item in props.row.errorInfoList"
+                                    :key="item.taskId"
+                                >
+                                    <span v-if="item.title">{{ $t(item.title) }}</span>
+                                    <span>
+                                        ({{ item.errCode }})
+                                    </span>
+                                </li>
+                            </ul>
+                            <i
+                                @click.stop="showErrorInfoPopup(props.row.index)"
+                                class="devops-icon icon-list"
+                            />
                         </div>
+                        <span v-else>--</span>
                     </template>
-                    <span v-else>--</span>
-                </template>
-                <template v-else-if="col.prop === 'appVersions'" v-slot="props">
-                    <template v-if="props.row.appVersions.length">
-                        <div class="build-app-version-list" v-bk-tooltips="versionToolTipsConf">
-                            <p v-for="(appVersion, index) in props.row.visibleAppVersions" :key="index">{{ appVersion }}</p>
-                        </div>
-                        <div id="app-version-tooltip-content">
-                            <p v-for="(appVersion, index) in props.row.appVersions" :key="index">{{ appVersion }}</p>
-                        </div>
+                    <template
+                        v-else-if="col.id === 'operate'"
+                        v-slot="props"
+                    >
+                        <bk-button
+                            v-if="retryable(props.row)"
+                            :disabled="isCurPipelineLocked"
+                            text
+                            theme="primary"
+                            size="small"
+                            @click.stop="retry(props.row.id)"
+                        >
+                            {{ $t('history.reBuild') }}
+                        </bk-button>
                     </template>
-                    <span v-else>--</span>
+                </bk-table-column>
+                <template v-if="!archiveFlag">
+                    <bk-table-column
+                        type="setting"
+                        :tippy-options="{ zIndex: 3000 }"
+                    >
+                        <TableColumnSetting
+                            ref="tableSetting"
+                            :selected-column-keys="tableColumnKeys"
+                            :all-table-column-map="allTableColumnMap"
+                            @change="handleColumnChange"
+                            @reset="handleColumnReset"
+                        />
+                    </bk-table-column>
                 </template>
-                <template v-else-if="col.prop === 'startType'" v-slot="props">
-                    <p class="trigger-cell">
-                        <logo size="14" :name="props.row.startType" />
-                        <span>{{ props.row.userId }}</span>
-                    </p>
-                </template>
-                <template v-else-if="col.prop === 'entry'" v-slot="props">
-                    <p class="entry-link" @click.stop="showLog(props.row.id, props.row.buildNum, true)">
-                        {{ $t('history.completedLog') }}
-                    </p>
-                </template>
-                <template v-else-if="col.prop === 'remark'" v-slot="props">
-                    <div class="remark-cell">
-                        <span :class="{ 'remark-span': true, active: props.row.active }" :title="props.row.remark">
-                            {{ props.row.remark || '--' }}
+                <empty-exception
+                    slot="empty"
+                    type="search-empty"
+                    @clear="clearFilter"
+                />
+            </bk-table>
+        </div>
+
+        <bk-dialog
+            v-model="isShowMoreArtifactories"
+            render-directive="if"
+            :draggable="false"
+            :width="900"
+            ext-cls="history-dialog"
+            header-position="left"
+            :title="`#${activeBuild && activeBuild.buildNum} - ${$t('history.artifactList')}`"
+            @cancel="hideArtifactoriesPopup"
+            :style="{ '--dialog-top-translateY': `translateY(${dialogTopOffset}px)` }"
+        >
+            <template slot="header">
+                <div class="artifactory-popup-header">
+                    <span class="header-title">{{ $t('history.artifactList') }}</span>
+                    <span
+                        class="pipeline-name"
+                        v-bk-tooltips="{ content: pipelineName }"
+                    >{{ $t('pipeline') }}: {{ pipelineName }}</span>
+                    <span class="build-num">{{ $t('buildNum') }}: {{ `#${activeBuild && activeBuild.buildNum}` }}</span>
+                    <bk-button
+                        text
+                        theme="primary"
+                        class="outputs-btn"
+                        @click.stop="gotoArtifactoryList"
+                    >
+                        <span class="go-outputs-btn">
+                            <logo
+                                name="tiaozhuan"
+                                size="14"
+                            />
+                            {{ $t("goOutputs") }}
                         </span>
-                        <bk-popover ref="remarkPopup" trigger="click" theme="light" placement="left">
-                            <i class="devops-icon icon-edit remark-entry" @click.stop="activeRemarkInput(props.row)" />
-                            <div slot="content">
-                                <bk-input type="textarea" ref="remarkInput" rows="3" class="remark-input" v-model.trim="tempRemark" />
-                                <div class="remark-edit-footer">
-                                    <bk-button size="small" theme="primary" @click="handleRemarkChange(props.row)">{{ $t('confirm') }}</bk-button>
-                                    <bk-button size="small" @click="resetRemark">{{ $t('cancel') }}</bk-button>
-                                </div>
-                            </div>
-                        </bk-popover>
-                    </div>
-                </template>
-                <template v-else-if="col.prop === 'pipelineVersion'" v-slot="props">
-                    <div>
-                        <span>{{ props.row[col.prop] }}</span>
-                        <logo v-if="isNotLatest(props)" v-bk-tooltips="$t('details.pipelineVersionDiffTips')" size="12" class="version-tips" name="warning-circle" />
-                    </div>
-                </template>
-                <template v-else-if="col.prop === 'errorCode'" v-slot="props">
-                    <template v-if="Array.isArray(props.row.errorInfoList) && props.row.errorInfoList.length > 0">
-                        <div @click.stop="" class="error-code-item" :style="`max-width: ${col.width - 30}px`" v-for="item in props.row.errorInfoList" :key="item.taskId">
-                            <logo class="svg-error-icon" v-if="errorTypeMap[item.errorType]" :title="$t(errorTypeMap[item.errorType].title)" :name="errorTypeMap[item.errorType].icon" size="12"></logo>
-                            <span :title="item.errorMsg" v-if="item.errorMsg">{{ item.errorMsg }} </span>
-                        </div>
-                    </template>
-                    <span v-else>--</span>
-                </template>
-                <template v-else v-slot="props">
-                    {{ props.row[col.prop] }}
-                </template>
-            </bk-table-column>
-            <empty-tips v-if="emptyTipsConfig" class="build-list-table-empty-tips" slot="empty" v-bind="emptyTipsConfig"></empty-tips>
-        </bk-table>
-        <portal to="artifactory-popup">
-            <div ref="artifactPopup" class="artifact-list-popup" v-show="actifactories.length" v-bk-clickoutside="hideArtifactoriesPopup">
-                <div class="artifact-list-header">
-                    <h2>{{ $t('history.artifactList') }}</h2>
-                    <span @click.stop="gotoArtifactoryList" class="history-text-link">{{ $t('detail') }}</span>
+                    </bk-button>
                 </div>
-                <span ref="popupTriangle" class="popup-triangle"></span>
-                <ul class="artifact-list-ul" v-if="visibleIndex !== -1">
-                    <li v-for="artifactory in actifactories" :key="artifactory.name">
-                        <p>
-                            <span :title="artifactory.name" class="artifact-name">{{ artifactory.name }}</span>
-                            <span class="artifact-size">{{ artifactory.size }}</span>
-                        </p>
-                        <i class="devops-icon icon-download download-link history-text-link" @click.stop="downloadFile(artifactory)" />
-                        <Logo class="icon-copy" name="copy" size="12" v-if="artifactory.artifactoryType === 'PIPELINE'" @click.stop.native="copyToCustom(artifactory)"></Logo>
-                    </li>
-                    <footer v-if="needShowAll" @click.stop="showAllArtifactory" class="history-text-link">{{ $t('history.showAll') }}</footer>
-                </ul>
+            </template>
+            <!-- <p class="artifactory-popup-header">
+                    <bk-button
+                        text
+                        theme="primary"
+                        @click.stop="gotoArtifactoryList"
+                    >
+                        <span class="go-outputs-btn">
+                            <logo
+                                name="tiaozhuan"
+                                size="18"
+                            />
+                            {{ $t("goOutputs") }}
+                        </span>
+                    </bk-button>
+                </p> -->
+            <ul
+                class="build-artifact-list-ul"
+                v-if="visibleIndex !== -1"
+                :style="{ 'max-height': `${ulMaxHeight}px` }"
+            >
+                <li
+                    v-for="artifactory in actifactories"
+                    :key="artifactory.name"
+                >
+                    <p class="build-artifact-name">
+                        <i :class="['devops-icon', `icon-${artifactory.icon}`]"></i>
+                        <span
+                            :title="artifactory.name"
+                            class="artifact-name-span"
+                        >
+                            {{ artifactory.name }}
+                        </span>
+                        <span class="artifact-size">
+                            ({{ artifactory.size }})
+                        </span>
+                    </p>
+                    <div class="build-artifactory-operation">
+                        <bk-button
+                            v-if="artifactory.artifactoryType !== 'IMAGE'"
+                            text
+                            size="small"
+                            theme="primary"
+                            @click.stop="downloadFile(artifactory)"
+                        >
+                            {{ $t('download') }}
+                        </bk-button>
+                        <bk-button
+                            v-if="artifactory.artifactoryType === 'PIPELINE'"
+                            text
+                            size="small"
+                            theme="primary"
+                            @click.stop.native="copyToCustom(artifactory)"
+                        >
+                            {{ $t('history.copyToCustomArtifactory') }}
+                        </bk-button>
+                    </div>
+                </li>
+            </ul>
+            <footer slot="footer">
+                <bk-button @click="hideArtifactoriesPopup">
+                    {{ $t('close') }}
+                </bk-button>
+            </footer>
+        </bk-dialog>
+        <bk-dialog
+            v-model="isShowMoreMaterial"
+            render-directive="if"
+            :width="640"
+            header-position="left"
+            :title="`#${activeBuild && activeBuild.buildNum} - ${$t('editPage.material')}`"
+            @cancel="hideMoreMaterial"
+        >
+            <template v-if="activeBuild">
+                <div
+                    class="all-build-material-row"
+                    v-for="material in activeBuild.material"
+                    :key="material.aliasName"
+                >
+                    <MaterialItem
+                        :is-fit-content="false"
+                        :material="material"
+                        :show-more="false"
+                    />
+                </div>
+            </template>
+            <footer slot="footer">
+                <bk-button @click="hideMoreMaterial">
+                    {{ $t('close') }}
+                </bk-button>
+            </footer>
+        </bk-dialog>
+        <bk-dialog
+            v-model="showErorrInfoDialog"
+            render-directive="if"
+            :width="640"
+            header-position="left"
+            :title="`#${activeBuild && activeBuild.buildNum} - ${$t('history.errorCode')}`"
+            @cancel="hideErrorInfoPopup"
+        >
+            <ul
+                class="error-info-list"
+                v-if="activeBuild"
+            >
+                <li
+                    v-for="item in activeBuild.errorInfoList"
+                    :key="item.errCode"
+                >
+                    <logo
+                        :name="item.icon"
+                        size="18"
+                    />
+                    <p v-bk-tooltips="{ maxWidth: 600, content: item.errorMsg }">
+                        {{ $t(item.title) }} (<b>{{ item.errCode }}</b>): {{ item.errorMsg }}
+                    </p>
+                </li>
+            </ul>
+            <footer slot="footer">
+                <bk-button @click="hideErrorInfoPopup">
+                    {{ $t('close') }}
+                </bk-button>
+            </footer>
+        </bk-dialog>
+        <VersionDiffDialog
+            :visible.sync="isShowVersionDiffDialog"
+            :build-num="`#${activeBuild?.buildNum}`"
+            :build-id="activeBuild?.id"
+        />
+        <bk-sideslider
+            :is-show.sync="stageProgressSlider.isShow"
+            :quick-close="true"
+            :width="720"
+            ext-cls="stage-progress-slider"
+            @hidden="hideStageProgressDetail"
+        >
+            <div
+                slot="header"
+                class="stage-progress-slider-title"
+            >
+                <strong>{{ $t('progressDetail.title') }}</strong>
+                <span v-if="stageProgressSlider.meta">{{ stageProgressSlider.meta }}</span>
+                <bk-button
+                    v-if="canRefreshStageProgress"
+                    text
+                    :disabled="stageProgressSlider.loading"
+                    @click="reloadStageProgressDetail"
+                >
+                    <i :class="['devops-icon', 'icon-refresh', { 'spin-icon': stageProgressSlider.loading }]"></i>
+                    {{ $t('progressDetail.refresh') }}
+                </bk-button>
             </div>
-        </portal>
+            <div
+                slot="content"
+                :class="['stage-progress-slider-content', {
+                    'is-empty': !stageProgressTasks.length
+                }]"
+            >
+                <aside
+                    v-if="stageProgressTasks.length"
+                    class="stage-progress-task-list"
+                >
+                    <div
+                        v-for="(task, index) in stageProgressTasks"
+                        :key="`${task.taskName}-${index}`"
+                        :class="['stage-progress-task-item', { active: index === stageProgressSlider.activeTaskIndex }]"
+                        @click="stageProgressSlider.activeTaskIndex = index"
+                    >
+                        <span :title="task.taskName">{{ task.taskName || '--' }}</span>
+                    </div>
+                </aside>
+                <progress-detail-panel
+                    class="stage-progress-detail-panel"
+                    :build-id="stageProgressSlider.row?.id || ''"
+                    :detail-data="activeStageTaskProgressData"
+                    :show-empty="true"
+                />
+            </div>
+        </bk-sideslider>
     </div>
 </template>
 
 <script>
+    import FilterBar from '@/components/BuildHistoryTable/FilterBar'
+    import TableColumnSetting from '@/components/BuildHistoryTable/TableColumnSetting'
+    import MaterialItem from '@/components/ExecDetail/MaterialItem'
     import Logo from '@/components/Logo'
-    import emptyTips from '@/components/devops/emptyTips'
-    import { convertFileSize, convertMStoStringByRule, convertMiniTime, convertMStoString } from '@/utils/util'
-    import { BUILD_HISTORY_TABLE_DEFAULT_COLUMNS } from '@/utils/pipelineConst'
-    import qrcode from '@/components/devops/qrcode'
-    import { PROCESS_API_URL_PREFIX } from '@/store/constants'
-    import pipelineConstMixin from '@/mixins/pipelineConstMixin'
     import StageSteps from '@/components/StageSteps'
+    import ProgressDetailPanel from '@/components/ProgressDetailPanel'
+    import EmptyException from '@/components/common/exception'
+    import qrcode from '@/components/devops/qrcode'
+    import ArtifactQuality from '@/components/ExecDetail/artifactQuality'
+    import VersionDiffDialog from './VersionDiffDialog'
+    import { PROCESS_API_URL_PREFIX } from '@/store/constants'
+    import {
+        BUILD_HISTORY_TABLE_COLUMNS_MAP,
+        BUILD_HISTORY_TABLE_DEFAULT_COLUMNS,
+        errorTypeMap,
+        extForFile
+    } from '@/utils/pipelineConst'
+    import {
+        convertFileSize,
+        convertMStoString,
+        convertTime,
+        flatSearchKey,
+        copyToClipboard,
+        encodeArtifactDownloadUrl
+    } from '@/utils/util'
+    import webSocketMessage from '@/utils/webSocketMessage'
+    import { mapActions, mapGetters, mapState } from 'vuex'
 
+    import {
+        RESOURCE_ACTION,
+        RESOURCE_TYPE
+    } from '@/utils/permission'
+
+    const LS_COLUMN_KEY = 'shownColumnsKeys'
+    const LS_COLUMN_VERSION_KEY = 'shownColumnsKeysVersion'
+    const COLUMN_CONFIG_VERSION = '2'
+    function getInitSortedColumns () {
+        const lsColumns = localStorage.getItem(LS_COLUMN_KEY)
+        const lsColumnVersion = localStorage.getItem(LS_COLUMN_VERSION_KEY)
+        const columns = lsColumns ? JSON.parse(lsColumns) : BUILD_HISTORY_TABLE_DEFAULT_COLUMNS
+
+        if (lsColumns && lsColumnVersion !== COLUMN_CONFIG_VERSION && !columns.includes('operate')) {
+            return [...columns, 'operate']
+        }
+
+        return columns
+    }
     export default {
         name: 'build-history-table',
         components: {
             Logo,
             qrcode,
-            emptyTips,
-            StageSteps
+            StageSteps,
+            ProgressDetailPanel,
+            MaterialItem,
+            FilterBar,
+            TableColumnSetting,
+            ArtifactQuality,
+            EmptyException,
+            VersionDiffDialog
         },
-        mixins: [pipelineConstMixin],
         props: {
-            buildList: {
-                type: Array,
-                default: []
-            },
-            columns: {
-                type: Array,
-                default: BUILD_HISTORY_TABLE_DEFAULT_COLUMNS
-            },
-            emptyTipsConfig: {
-                type: Object
-            },
-            currentPipelineVersion: {
-                type: [String, Number],
-                default: 1
-            },
             showLog: {
                 type: Function
             },
-            loadingMore: {
-                type: Boolean
-            }
+            isDebug: Boolean
         },
         data () {
+            const initSortedColumns = getInitSortedColumns()
             return {
+                RESOURCE_ACTION,
+                RESOURCE_TYPE,
+                isShowMoreMaterial: false,
+                isShowMoreArtifactories: false,
+                showErorrInfoDialog: false,
                 activeIndex: 0,
+                activeRemarkIndex: 0,
                 tempRemark: '',
                 isChangeRemark: false,
-                activeRemarkIndex: -1,
                 visibleIndex: -1,
-                isShowAll: false,
                 retryingMap: {},
-                stoping: {}
+                buildHistories: [],
+                stoping: {},
+                isLoading: false,
+                tableColumnKeys: initSortedColumns,
+                tableHeight: null,
+                dialogTopOffset: null,
+                isShowVersionDiffDialog: false,
+                hasDownloadPermission: false,
+                stageProgressSlider: {
+                    isShow: false,
+                    loading: false,
+                    row: null,
+                    step: null,
+                    data: null,
+                    activeTaskIndex: 0,
+                    meta: ''
+                }
             }
         },
         computed: {
+            ...mapGetters({
+                historyPageStatus: 'pipelines/getHistoryPageStatus',
+                isReleasePipeline: 'atom/isReleasePipeline',
+                isCurPipelineLocked: 'atom/isCurPipelineLocked'
+            }),
+            ...mapState('atom', [
+                'pipelineInfo',
+                'activePipelineVersion'
+            ]),
+            allTableColumnMap () {
+                return BUILD_HISTORY_TABLE_COLUMNS_MAP
+            },
+            tableColumnFields () {
+                return this.tableColumnKeys
+                    .map(key => this.allTableColumnMap[key])
+                    .filter(col => col && !(col.id === 'operate' && (this.archiveFlag || this.isDebug)))
+            },
+            projectId () {
+                return this.$route.params.projectId
+            },
+            pipelineId () {
+                return this.$route.params.pipelineId
+            },
+            routePipelineVersion () {
+                return this.$route.params.version ? parseInt(this.$route.params.version) : this.pipelineInfo?.releaseVersion
+            },
+            canEdit () {
+                return this.pipelineInfo?.permissions.canEdit ?? true
+            },
+            canExecute () {
+                return this.pipelineInfo?.permissions.canExecute ?? true
+            },
+            isQuerying () {
+                return this.historyPageStatus?.isQuerying ?? false
+            },
+            canManualStartup () {
+                return this.pipelineInfo?.canManualStartup ?? true
+            },
+            pipelineName () {
+                return this.pipelineInfo?.pipelineName
+            },
+            executable () {
+                return !this.isCurPipelineLocked && ((this.canManualStartup && this.isReleasePipeline) || this.isDebug)
+            },
+            emptyTips () {
+                return [...(
+                    !this.isReleasePipeline && !this.isDebug
+                        ? [
+                            'onlyDraftBuildHistoryTips',
+                            'onlyDraftBuildHistoryIdTips'
+                        ]
+                        : this.canManualStartup
+                            ? [
+                                'noBuildHistoryTips'
+                            ]
+                            : []
+                ), 'buildHistoryIdTips']
+            },
+            tooltip () {
+                return this.executable
+                    ? {
+                        disabled: true
+                    }
+                    : {
+                        content: this.$t(!this.isReleasePipeline ? 'draftPipelineExecTips' : this.isCurPipelineLocked ? 'pipelineLockTips' : 'pipelineManualDisable'),
+                        delay: [300, 0]
+                    }
+            },
             versionToolTipsConf () {
                 return {
-                    allowHtml: true,
                     delay: 500,
                     content: '#app-version-tooltip-content'
+                }
+            },
+            pagination () {
+                const { count, pageSize, page } = this.historyPageStatus
+                return {
+                    limit: pageSize,
+                    current: page,
+                    count
                 }
             },
             statusIconMap () {
@@ -202,55 +855,44 @@
                     FAILED: 'close-circle-shape',
                     RUNNING: 'circle-2-1',
                     PAUSE: 'play-circle-shape',
+                    CANCELED: 'abort',
                     SKIP: 'redo-arrow'
                 }
             },
-            errorTypeMap () {
-                return [
-                    {
-                        title: 'systemError',
-                        icon: 'cog'
-                    },
-                    {
-                        title: 'userError',
-                        icon: 'user'
-                    },
-                    {
-                        title: 'thirdPartyError',
-                        icon: 'third-party'
-                    },
-                    {
-                        title: 'pluginError',
-                        icon: 'plugin'
-                    }
-                ]
-            },
-            data () {
-                return this.buildList.map((item, index) => {
+            buildHistoryList () {
+                return this.buildHistories.map((item, index) => {
                     const active = index === this.activeIndex
-                    const hasArtifactories = Array.isArray(item.artifactList) && item.artifactList.length > 0
+                    const hasArtifactories
+                        = Array.isArray(item.artifactList) && item.artifactList.length > 0
                     let shortUrl = ''
                     const appVersions = []
                     let sumSize = 0
+                    let fileCount = 0
+                    let folderCount = 0
                     const artifactories = hasArtifactories
-                        ? item.artifactList.map(artifactory => {
+                        ? item.artifactList.map((artifactory) => {
                             if (artifactory.shortUrl) {
                                 shortUrl = artifactory.shortUrl
                             }
                             if (artifactory.appVersion) {
                                 appVersions.push(`${artifactory.appVersion} (${artifactory.name})`)
                             }
+                            if (artifactory.folder) {
+                                folderCount++
+                            } else {
+                                fileCount++
+                            }
                             sumSize += artifactory.size
                             return {
                                 ...artifactory,
                                 name: artifactory.name,
+                                icon: extForFile(artifactory.name),
                                 size: convertFileSize(artifactory.size, 'B')
                             }
                         })
                         : []
-                    const needShowAll = hasArtifactories && item.artifactList.length > 11 && !this.isShowAll
                     const stageStatus = item.stageStatus
-                        ? item.stageStatus.slice(1).map(stage => ({
+                        ? item.stageStatus.slice(1).map((stage) => ({
                             ...stage,
                             tooltip: this.getStageTooltip(stage),
                             icon: this.statusIconMap[stage.status] || 'circle',
@@ -262,63 +904,241 @@
                         index,
                         active,
                         hasArtifactories,
-                        needShowAll,
                         shortUrl,
                         appVersions,
-                        visibleAppVersions: !active && Array.isArray(appVersions) && appVersions.length > 1 ? appVersions.slice(0, 1) : appVersions,
-                        startTime: item.startTime ? convertMiniTime(item.startTime) : '--',
-                        endTime: item.endTime ? convertMiniTime(item.endTime) : '--',
-                        queueTime: item.queueTime ? convertMiniTime(item.queueTime) : '--',
-                        executeTime: item.executeTime ? convertMStoStringByRule(item.executeTime) : '--',
-                        material: !active && Array.isArray(item.material) && item.material.length > 1 ? item.material.slice(0, 1) : item.material,
+                        visibleAppVersions:
+                            !active && Array.isArray(appVersions) && appVersions.length > 1
+                                ? appVersions.slice(0, 1)
+                                : appVersions,
+                        startTime: item.startTime ? convertTime(item.startTime) : '--',
+                        endTime: item.endTime ? convertTime(item.endTime) : '--',
+                        queueTime: item.queueTime ? convertTime(item.queueTime) : '--',
+                        totalTime: item.totalTime ? convertMStoString(item.totalTime) : '--',
+                        executeTime: item.executeTime ? convertMStoString(item.executeTime) : '--',
+                        visibleMaterial:
+                            Array.isArray(item.material) ? item.material.slice(0, !active ? 1 : 3) : [],
                         sumSize: convertFileSize(sumSize, 'B'),
-                        artifactories: needShowAll ? artifactories.slice(0, 11) : artifactories,
-                        visible: this.visibleIndex === index,
+                        fileCount,
+                        folderCount,
+                        artifactories,
                         stageStatus,
-                        errorInfoList: !active && Array.isArray(item.errorInfoList) && item.errorInfoList.length > 1 ? item.errorInfoList.slice(0, 1) : item.errorInfoList
+                        showAll: false,
+                        errorInfoList:
+                            (!active && Array.isArray(item.errorInfoList) && item.errorInfoList.length > 1
+                                ? item.errorInfoList.slice(0, 1)
+                                : item.errorInfoList)?.map(err => {
+                                    return {
+                                    ...err,
+                                    errCode: err?.errorCode ?? '--',
+                                    ...(
+                                        errorTypeMap[err.errorType] ?? {}
+                                    )
+                                }
+                                }) ?? []
                     }
                 })
             },
             actifactories () {
-                const { data, visibleIndex } = this
-                return data[visibleIndex] && data[visibleIndex].artifactories ? data[visibleIndex].artifactories : []
+                return this.activeBuild?.artifactories ?? []
+            },
+            activeBuild () {
+                const { buildHistoryList, visibleIndex } = this
+                return buildHistoryList[visibleIndex] ?? null
+            },
+            stageProgressTasks () {
+                return this.stageProgressSlider.data?.taskProgressList ?? []
+            },
+            activeStageTask () {
+                return this.stageProgressTasks[this.stageProgressSlider.activeTaskIndex] ?? null
+            },
+            activeStageTaskProgressData () {
+                const task = this.activeStageTask
+                if (!task) return null
+                return {
+                    taskProgressRete: task.taskProgressRete,
+                    taskName: task.taskName,
+                    jobExecutionOrder: task.jobExecutionOrder,
+                    progressDetail: task.progressDetail ?? {
+                        progress: {
+                            title: task.taskName,
+                            value: task.taskProgressRete
+                        },
+                        subtasks: null,
+                        timeline: null
+                    }
+                }
+            },
+            canRefreshStageProgress () {
+                const buildStatus = this.stageProgressSlider.row?.status
+                const stageStatus = this.stageProgressSlider.step?.status
+                return [buildStatus, stageStatus].some(status => ['RUNNING', 'QUEUE'].includes(status))
             },
             currentBuildId () {
-                const { data, visibleIndex } = this
-                return data[visibleIndex] && data[visibleIndex].id
+                return this.activeBuild.id
             },
-            needShowAll () {
-                return this.data[this.visibleIndex].needShowAll
+            historyQuerys () {
+                const { historyPageStatus: { query, searchKey, page, pageSize } } = this
+                return {
+                    query,
+                    searchKey,
+                    page,
+                    pageSize
+                }
             },
-            columnList () {
-                return this.columns.map(key => this.column[key]).filter(m => !!m)
+            ulMaxHeight () {
+                return window.innerHeight * 0.8 - 167
             },
-            column () {
-                Object.keys(this.BUILD_HISTORY_TABLE_COLUMNS_MAP).map(item => {
-                    if (this.customColumn.includes(item)) {
-                        const localStorageVal = localStorage.getItem(`${item}Width`)
-                        if (localStorageVal) {
-                            this.BUILD_HISTORY_TABLE_COLUMNS_MAP[item].width = localStorageVal
-                        }
-                    }
-                    return item
-                })
-                return this.BUILD_HISTORY_TABLE_COLUMNS_MAP
+            dialogWidth () {
+                return window.innerWidth * 0.8
+            },
+            archiveFlag () {
+                return this.$route.query.archiveFlag
             }
         },
         watch: {
-            buildList () {
-                this.resetRemark()
+            'activePipelineVersion.version' (newVersion) {
+                if ((newVersion !== this.routePipelineVersion)) {
+                    this.handlePageChange(1)
+                }
+            },
+            historyQuerys: {
+                handler (val) {
+                    const { query, searchKey, page, pageSize } = val
+                    const queryMap = new URLSearchParams({
+                        page,
+                        pageSize,
+                        ...query,
+                        ...flatSearchKey(searchKey)
+                    })
+                    this.$router.push({
+                        query: Object.fromEntries(queryMap.entries())
+                    })
+                },
+                deep: true
+            },
+            isShowVersionDiffDialog (val) {
+                if (!val) {
+                    this.visibleIndex = -1
+                }
             }
         },
+        mounted () {
+            webSocketMessage.installWsMessage(() => this.requestHistory())
+            webSocketMessage.registeOnReconnect(() => this.requestHistory())
+            window.addEventListener('resize', this.updateTableHeight)
+        },
+
+        beforeDestroy () {
+            webSocketMessage.unInstallWsMessage()
+            window.removeEventListener('resize', this.updateTableHeight)
+        },
+
         methods: {
-            isNotLatest ({ $index }) {
-                const length = this.data.length
-                // table最后一条记录必不变化
-                if ($index === length - 1) return false
-                const current = this.data[$index]
-                const before = this.data[$index + 1]
-                return current.pipelineVersion !== before.pipelineVersion
+            ...mapActions('pipelines', [
+                'updateBuildRemark',
+                'requestPipelinesHistory',
+                'setHistoryPageStatus',
+                'resetHistoryFilterCondition'
+            ]),
+            
+            getSlicedData (row) {
+                const keys = Object.keys(row.artifactQuality)
+                const slicedKeys = keys.slice(0, 2)
+                return slicedKeys.reduce((obj, key) => {
+                    obj[key] = row.artifactQuality[key]
+                    return obj
+                }, {})
+            },
+            toggleRowShowAll (row) {
+                row.showAll = !row.showAll
+            },
+            updateTableHeight () {
+                this.tableHeight = this.$refs.tableBox?.offsetHeight
+            },
+            handleColumnChange (columns) {
+                this.tableColumnKeys = columns
+                this.$refs.tableSetting.$parent.instance?.hide()
+                localStorage.setItem(LS_COLUMN_KEY, JSON.stringify(columns))
+                localStorage.setItem(LS_COLUMN_VERSION_KEY, COLUMN_CONFIG_VERSION)
+            },
+            handleColumnReset () {
+                this.tableColumnKeys = [...BUILD_HISTORY_TABLE_DEFAULT_COLUMNS]
+                localStorage.setItem(LS_COLUMN_KEY, JSON.stringify(BUILD_HISTORY_TABLE_DEFAULT_COLUMNS))
+                localStorage.setItem(LS_COLUMN_VERSION_KEY, COLUMN_CONFIG_VERSION)
+                this.$refs.tableSetting.$parent.instance?.hide()
+            },
+            async requestHistory () {
+                try {
+                    const version = this.routePipelineVersion
+                    if (!version) return
+                    this.isLoading = true
+                    this.resetRemark()
+                    const {
+                        projectId,
+                        pipelineId
+                    } = this
+                    const res = await this.requestPipelinesHistory({
+                        projectId,
+                        pipelineId,
+                        isDebug: this.isDebug,
+                        archiveFlag: this.archiveFlag
+                    })
+                    this.setHistoryPageStatus({
+                        count: res.count
+                    })
+                    this.buildHistories = res.records
+                } catch (err) {
+                    if (err.code === 403) {
+                        this.hasNoPermission = true
+                    } else {
+                        this.$showTips({
+                            message: err.message || err,
+                            theme: 'error'
+                        })
+                        if ((err.code === 404 || err.httpStatus === 404) && this.$route.name !== 'PipelineManageList') {
+                            this.$router.push({
+                                name: 'PipelineManageList'
+                            })
+                        }
+                    }
+                } finally {
+                    this.isLoading = false
+                }
+            },
+            handlePageChange (page) {
+                this.setHistoryPageStatus({
+                    page
+                })
+                this.$nextTick(() => {
+                    this.requestHistory()
+                })
+            },
+            handleLimitChange (limit) {
+                this.setHistoryPageStatus({
+                    page: 1,
+                    pageSize: limit
+                })
+                this.$router.push({
+                    params: this.$route.params,
+                    query: {
+                        ...this.$route.query,
+                        page: 1,
+                        pageSize: limit
+                    }
+                })
+                this.$nextTick(() => {
+                    this.requestHistory()
+                })
+            },
+            showMoreMaterial (row, mIndex) {
+                if (row.material.length > 3 && row.visibleMaterial.length - 1 === mIndex) {
+                    this.isShowMoreMaterial = true
+                    this.visibleIndex = row.index
+                }
+            },
+            hideMoreMaterial () {
+                this.visibleIndex = -1
+                this.isShowMoreMaterial = false
             },
             getStageTooltip (stage) {
                 switch (true) {
@@ -330,20 +1150,79 @@
                         return this.$t('skipStageDesc')
                 }
             },
-            activeRemarkInput (row) {
-                this.activeRemarkIndex = row.index
-                this.tempRemark = row.remark
-                const instance = this.getRemarkPopupInstance(row.index)
-                if (instance) {
-                    instance.show()
-                    this.$nextTick(() => {
-                        const el = this.$refs.remarkInput && this.$refs.remarkInput[row.index]
-                        el && el.focus()
+            async loadStageProgress (buildId, stageId) {
+                const { data } = await this.$ajax.get(`${PROCESS_API_URL_PREFIX}/user/builds/${this.projectId}/${this.pipelineId}/getStageProgressRate`, {
+                    params: {
+                        buildId,
+                        stageId
+                    }
+                })
+                return data
+            },
+            async showStageProgressDetail (row, step) {
+                this.stageProgressSlider.isShow = true
+                this.stageProgressSlider.row = row
+                this.stageProgressSlider.step = step
+                this.stageProgressSlider.meta = `#${row.buildNum} - ${step.name || step.stageId}`
+                this.stageProgressSlider.activeTaskIndex = 0
+                await this.requestStageProgressDetail()
+            },
+            async reloadStageProgressDetail () {
+                await this.requestStageProgressDetail()
+            },
+            async requestStageProgressDetail () {
+                if (this.stageProgressSlider.loading) return
+                const { row, step } = this.stageProgressSlider
+                if (!row || !step) {
+                    this.stageProgressSlider.loading = false
+                    return
+                }
+                try {
+                    this.stageProgressSlider.loading = true
+                    const { data } = await this.$ajax.get(`${PROCESS_API_URL_PREFIX}/user/builds/${this.projectId}/${this.pipelineId}/getStageProgressRate`, {
+                        params: {
+                            buildId: row.id,
+                            stageId: step.stageId
+                        }
                     })
+                    if (this.stageProgressSlider.isShow) {
+                        this.stageProgressSlider.data = data
+                        this.stageProgressSlider.activeTaskIndex = 0
+                    }
+                } catch (err) {
+                    this.$showTips({
+                        theme: 'error',
+                        message: err.message || this.$t('progressDetail.loadFailed')
+                    })
+                } finally {
+                    this.stageProgressSlider.loading = false
                 }
             },
-            getRemarkPopupInstance (activeRemarkIndex) {
-                return this.$refs.remarkPopup && this.$refs.remarkPopup[activeRemarkIndex] && this.$refs.remarkPopup[activeRemarkIndex].instance
+            hideStageProgressDetail () {
+                this.stageProgressSlider = {
+                    isShow: false,
+                    loading: false,
+                    row: null,
+                    step: null,
+                    data: null,
+                    activeTaskIndex: 0,
+                    meta: ''
+                }
+            },
+            activeRemarkInput (row) {
+                this.activeIndex = row.index
+                this.activeRemarkIndex = row.index
+                this.tempRemark = row.remark
+            },
+            coptRemark (row) {
+                if (row.remark) {
+                    copyToClipboard(row.remark)
+                    this.$bkMessage({
+                        theme: 'success',
+                        message: this.$t('copySuc'),
+                        limit: 1
+                    })
+                }
             },
             retryable (row) {
                 return ['QUEUE', 'RUNNING'].indexOf(row.status) < 0
@@ -351,21 +1230,24 @@
             async handleRemarkChange (row) {
                 if (this.isChangeRemark) return
                 const preRemark = row.remark
+                const sourceItem = this.buildHistories[row.index]
                 try {
-                    const { $route: { params }, tempRemark } = this
+                    const {
+                        $route: { params },
+                        tempRemark
+                    } = this
                     if (tempRemark !== row.remark) {
                         this.isChangeRemark = true
-                        this.$set(row, 'remark', tempRemark)
-                        this.resetRemark()
-                        await this.$ajax.post(`${PROCESS_API_URL_PREFIX}/user/builds/${params.projectId}/${params.pipelineId}/${row.id}/updateRemark`, {
+                        this.$set(sourceItem, 'remark', tempRemark)
+                        await this.updateBuildRemark({
+                            ...params,
+                            buildId: row.id,
                             remark: tempRemark
                         })
                         this.$showTips({
                             theme: 'success',
                             message: this.$t('updateSuc')
                         })
-                    } else {
-                        this.resetRemark()
                     }
                 } catch (e) {
                     console.log(e)
@@ -373,21 +1255,15 @@
                         theme: 'error',
                         message: this.$t('updateFail')
                     })
-                    this.$set(row, 'remark', preRemark)
+                    this.$set(sourceItem, 'remark', preRemark)
+                } finally {
+                    this.resetRemark()
                 }
             },
             resetRemark () {
-                const remarkPopupInstance = this.getRemarkPopupInstance(this.activeRemarkIndex)
-                remarkPopupInstance && remarkPopupInstance.hide()
-
-                this.$nextTick(() => {
-                    this.isChangeRemark = false
-                    this.tempRemark = ''
-                    this.activeRemarkIndex = -1
-                })
-            },
-            generateMaterial (material) {
-                return material ? `${material.aliasName || '--'}${material.branchName ? `@${material.branchName}` : ''}` : '--'
+                this.activeRemarkIndex = -1
+                this.isChangeRemark = false
+                this.tempRemark = ''
             },
             handleRowStyle ({ row, rowIndex }) {
                 return rowIndex === this.activeIndex ? 'expand-row is-row-hover' : 'is-row-hover'
@@ -401,15 +1277,15 @@
                     this.activeIndex = row.index
                 }
             },
-            handleDragend (newWidth, oldWidth, column) {
-                if (this.customColumn.includes(column.property)) {
-                    localStorage.setItem(`${column.property}Width`, newWidth)
+            handleDragend (newWidth, oldWidth, column, event) {
+                console.log(column)
+                localStorage.setItem(`${column.property}Width`, newWidth)
+                if (this.allTableColumnMap[column.property]?.width) {
+                    this.allTableColumnMap[column.property].width = newWidth
                 }
-
-                this.BUILD_HISTORY_TABLE_COLUMNS_MAP[column.property].width = newWidth
             },
             getArchiveUrl ({ id: buildNo }, type = '', codelib = '') {
-                const { projectId, pipelineId } = this.$route.params
+                const { projectId, pipelineId } = this
                 return {
                     name: 'pipelinesDetail',
                     params: {
@@ -418,15 +1294,16 @@
                         buildNo,
                         ...(type ? { type } : {})
                     },
-                    hash: codelib ? `#${codelib}` : ''
+                    hash: codelib ? `#${codelib}` : '',
+                    query: {
+                        ...(this.archiveFlag ? { archiveFlag: this.archiveFlag } : {})
+                    }
                 }
             },
 
             gotoArtifactoryList () {
-                const { data, visibleIndex } = this
-                const row = data[visibleIndex]
-                if (row) {
-                    const url = this.getArchiveUrl(data[visibleIndex], 'partView')
+                if (this.activeBuild) {
+                    const url = this.getArchiveUrl(this.activeBuild, 'outputs')
                     this.$router.push(url)
                 }
             },
@@ -439,28 +1316,38 @@
             },
 
             hideArtifactoriesPopup () {
-                this.isShowAll = false
+                this.isShowMoreArtifactories = false
                 this.visibleIndex = -1
+            },
+            getArtifactUnitHtml (row) {
+                if (row.fileCount > 0 && row.folderCount > 0) {
+                    return this.$t('history.fileFolderUnit', [row.fileCount, row.folderCount])
+                }
+                if (row.folderCount > 0) {
+                    return this.$t('history.folderUnit', [row.folderCount])
+                }
+                return this.$t('history.fileUnit', [row.fileCount])
             },
             showArtifactoriesPopup (e, index = -1) {
                 this.visibleIndex = index
-                this.$nextTick(() => {
-                    const ele = this.$refs.artifactPopup
-                    const popupTriangle = this.$refs.popupTriangle
-                    if (ele && popupTriangle) {
-                        const triangleStyle = getComputedStyle(popupTriangle)
-                        const eleStyle = getComputedStyle(ele)
-                        const targetRect = e.target.getBoundingClientRect()
 
-                        ele.style.top = `${targetRect.y - parseInt(triangleStyle.top)}px`
-                        ele.style.left = `${Math.max(0, targetRect.x - parseInt(eleStyle.width) - 16)}px`
-                    }
-                })
+                const ITEM_HEIGHT = 46
+                const DIALOG_EXTRA_HEIGHT = 167
+                const totalListHeight = this.actifactories.length * ITEM_HEIGHT
+                const listHeight = Math.min(totalListHeight, this.ulMaxHeight)
+                this.dialogTopOffset = -Math.round((listHeight + DIALOG_EXTRA_HEIGHT) / 2)
+
+                this.isShowMoreArtifactories = true
             },
-            showAllArtifactory () {
-                this.isShowAll = true
+            hideErrorInfoPopup () {
+                this.showErorrInfoDialog = false
+                this.visibleIndex = -1
             },
-            async downloadFile ({ artifactoryType, path }, key = 'download') {
+            showErrorInfoPopup (index = -1) {
+                this.visibleIndex = index
+                this.showErorrInfoDialog = true
+            },
+            async downloadFile ({ artifactoryType, path, name }, key = 'download') {
                 try {
                     const { projectId } = this.$route.params
                     const res = await this.$store.dispatch('common/requestDownloadUrl', {
@@ -468,21 +1355,25 @@
                         artifactoryType,
                         path
                     })
-                    window.open(res.url, '_self')
-                } catch (err) {
-                    const message = err.message ? err.message : err
-                    const theme = 'error'
 
                     this.$showTips({
-                        message,
-                        theme
+                        message: `${this.$t('history.downloading')}${name}`,
+                        theme: 'success'
+                    })
+                    window.open(encodeArtifactDownloadUrl(res.url, path), '_self')
+                } catch (err) {
+                    const { projectId, pipelineId } = this
+                    this.handleError(err, {
+                        projectId,
+                        resourceCode: pipelineId,
+                        action: this.$permissionResourceAction.DOWNLOAD
                     })
                 }
             },
             async copyToCustom (artifactory) {
                 let message, theme
                 try {
-                    const { projectId, pipelineId } = this.$route.params
+                    const { projectId, pipelineId } = this
                     const params = {
                         files: [artifactory.name],
                         copyAll: false
@@ -490,11 +1381,11 @@
                     const res = await this.$store.dispatch('common/requestCopyArtifactory', {
                         projectId,
                         pipelineId,
-                        buildId: this.currentBuildId,
+                        buildNo: this.currentBuildId,
                         params
                     })
                     if (res) {
-                        message = this.$t('saveSuc')
+                        message = this.$t('history.copySuc', [artifactory.name])
                         theme = 'success'
                     }
                 } catch (err) {
@@ -526,27 +1417,25 @@
                         message = this.$t('subpage.rebuildSuc')
                         theme = 'success'
 
-                        this.$emit('update-table')
+                        this.requestHistory()
                     } else {
                         message = this.$t('subpage.rebuildFail')
                         theme = 'error'
                     }
                 } catch (err) {
-                    this.handleError(err, [{
-                        actionId: this.$permissionActionMap.execute,
-                        resourceId: this.$permissionResourceMap.pipeline,
-                        instanceId: [{
-                            id: this.$route.params.pipelineId,
-                            name: this.$route.params.pipelineId
-                        }],
-                        projectId: this.$route.params.projectId
-                    }])
+                    const { projectId, pipelineId } = this
+                    this.handleError(err, {
+                        projectId,
+                        resourceCode: pipelineId,
+                        action: this.$permissionResourceAction.EXECUTE
+                    })
                 } finally {
                     delete this.retryingMap[buildId]
-                    message && this.$showTips({
-                        message,
-                        theme
-                    })
+                    message
+                        && this.$showTips({
+                            message,
+                            theme
+                        })
                 }
             },
             getBuildNumHtml (row) {
@@ -554,280 +1443,511 @@
                     return row.buildNumAlias
                 }
                 return '#' + row.buildNum
+            },
+            buildNow () {
+                this.$router.push({
+                    name: 'executePreview',
+                    query: {
+                        ...(this.isDebug ? { debug: '' } : {})
+                    },
+                    params: {
+                        ...this.$route.params,
+                        version: this.pipelineInfo?.[this.isDebug ? 'version' : 'releaseVersion']
+                    }
+                })
+            },
+            goEdit () {
+                this.$router.push({
+                    name: 'pipelinesEdit',
+                    params: {
+                        ...this.$route.params,
+                        version: this.pipelineInfo?.[this.isDebug ? 'version' : 'releaseVersion']
+                    }
+                })
+            },
+            clearFilter () {
+                this.resetHistoryFilterCondition({ retainArchiveFlag: true })
+                this.$nextTick(() => {
+                    this.requestHistory()
+                })
+            },
+            showVersionDiffDialog (index) {
+                this.visibleIndex = index
+                this.isShowVersionDiffDialog = true
             }
         }
     }
 </script>
 
-<style lang="scss" >
-    @import '../../scss/conf';
-    @import '../../scss/mixins/ellipsis';
-    @import '../../scss/pipelineStatus';
+<style lang="scss">
+@import "../../scss/conf";
+@import "../../scss/mixins/ellipsis";
+@import "../../scss/pipelineStatus";
 
-    .entry-link {
-        padding: 2px 0;
+.entry-link {
+  padding: 2px 0;
+  font-size: 12px;
+  cursor: pointer;
+  color: #333333;
+  > a {
+    color: #333333;
+  }
+  &:hover {
+    color: $primaryColor;
+    > a {
+      color: $primaryColor;
+    }
+  }
+}
+.build-history-table-container {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.build-list-table-empty-tips {
+  width: auto;
+  margin: 0;
+}
+
+.history-text-link {
+  cursor: pointer;
+  &:hover {
+    color: $primaryColor !important;
+  }
+}
+
+.no-build-history-exception {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    .no-build-history-box {
+        display: grid;
+        grid-gap: 12px;
         font-size: 12px;
-        cursor: pointer;
-        color: #333333;
-        > a {
-            color: #333333;
-        }
-        &:hover {
-            color: $primaryColor;
-            > a {
-                color: $primaryColor;
+        color: #979BA5;
+        margin-top: -20px;
+        .no-build-history-box-tip {
+            background: #FAFBFD;
+            padding: 24px;
+
+            .no-build-history-box-rows {
+                margin-bottom: 24px;
+                > p {
+                    text-align: left;
+                    line-height: 24px;
+                }
             }
         }
-    }
-    .build-history-table-container {
 
-        margin-top: 10px;
-        display: flex;
-        flex-direction: column;
     }
+}
 
-    .build-list-table-empty-tips {
-        width: auto;
-        margin: 0;
+.expand-row {
+  height: 96px;
+  cursor: pointer;
+}
+.all-build-material-row {
+    padding: 8px 0;
+    border-bottom: 2px solid #EAEBF0;
+    &:first-child {
+        border-top: 2px solid #EAEBF0;
     }
-
-    .history-text-link {
-        cursor: pointer;
-        &:hover {
-            color: $primaryColor;
-        }
-    }
-
-    .expand-row {
-        height: 148px;
-        cursor: pointer;
-    }
+}
+.bkdevops-build-history-table-wrapper {
+    flex: 1;
+    overflow: hidden;
     .bkdevops-build-history-table {
-        border-top: 1px solid #e6e6e6;
-        border-left: 1px solid #e6e6e6;
-        color: #333333;
-        .bk-table-header-wrapper {
-            height: 43px;
+      color: #333333;
+      &.bk-table-enable-row-transition .bk-table-body td {
+            transition: none;
         }
-        .bk-table-body-wrapper {
-            tr:hover {
-                .remark-entry {
-                    display: inline-block;
-                }
-            }
-        }
+      .bk-table-header-wrapper {
+        height: 43px;
+      }
+      .bk-table-body-wrapper {
         tr:hover {
-            background-color: transparent;
-            > td {
-                background-color: transparent !important;
-            }
-        }
-        .build-num-status {
-            display: flex;
-            align-items: center;
-            padding: 12px 0;
-            .devops-icon {
-                margin-left: 6px;
-                display: inline-block;
-            }
-            .icon-retry {
-                font-size: 14px;
-                cursor: pointer;
-                &:hover {
-                    color: $primaryColor;
-                }
-            }
-
-        }
-        .material-item {
-            display: flex;
-            p.show-commit-times  {
-                @include ellipsis();
-            }
-            .material-commit-id {
-                cursor: pointer;
-                color: $primaryColor;
-                padding: 0 6px;
-                display: flex;
-                .commit-nums {
-                    min-width: 64px;
-                }
-                .commit-times {
-                    padding: 0 6px;
-                    margin-left: 4px;
-                    min-width: 82px;
-                    background: #333333;
-                    color: white;
-                    border-radius: 20px;
-                    text-align: center;
-                    @include ellipsis();
-                }
-            }
-
-        }
-        .trigger-cell {
-            display: flex;
-            align-items: center;
-            > svg {
-                fill: currentColor;
-            }
-            > span {
-                padding-left: 4px;
-            }
-        }
-        .artifact-list-cell {
-            display: flex;
-            flex-direction: column;
-            height: 100%;
-            canvas {
-                padding: 2px;
-                border: 1px solid #DDE4EB;
-            }
-        }
-        .build-app-version-list {
-          display: flex;
-          flex-direction: column;
-          > p {
-            @include ellipsis();
+          .remark-entry {
+            display: inline-block;
           }
         }
-        .remark-cell {
-            position: relative;
-            display: flex;
-            .remark-span {
-                cursor: pointer;
-                display: -webkit-box;
-                -webkit-box-orient: vertical;
-                -webkit-line-clamp: 1;
-                overflow: hidden;
-                &.active {
-                    -webkit-line-clamp: 5;
-                }
+      }
 
-            }
-            .remark-entry {
-                display: none;
-                cursor: pointer;
-                vertical-align: middle;
-                margin-left: 10px;
-                &:hover {
-                    color: $primaryColor;
-                }
+      .build-num-status {
+        display: flex;
+        align-items: center;
+        padding: 12px 0;
+        .devops-icon {
+          margin-left: 6px;
+          display: inline-block;
+        }
+        .icon-retry {
+          font-size: 14px;
+          cursor: pointer;
+          &:hover {
+            color: $primaryColor;
+          }
+        }
+      }
+      .build-material-cell {
+        display: flex;
+        align-items: center;
+        .commit-times {
+            padding: 0 6px;
+            margin-left: 4px;
+            background: #F0F1F5;
+            border-radius: 50%;
+            color: #979BA5;
+            text-align: center;
+            @include ellipsis();
+            display: none;
+            &.commit-times-visible {
+                display: inline-flex;
             }
         }
+        .show-all-material-entry {
+            padding: 0 10px;
+            color: #979BA5;
+            font-size: 16px;
+            font-weight: bold;
+            margin-top: 3px;
+            opacity: 0;
+            pointer-events: none;
+            &-visible {
+                opacity: 1;
+                pointer-events: auto;
+            }
+        }
+      }
+      .shape-icon {
+        color: #C4C6CC;
+      }
+      .angle-icon {
+        margin-left: 4px;
+        font-size: 10px;
+      }
+      .more-btn {
+        min-width: 80px;
+        max-width: 90px;
+        margin-top: 3px;
+        background: #FAFBFD;
+        text-align: center;
+        border: 1px solid #DCDEE5;
+        border-radius: 2px;
+        padding: 2px;
+        font-size: 12px;
+        color: #3A84FF;
+      }
+      .artifact-quality {
+        padding: 10px 0;
+      }
+      .trigger-cell {
+        display: flex;
+        align-items: center;
+        > svg {
+          fill: currentColor;
+        }
+        > span {
+          padding-left: 4px;
+        }
+      }
+      .artifact-list-cell {
+        display: flex;
+        align-items: center;
+        height: 100%;
+        .artifact-entry {
+            > b {
+                color: $primaryColor;
+            }
+            > span {
+                color: #C4C6CC;
+            }
+        }
+      }
+      .build-app-version-list {
+        display: flex;
+        flex-direction: column;
+        > p {
+          @include ellipsis();
+        }
+      }
+      .remark-cell {
+        position: relative;
+        display: flex;
+        align-items: center;
+        .remark-span {
+          cursor: pointer;
+          display: -webkit-box;
+          -webkit-box-orient: vertical;
+          -webkit-line-clamp: 1;
+          overflow: hidden;
+          &.active {
+            -webkit-line-clamp: 3;
+          }
+        }
+        .remark-entry {
+          display: none;
+          cursor: pointer;
+          vertical-align: middle;
+          margin-left: 4px;
+          padding: 6px;
+          color: $primaryColor;
 
-        .error-code-item {
+        }
+      }
+      .pipeline-build-remark-editor {
+        display: grid;
+        grid-auto-flow: column;
+        grid-gap: 4px;
+        width: 100%;
+        grid-auto-columns: 1fr auto auto;
+        margin: 10px 0;
+        align-items: flex-start;
+        .devops-icon {
+            font-size: 24px;
+            cursor: pointer;
+            &.icon-check-small {
+                color: $successColor;
+            }
+            &.spin-icon {
+                font-size: 14px;
+
+            }
+        }
+      }
+    }
+    .error-code-cell{
+        display: flex;
+        align-items: center;
+        grid-gap: 10px;
+        .icon-list {
+        color: $primaryColor;
+        cursor: pointer;
+        }
+        .error-code-list {
+            flex: 1;
+            .error-code-item {
             display: flex;
             width: 100%;
             align-items: center;
             > span {
-                margin-left: 4px;
                 @include ellipsis();
             }
-            .svg-error-icon {
-                min-width: 12px;
-                min-height: 12px;
-            }
-        }
-        .version-tips {
-            display: inline-block;
-            vertical-align: -1px;
-            color: #F6B026;
-            font-size: 0;
-        }
-    }
-    .artifact-list-popup {
-        position: absolute;
-        width: 800px;
-        background: white;
-        right: 150px;
-        top: 0;
-        box-shadow: 0px 2px 5px 0px rgba(0,0,0,0.35);
-        z-index: 1;
-        font-size: 12px;
-        .popup-triangle {
-            position: absolute;
-            width: 10px;
-            height: 10px;
-            right: -5px;
-            top: 50px;
-            background: white;
-            transform: rotate(-45deg);
-            box-shadow: 0px 2px 5px 0px rgba(0,0,0,0.35);
-        }
-        .artifact-list-header {
-            display: flex;
-            justify-content: space-around;
-            align-items: center;
-            padding: 0 20px 0 24px;
-            height: 40px;
-            background: $bgHoverColor;
-            border-bottom: 2px solid #E6E7EA;
-            > h2 {
-                position: relative;
-                margin: 0;
-                flex: 1;
-                color: #4A4A4A;
-                font-size: 14px;
-                cursor: default;
-                &:before {
-                    content: '';
-                    position: absolute;
-                    height: 14px;
-                    width: 4px;
-                    left: -6px;
-                    top: 3.5px;
-                    background: $fontWeightColor;
-                }
-            }
-        }
-        .artifact-list-ul {
-            overflow: auto;
-            max-height: 430px;
-            position: relative;
-            background-color: white;
-            z-index: 2;
-            > li {
-                height: 32px;
-                border-bottom: 1px solid #E6E7EA;
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                margin: 0 20px;
-                > p {
-                    flex: 1;
-                    display: flex;
-                    align-items: center;
-                }
-                .artifact-name {
-                    max-width: 600px;
-                    @include ellipsis();
-                }
-                .artifact-size {
-                    color: $fontLighterColor;
-                    margin-left: 30px;
-                }
-                .download-link {
-                    margin-right: 18px;
-                    font-weight: bold;
-                }
-                .icon-copy {
-                    fill: $fontWeightColor;
-                    cursor: pointer;
-                    &:hover {
-                        fill: $primaryColor;
-                    }
-                }
-            }
-            > footer {
-                text-align: center;
-                line-height: 35px;
             }
         }
     }
+    .version-tips {
+    display: inline-block;
+    vertical-align: -1px;
+    color: #f6b026;
+    font-size: 0;
+    }
+}
 
-    .remark-edit-footer {
-        margin: 10px 0;
-        text-align: right;
+.build-qrcode-popup {
+    text-align: center;
+    color: #63656E;
+    display: grid;
+    grid-gap: 8px;
+}
+.artifactory-popup-header {
+    display: flex;
+    align-items: center;
+    margin-bottom: 10px;
+    >span {
+        display: inline-block;
+        font-size: 14px;
+        color: #979BA5;
     }
+    .header-title {
+        font-size: 20px;
+        color: #313238;
+        line-height: 28px;
+    }
+    .pipeline-name {
+        max-width: 300px;
+        padding-left: 9px;
+        margin-left: 9px;
+        border-left: 1px solid #979BA5;
+        @include ellipsis();
+    }
+    .build-num {
+        padding: 0 26px;
+    }
+    .go-outputs-btn {
+        svg {
+            vertical-align: middle;
+        }
+        display: grid;
+        align-items: center;
+        grid-gap: 6px;
+        grid-auto-flow: column;
+        font-size: 14px;
+        color: #3A84FF;
+    }
+}
+.build-artifact-list-ul {
+    border-top: 1px solid #EAEBF0;
+    max-height: calc(100vh / 3);
+    overflow: auto;
+    > li {
+        min-height: 38px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid #EAEBF0;
+        font-size: 12px;
+        padding: 8px 10px;
+        line-height: 20px;
+        .build-artifact-name {
+            display: grid;
+            grid-gap: 6px;
+            grid-auto-flow: column;
+            align-items: center;
+            .artifact-name-span {
+                @include multiline-ellipsis();
+            }
+
+        }
+        .artifact-size {
+            color: #C4C6CC;
+        }
+        .build-artifactory-operation {
+            max-width: 160px;
+            display: grid;
+            grid-auto-flow: column;
+            flex-shrink: 0;
+
+            .bk-button-text.bk-button-small {
+                padding: 0 10px !important;
+            }
+        }
+    }
+}
+.error-info-list {
+    > li {
+        font-size: 12px;
+        display: grid;
+        grid-auto-flow: column;
+        grid-template-columns: auto auto 1fr;
+        align-items: flex-start;
+        grid-gap: 6px;
+        word-break: break-all;
+        padding: 8px 0;
+        border-bottom: 1px solid #EAEBF0;
+        line-height: 22px;
+        &:first-child {
+            border-top: 1px solid #EAEBF0;
+        }
+        > p {
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 3;
+            overflow: hidden;
+        }
+    }
+}
+
+.history-dialog{
+    .bk-dialog {
+        top: 50% !important;
+        transform: var(--dialog-top-translateY) !important;
+    }
+}
+.stage-progress-slider {
+    .bk-sideslider-title {
+        display: flex;
+        align-items: center;
+        padding-left: 12px !important;
+        line-height: normal;
+    }
+    .bk-sideslider-content {
+        background: $bgHoverColor;
+    }
+}
+.stage-progress-slider {
+    .bk-sideslider-title {
+        display: flex;
+        align-items: center;
+        padding-left: 12px !important;
+        line-height: normal;
+    }
+    .bk-sideslider-content {
+        background: $bgHoverColor;
+    }
+}
+.stage-progress-slider-title {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    gap: 8px;
+    strong {
+        line-height: 22px;
+        font-size: 16px;
+        color: $fontBoldColor;
+    }
+    > span {
+        color: $fontColor;
+        font-size: 12px;
+        line-height: 20px;
+    }
+    .devops-icon {
+        display: inline-block;
+        margin-right: 4px;
+    }
+}
+.stage-progress-slider-content {
+    display: grid;
+    grid-template-columns: 128px 1fr;
+    height: 100%;
+    min-height: 480px;
+    &.is-empty {
+        display: block;
+        .stage-progress-detail-panel {
+            height: 100%;
+        }
+        ::v-deep .progress-detail-body {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 100%;
+        }
+    }
+}
+.stage-progress-task-list {
+    padding: 12px 0;
+    border-right: 1px solid $borderColor;
+    background: #fff;
+}
+.stage-progress-task-item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 36px;
+    padding: 0 16px;
+    line-height: 36px;
+    font-size: 12px;
+    color: $fontWeightColor;
+    cursor: pointer;
+    box-sizing: border-box;
+    span {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    &:hover,
+    &.active {
+        background: $primaryLightColor;
+        color: $primaryColor;
+    }
+}
+.stage-progress-detail-panel {
+    margin: 0;
+}
 </style>

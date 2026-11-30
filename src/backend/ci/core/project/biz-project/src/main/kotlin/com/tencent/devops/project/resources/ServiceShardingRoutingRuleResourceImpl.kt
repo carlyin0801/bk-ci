@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,15 +28,17 @@ package com.tencent.devops.project.resources
 
 import com.tencent.devops.common.api.enums.SystemModuleEnum
 import com.tencent.devops.common.api.pojo.Result
-import com.tencent.devops.common.web.RestResource
-import com.tencent.devops.project.api.service.ServiceShardingRoutingRuleResource
 import com.tencent.devops.common.api.pojo.ShardingRoutingRule
 import com.tencent.devops.common.api.pojo.ShardingRuleTypeEnum
+import com.tencent.devops.common.web.RestResource
+import com.tencent.devops.project.api.service.ServiceShardingRoutingRuleResource
+import com.tencent.devops.project.service.ShardingRoutingRuleFacadeService
 import com.tencent.devops.project.service.ShardingRoutingRuleService
 import org.springframework.beans.factory.annotation.Autowired
 
 @RestResource
 class ServiceShardingRoutingRuleResourceImpl @Autowired constructor(
+    private val shardingRoutingRuleFacadeService: ShardingRoutingRuleFacadeService,
     private val shardingRoutingRuleService: ShardingRoutingRuleService
 ) : ServiceShardingRoutingRuleResource {
 
@@ -47,12 +49,21 @@ class ServiceShardingRoutingRuleResourceImpl @Autowired constructor(
         tableName: String?
     ): Result<ShardingRoutingRule?> {
         return Result(
-            shardingRoutingRuleService.getShardingRoutingRuleByName(
+            shardingRoutingRuleFacadeService.getShardingRoutingRuleByName(
                 moduleCode = moduleCode,
                 ruleType = ruleType,
                 routingName = routingName,
                 tableName = tableName
             )
+        )
+    }
+
+    override fun updateShardingRoutingRule(
+        userId: String,
+        shardingRoutingRule: ShardingRoutingRule
+    ): Result<Boolean> {
+        return Result(
+            shardingRoutingRuleService.updateShardingRoutingRule(userId, shardingRoutingRule)
         )
     }
 }

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,16 +27,21 @@
 
 package com.tencent.devops.worker.common.utils
 
+import com.tencent.devops.common.api.enums.OSType
 import com.tencent.devops.common.api.exception.TaskExecuteException
 import com.tencent.devops.common.api.pojo.ErrorCode
 import com.tencent.devops.common.api.pojo.ErrorType
+import com.tencent.devops.common.api.util.MessageUtil
 import com.tencent.devops.store.pojo.app.BuildEnv
 import com.tencent.devops.worker.common.CommonEnv
 import com.tencent.devops.worker.common.WORKSPACE_ENV
+import com.tencent.devops.worker.common.constants.WorkerMessageCode
+import com.tencent.devops.worker.common.env.AgentEnv
 import com.tencent.devops.worker.common.logger.LoggerService
 import com.tencent.devops.worker.common.task.script.ScriptEnvUtils
 import java.io.File
 import java.nio.file.Files
+import java.util.regex.Pattern
 
 @Suppress("ALL")
 object ShellUtil {
@@ -74,10 +79,59 @@ object ShellUtil {
         "        echo \$key=\$val  >> ##gateValueFile##\n" +
         "    }\n"
 
+    private val formatMultipleLines = "format_multiple_lines() {\n" +
+        "    local content=\"\$1\"\n" +
+        "    local LC_ALL=C\n" +
+        "    if [ \"\${#content}\" -gt ${ScriptEnvUtils.MULTILINE_FILE_MAX_LENGTH} ]; then\n" +
+        "        echo \"format_multiple_lines: content too large\" >&2\n" +
+        "        return 1\n" +
+        "    fi\n" +
+        "    content=\"\${content//%/%25}\"\n" +
+        "    content=\"\${content//\$'\\r'/%0D}\"\n" +
+        "    content=\"\${content//\$'\\n'/%0A}\"\n" +
+        "    printf '%s\\n' \"\$content\" >> ##multiLineFile##\n" +
+        "}\n"
+
+    /**
+     * 多行输出函数（POSIX shell：sh / dash / ash）：内容以 `\001` 结尾、经管道传入内层 `bash -c` 编码，
+     * 内层校验尾字节后再剥离，尾字节缺失视为读取不完整。
+     * 脚本体中的 `$` 以 `\$` 传入，由外层 shell 还原为字面 `$` 后交给内层 bash；
+     * 管道左侧的 `"$1"` 不加转义，由外层展开为取值内容。
+     */
+    private val formatMultipleLinesPosix = """
+        format_multiple_lines() {
+            command -v bash >/dev/null 2>&1 || { echo "format_multiple_lines: bash not found" >&2; return 1; }
+            if ! (LC_ALL=C; [ "${'$'}{#1}" -le ${ScriptEnvUtils.MULTILINE_FILE_MAX_LENGTH} ]); then
+                echo "format_multiple_lines: content too large" >&2
+                return 1
+            fi
+            printf '%s\001' "${'$'}1" | bash -c "LC_ALL=C; IFS= read -r -d '' content || true; case \"\${'$'}content\" in *\${'$'}'\001') content=\"\${'$'}{content%?}\" ;; *) echo 'format_multiple_lines: content read failed' >&2; exit 1 ;; esac; content=\"\${'$'}{content//%/%25}\"; content=\"\${'$'}{content//\${'$'}'\r'/%0D}\"; content=\"\${'$'}{content//\${'$'}'\n'/%0A}\"; printf '%s\n' \"\${'$'}content\"" >> ##multiLineFile##
+        }
+    """.trimIndent() + "\n"
+
+    /** POSIX shell（sh / dash / ash）的解释器名 */
+    private val posixShellNames = setOf("sh", "dash", "ash")
+
+    /** shebang 的空白分隔符 */
+    private val shebangSeparator = Regex("\\s+")
+
+    /**
+     * 判定首行是否为 POSIX shell（sh / dash / ash）的 shebang。
+     * 逐段取 shebang 中的程序名比对，兼容 `#!/bin/sh`、`#!/usr/bin/env sh`、`#!/bin/sh -e`、
+     * `#!/usr/bin/env -u VAR sh` 等写法；不含 `#!` 或非 POSIX shell 一律返回 false。
+     */
+    private fun isPosixShell(shebang: String): Boolean {
+        return shebang.startsWith("#!") &&
+            shebang.removePrefix("#!").trim()
+                .split(shebangSeparator)
+                .any { it.substringAfterLast('/') in posixShellNames }
+    }
+
     lateinit var buildEnvs: List<BuildEnv>
 
     private val specialKey = listOf(".", "-")
     private val specialCharToReplace = Regex("['\n]") // --bug=75509999 Agent环境变量中替换掉破坏性字符
+    private const val chineseRegex = "[\u4E00-\u9FA5|\\！|\\，|\\。|\\（|\\）|\\《|\\》|\\“|\\”|\\？|\\：|\\；|\\【|\\】]"
 
     fun execute(
         buildId: String,
@@ -91,7 +145,8 @@ object ShellUtil {
         workspace: File = dir,
         print2Logger: Boolean = true,
         jobId: String? = null,
-        stepId: String? = null
+        stepId: String? = null,
+        taskId: String? = null
     ): String {
         return executeUnixCommand(
             command = getCommandFile(
@@ -110,11 +165,13 @@ object ShellUtil {
             executeErrorMessage = "",
             jobId = jobId,
             buildId = buildId,
-            stepId = stepId
+            stepId = stepId,
+            taskId = taskId
         )
     }
 
-    private fun getCommandFile(
+    /* internal：仅为同模块的 ShellUtilTest 可见 */
+    internal fun getCommandFile(
         buildId: String,
         script: String,
         dir: File,
@@ -124,7 +181,9 @@ object ShellUtil {
         workspace: File = dir
     ): File {
         val file = Files.createTempFile("devops_script", ".sh").toFile()
+        val userScriptFile = Files.createTempFile("devops_script_user_", ".sh").toFile()
         file.deleteOnExit()
+        userScriptFile.deleteOnExit()
 
         val command = StringBuilder()
         val bashStr = script.split("\n")[0]
@@ -149,11 +208,23 @@ object ShellUtil {
             buildEnvs.forEach { buildEnv ->
                 val home = File(getEnvironmentPathPrefix(), "${buildEnv.name}/${buildEnv.version}/")
                 if (!home.exists()) {
-                    LoggerService.addErrorLine("环境变量路径(${home.absolutePath})不存在")
+                    LoggerService.addErrorLine(
+                        MessageUtil.getMessageByLocale(
+                            WorkerMessageCode.ENV_VARIABLE_PATH_NOT_EXIST,
+                            AgentEnv.getLocaleLanguage(),
+                            arrayOf(home.absolutePath)
+                        )
+                    )
                 }
                 val envFile = File(home, buildEnv.binPath)
                 if (!envFile.exists()) {
-                    LoggerService.addErrorLine("环境变量路径(${envFile.absolutePath})不存在")
+                    LoggerService.addErrorLine(
+                        MessageUtil.getMessageByLocale(
+                            WorkerMessageCode.ENV_VARIABLE_PATH_NOT_EXIST,
+                            AgentEnv.getLocaleLanguage(),
+                            arrayOf(envFile.absolutePath)
+                        )
+                    )
                     return@forEach
                 }
                 // command.append("export $name=$path")
@@ -178,18 +249,42 @@ object ShellUtil {
         if (!continueNoneZero) {
             command.append("set -e\n")
         } else {
-            LoggerService.addNormalLine("每行命令运行返回值非零时，继续执行脚本")
+            LoggerService.addNormalLine(
+                MessageUtil.getMessageByLocale(
+                    WorkerMessageCode.BK_COMMAND_LINE_RETURN_VALUE_NON_ZERO,
+                    AgentEnv.getLocaleLanguage()
+                )
+            )
             command.append("set +e\n")
         }
 
-        command.append(setEnv.replace(oldValue = "##resultFile##",
-            newValue = "\"${File(dir, ScriptEnvUtils.getEnvFile(buildId)).absolutePath}\""))
-        command.append(setGateValue.replace(oldValue = "##gateValueFile##",
-            newValue = "\"${File(dir, ScriptEnvUtils.getQualityGatewayEnvFile()).absolutePath}\""))
-        command.append(script)
-
+        command.append(
+            setEnv.replace(
+                oldValue = "##resultFile##",
+                newValue = "\"${File(dir, ScriptEnvUtils.getEnvFile(buildId)).absolutePath}\""
+            )
+        )
+        command.append(
+            setGateValue.replace(
+                oldValue = "##gateValueFile##",
+                newValue = "\"${File(dir, ScriptEnvUtils.getQualityGatewayEnvFile()).absolutePath}\""
+            )
+        )
+        val multiLineFunction =
+            if (isPosixShell(bashStr)) formatMultipleLinesPosix else formatMultipleLines
+        command.append(
+            multiLineFunction.replace(
+                oldValue = "##multiLineFile##",
+                newValue = "\"${File(dir, ScriptEnvUtils.getMultipleLineFile(buildId)).absolutePath}\""
+            )
+        )
+        command.append(". ${userScriptFile.absolutePath}")
+        userScriptFile.writeText(script)
         file.writeText(command.toString())
-        executeUnixCommand(command = "chmod +x ${file.absolutePath}", sourceDir = dir)
+        if (AgentEnv.getOS() != OSType.WINDOWS) {
+            executeUnixCommand(command = "chmod +x ${file.absolutePath}", sourceDir = dir)
+            executeUnixCommand(command = "chmod +x ${userScriptFile.absolutePath}", sourceDir = dir)
+        }
 
         return file
     }
@@ -203,8 +298,10 @@ object ShellUtil {
         executeErrorMessage: String? = null,
         buildId: String? = null,
         jobId: String? = null,
-        stepId: String? = null
+        stepId: String? = null,
+        taskId: String? = null
     ): String {
+        // LinuxScript 等脚本任务入口：CommandLineUtils + CommandLineExecutor 合并采集 stdout/stderr
         try {
             return CommandLineUtils.execute(
                 command = command,
@@ -214,11 +311,12 @@ object ShellUtil {
                 executeErrorMessage = executeErrorMessage,
                 buildId = buildId,
                 jobId = jobId,
-                stepId = stepId
+                stepId = stepId,
+                taskId = taskId
             )
         } catch (ignored: Throwable) {
             val errorInfo = errorMessage ?: "Fail to run the command $command"
-            LoggerService.addNormalLine("$errorInfo because of error(${ignored.message})")
+            LoggerService.addNormalLine("$errorInfo because exit code not equal 0")
             throw throw TaskExecuteException(
                 errorType = ErrorType.USER,
                 errorCode = ErrorCode.USER_SCRIPT_COMMAND_INVAILD,
@@ -228,6 +326,15 @@ object ShellUtil {
     }
 
     private fun specialEnv(key: String): Boolean {
-        return specialKey.any { key.contains(it) }
+        return specialKey.any { key.contains(it) } || isContainChinese(key)
+    }
+
+    private fun isContainChinese(str: String): Boolean {
+        val pattern = Pattern.compile(chineseRegex)
+        val matcher = pattern.matcher(str)
+        if (matcher.find()) {
+            return true
+        }
+        return false
     }
 }

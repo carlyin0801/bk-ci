@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -62,18 +62,36 @@ class StreamQualityPermissionServiceImpl @Autowired constructor(
         }
     }
 
-    private fun validateGroupPermission(
+    override fun validateGroupPermission(
         userId: String,
         projectId: String,
         authPermission: AuthPermission
     ): Boolean {
+        if (authPermission == AuthPermission.LIST || authPermission == AuthPermission.CREATE)
+            return true
         return client.get(ServicePermissionAuthResource::class).validateUserResourcePermission(
             userId = userId,
-            token = tokenCheckService.getSystemToken(null) ?: "",
+            token = tokenCheckService.getSystemToken() ?: "",
             action = authPermission.value,
             projectCode = projectId,
             resourceCode = AuthResourceType.QUALITY_GROUP_NEW.value
         ).data ?: false
+    }
+
+    override fun validateGroupPermission(
+        userId: String,
+        projectId: String,
+        authPermission: AuthPermission,
+        message: String
+    ) {
+        val permissionCheck = validateGroupPermission(
+            userId = userId,
+            projectId = projectId,
+            authPermission = authPermission
+        )
+        if (!permissionCheck) {
+            throw PermissionForbiddenException(message)
+        }
     }
 
     override fun createGroupResource(
@@ -121,14 +139,22 @@ class StreamQualityPermissionServiceImpl @Autowired constructor(
         return resultMap
     }
 
+    override fun filterListPermissionGroups(
+        userId: String,
+        projectId: String,
+        allGroupIds: List<Long>
+    ): List<Long> = allGroupIds
+
     override fun validateRulePermission(
         userId: String,
         projectId: String,
         authPermission: AuthPermission
     ): Boolean {
+        if (authPermission == AuthPermission.LIST)
+            return true
         return client.get(ServicePermissionAuthResource::class).validateUserResourcePermission(
             userId = userId,
-            token = tokenCheckService.getSystemToken(null) ?: "",
+            token = tokenCheckService.getSystemToken() ?: "",
             action = authPermission.value,
             projectCode = projectId,
             resourceCode = AuthResourceType.QUALITY_RULE.value
@@ -156,6 +182,15 @@ class StreamQualityPermissionServiceImpl @Autowired constructor(
         if (!validateRulePermission(userId, projectId, authPermission)) {
             throw PermissionForbiddenException(message)
         }
+    }
+
+    override fun validateProjectRuleOperatePermission(
+        userId: String,
+        projectId: String,
+        authPermission: AuthPermission,
+        message: String
+    ) {
+        validateRulePermission(userId, projectId, authPermission, message)
     }
 
     override fun createRuleResource(
@@ -202,4 +237,10 @@ class StreamQualityPermissionServiceImpl @Autowired constructor(
         }
         return resultMap
     }
+
+    override fun filterListPermissionRules(
+        userId: String,
+        projectId: String,
+        allRulesIds: List<Long>
+    ): List<Long> = allRulesIds
 }

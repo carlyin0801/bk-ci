@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,26 +27,25 @@
 
 package com.tencent.devops.process.websocket
 
-import com.tencent.devops.common.event.dispatcher.pipeline.mq.MQ
-import com.tencent.devops.common.event.dispatcher.pipeline.mq.Tools
+import com.tencent.devops.common.event.annotation.EventConsumer
+import com.tencent.devops.common.event.dispatcher.pipeline.PipelineEventDispatcher
+import com.tencent.devops.common.stream.ScsConsumerBuilder
 import com.tencent.devops.common.websocket.dispatch.WebSocketDispatcher
+import com.tencent.devops.process.engine.pojo.event.PipelineBuildWebSocketPushEvent
+import com.tencent.devops.process.engine.service.PipelineCacheService
+import com.tencent.devops.process.service.PipelineInfoFacadeService
 import com.tencent.devops.process.websocket.listener.PipelineWebSocketListener
-import com.tencent.devops.process.websocket.page.DefaultDetailPageBuild
 import com.tencent.devops.process.websocket.page.DefaultHistoryPageBuild
+import com.tencent.devops.process.websocket.page.DefaultRecordPageBuild
 import com.tencent.devops.process.websocket.page.DefaultStatusPageBuild
-import org.springframework.amqp.core.Binding
-import org.springframework.amqp.core.BindingBuilder
-import org.springframework.amqp.core.DirectExchange
-import org.springframework.amqp.core.Queue
-import org.springframework.amqp.rabbit.connection.ConnectionFactory
-import org.springframework.amqp.rabbit.core.RabbitAdmin
-import org.springframework.amqp.rabbit.core.RabbitTemplate
-import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer
-import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter
+import com.tencent.devops.process.websocket.page.GithubHistoryPageBuild
+import com.tencent.devops.process.websocket.page.GithubStatusPageBuild
+import com.tencent.devops.process.websocket.service.PipelineWebsocketService
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.autoconfigure.AutoConfigureOrder
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication
+import org.springframework.cloud.stream.function.StreamBridge
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.Ordered
@@ -59,62 +58,57 @@ import org.springframework.core.Ordered
 @AutoConfigureOrder(Ordered.LOWEST_PRECEDENCE)
 class PipelineWebSocketConfiguration {
 
-    @Bean
-    fun webSocketDispatcher(@Autowired rabbitTemplate: RabbitTemplate) = WebSocketDispatcher(rabbitTemplate)
+    /**
+     * webhook构建触发广播监听
+     */
+    @EventConsumer
+    fun pipelineWebSocketPushEventConsumer(
+        @Autowired pipelineWebSocketListener: PipelineWebSocketListener
+    ) = ScsConsumerBuilder.build<PipelineBuildWebSocketPushEvent> { pipelineWebSocketListener.run(it) }
 
     @Bean
-    @ConditionalOnMissingBean(name = ["pipelineMonitorExchange"])
-    fun pipelineMonitorExchange(): DirectExchange {
-        val directExchange = DirectExchange(MQ.EXCHANGE_PIPELINE_MONITOR_DIRECT, true, false)
-        directExchange.isDelayed = true
-        return directExchange
-    }
+    fun pipelineWebSocketListener(
+        @Autowired pipelineWebsocketService: PipelineWebsocketService,
+        @Autowired webSocketDispatcher: WebSocketDispatcher,
+        @Autowired pipelineEventDispatcher: PipelineEventDispatcher,
+        @Autowired pipelineInfoFacadeService: PipelineInfoFacadeService
+    ) = PipelineWebSocketListener(
+        pipelineWebsocketService = pipelineWebsocketService,
+        webSocketDispatcher = webSocketDispatcher,
+        pipelineEventDispatcher = pipelineEventDispatcher,
+        pipelineInfoFacadeService = pipelineInfoFacadeService
+    )
 
     @Bean
-    fun pipelineBuildWebSocketQueue(): Queue {
-        return Queue(MQ.QUEUE_PIPELINE_BUILD_WEBSOCKET)
-    }
+    fun websocketDispatcher(streamBridge: StreamBridge) = WebSocketDispatcher(streamBridge)
 
     @Bean
-    fun pipelineBuildWebSocketQueueBind(
-        @Autowired pipelineBuildWebSocketQueue: Queue,
-        @Autowired pipelineMonitorExchange: DirectExchange
-    ): Binding {
-        return BindingBuilder.bind(pipelineBuildWebSocketQueue)
-            .to(pipelineMonitorExchange).with(MQ.ROUTE_PIPELINE_BUILD_WEBSOCKET)
-    }
+    @ConditionalOnProperty(prefix = "cluster", name = ["tag"], havingValue = "github")
+    fun githubHistoryPage(
+        @Autowired pipelineCacheService: PipelineCacheService
+    ) = GithubHistoryPageBuild(pipelineCacheService)
 
     @Bean
-    fun pipelineWebSocketListenerContainer(
-        @Autowired connectionFactory: ConnectionFactory,
-        @Autowired pipelineBuildWebSocketQueue: Queue,
-        @Autowired rabbitAdmin: RabbitAdmin,
-        @Autowired pipelineWebSocketListener: PipelineWebSocketListener,
-        @Autowired messageConverter: Jackson2JsonMessageConverter
-    ): SimpleMessageListenerContainer {
-
-        return Tools.createSimpleMessageListenerContainer(
-            connectionFactory = connectionFactory,
-            queue = pipelineBuildWebSocketQueue,
-            rabbitAdmin = rabbitAdmin,
-            buildListener = pipelineWebSocketListener,
-            messageConverter = messageConverter,
-            startConsumerMinInterval = 10000,
-            consecutiveActiveTrigger = 5,
-            concurrency = 1,
-            maxConcurrency = 20
-        )
-    }
+    @ConditionalOnProperty(prefix = "cluster", name = ["tag"], havingValue = "github")
+    fun githubStatusPage(
+        @Autowired pipelineCacheService: PipelineCacheService
+    ) = GithubStatusPageBuild(pipelineCacheService)
 
     @Bean
-    @ConditionalOnMissingBean(name = ["historyPage"])
-    fun historyPage() = DefaultHistoryPageBuild()
+    @ConditionalOnProperty(prefix = "cluster", name = ["tag"], havingValue = "devops")
+    fun defaultHistoryPage(
+        @Autowired pipelineCacheService: PipelineCacheService
+    ) = DefaultHistoryPageBuild(pipelineCacheService)
 
     @Bean
-    @ConditionalOnMissingBean(name = ["detailPage"])
-    fun detailPage() = DefaultDetailPageBuild()
+    @ConditionalOnProperty(prefix = "cluster", name = ["tag"], havingValue = "devops")
+    fun defaultRecordPage(
+        @Autowired pipelineCacheService: PipelineCacheService
+    ) = DefaultRecordPageBuild(pipelineCacheService)
 
     @Bean
-    @ConditionalOnMissingBean(name = ["statusPage"])
-    fun statusPage() = DefaultStatusPageBuild()
+    @ConditionalOnProperty(prefix = "cluster", name = ["tag"], havingValue = "devops")
+    fun defaultStatusPage(
+        @Autowired pipelineCacheService: PipelineCacheService
+    ) = DefaultStatusPageBuild(pipelineCacheService)
 }

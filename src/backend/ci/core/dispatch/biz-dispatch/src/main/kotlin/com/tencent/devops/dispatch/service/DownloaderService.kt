@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -32,9 +32,9 @@ import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import java.io.File
-import javax.ws.rs.NotFoundException
-import javax.ws.rs.core.MediaType
-import javax.ws.rs.core.Response
+import jakarta.ws.rs.NotFoundException
+import jakarta.ws.rs.core.MediaType
+import jakarta.ws.rs.core.Response
 
 @Service@Suppress("ALL")
 class DownloaderService {
@@ -45,7 +45,7 @@ class DownloaderService {
     fun downloadWorker(eTag: String?): Response {
         logger.info("downloadWorker, eTag: $eTag")
         if (workerFile.isNullOrBlank()) {
-            throw RuntimeException("worker.jar文件路径没有配置")
+            throw RuntimeException("The worker.jar file path is not configured")
         }
         return download(workerFile!!, eTag)
     }
@@ -54,11 +54,11 @@ class DownloaderService {
         logger.info("download, file: $file, eTag: $eTag")
         val worker = File(file)
         if (!worker.exists()) {
-            throw NotFoundException("${worker.absolutePath} 不存在")
+            throw NotFoundException("${worker.absolutePath} not exist")
         }
 
         if (!worker.isFile) {
-            throw RuntimeException("${worker.absolutePath} 不是一个文件")
+            throw RuntimeException("${worker.absolutePath} not a file")
         }
 
         if (eTag != null && eTag.isNotBlank()) {

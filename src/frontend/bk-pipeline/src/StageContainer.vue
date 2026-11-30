@@ -1,169 +1,233 @@
 <template>
-    <div
-        ref="stageContainer"
-        :class="{
-            'devops-stage-container': true,
-            'first-stage-container': stageIndex === 0,
-            'last-stage-container': stageIndex === stageLength - 1,
-            'readonly': !editable || containerDisabled,
-            'editing': editable
-        }"
-    >
-        <Logo v-if="stageIndex !== 0" size="12" name="right-shape" class="container-connect-triangle" />
-        <template v-if="containerIndex === 0">
-            <cruve-line v-if="stageIndex !== 0" class="first-connect-line connect-line left" :width="58" :height="60" />
-            <cruve-line v-if="showLastCruveLine" class="first-connect-line connect-line right" style="margin-left: 2px" :width="58" :direction="false" :height="60" />
-        </template>
-        <template v-if="containerIndex !== containerLength - 1">
-            <cruve-line v-if="stageIndex !== 0" :straight="true" :width="58" :height="cruveHeight" class="connect-line left" />
-            <cruve-line v-if="showLastCruveLine" :straight="true" :width="58" :height="cruveHeight" :direction="false" class="connect-line right" />
-        </template>
-        <Component
-            :is="jobComponentName"
-            v-bind="jobComponentProps"
-            v-on="$listeners"
-        />
+    <div class="stage-container-wrap" ref="stageContainerWrap">
+        <span
+            v-show="clothVisible"
+            class="pipeline-locate-cloth"
+            :class="{ 'is-active': clothActive }"
+            :style="clothStyle"
+            aria-hidden="true"
+        ></span>
+        <div
+            ref="stageContainer"
+            :class="{
+                'devops-stage-container': true,
+                'last-stage-container': stageIndex === stageLength - 1,
+                'readonly': !reactiveData.editable || containerDisabled,
+                'editing': reactiveData.editable
+            }"
+        >
+            <Logo
+                v-if="showLeftCruveLine"
+                size="12"
+                name="right-shape"
+                class="container-connect-triangle"
+            />
+            <template v-if="containerIndex === 0">
+                <cruve-line
+                    v-if="showLeftCruveLine"
+                    class="first-connect-line connect-line left"
+                    :width="58"
+                    :height="60"
+                />
+                <cruve-line
+                    v-if="showLastCruveLine"
+                    class="first-connect-line connect-line right"
+                    style="margin-left: 2px"
+                    :width="58"
+                    :direction="false"
+                    :height="60"
+                />
+            </template>
+            <template v-if="containerIndex !== containerLength - 1">
+                <cruve-line
+                    v-if="showLeftCruveLine"
+                    :straight="true"
+                    :width="58"
+                    :height="cruveHeight"
+                    class="connect-line left"
+                />
+                <cruve-line
+                    v-if="showLastCruveLine"
+                    :straight="true"
+                    :width="58"
+                    :height="cruveHeight"
+                    :direction="false"
+                    class="connect-line right"
+                />
+            </template>
+            <Component
+                :is="jobComponentName"
+                v-bind="jobComponentProps"
+                v-on="listeners"
+                ref="jobBox"
+            />
+        </div>
     </div>
 </template>
 
-<script>
-    import MatrixGroup from './MatrixGroup'
+<script setup>
+    import { ref, computed, onMounted, onBeforeUnmount, nextTick, inject, watch } from 'vue'
+    import { useListeners } from './hooks/useListeners'
+    import CruveLine from './CruveLine'
     import Job from './Job'
     import Logo from './Logo'
-    import CruveLine from './CruveLine'
+    import MatrixGroup from './MatrixGroup'
+    import { getOuterHeight } from './util'
     import {
-        getOuterHeight
-    } from './util'
+        findLocateHighlightTarget,
+        getLocateClothStyle,
+        hasLocateHighlight
+    } from './locateCloth'
 
-    export default {
-        components: {
-            CruveLine,
-            MatrixGroup,
-            Logo,
-            Job
+    const props = defineProps({
+        stage: {
+            type: Object,
+            required: true
         },
-        props: {
-            stage: {
-                type: Object,
-                requiured: true
-            },
-            container: {
-                type: Object,
-                requiured: true
-            },
-            stageIndex: Number,
-            containerIndex: Number,
-            stageLength: Number,
-            containerLength: Number,
-            stageDisabled: Boolean,
-            editable: {
-                type: Boolean,
-                default: true
-            },
-            isExecDetail: {
-                type: Boolean,
-                default: false
-            },
-            isLatestBuild: {
-                type: Boolean,
-                default: false
-            },
-            isFinallyStage: {
-                type: Boolean,
-                default: false
-            },
-            isPreview: {
-                type: Boolean,
-                default: false
-            },
-            canSkipElement: {
-                type: Boolean,
-                default: false
-            },
-            handleChange: {
-                type: Function,
-                required: true
-            },
-            cancelUserId: {
-                type: String,
-                default: 'unknow'
-            },
-            userName: {
-                type: String,
-                default: 'unknow'
-            },
-            matchRules: {
-                type: Array,
-                default: () => []
-            }
+        container: {
+            type: Object,
+            required: true
         },
-        data () {
-            return {
-                cruveHeight: 0
-            }
+        stageIndex: Number,
+        containerIndex: Number,
+        stageLength: Number,
+        containerLength: Number,
+        stageDisabled: Boolean,
+        isTriggerStage: {
+            type: Boolean,
+            default: false
         },
-        computed: {
-            containerDisabled () {
-                return !!(this.container.jobControlOption && this.container.jobControlOption.enable === false) || this.stageDisabled
-            },
-            isMatrix () {
-                return this.isExecDetail && this.container.matrixGroupFlag && this.container.groupContainers
-            },
-            showLastCruveLine () {
-                return (this.stageIndex !== this.stageLength - 1 || this.editable) && !this.isFinallyStage
-            },
-            jobComponentName () {
-                return this.isMatrix ? MatrixGroup : Job
-            },
-            jobComponentProps () {
-                return {
-                    ...(this.isMatrix
-                        ? {
-                            matrix: this.container
-                        }
-                        : {
-                            container: this.container
-                        }),
-                    updateCruveConnectHeight: this.updateCruveConnectHeight,
-                    disabled: this.containerDisabled,
-                    ...this.$props
-                }
-            }
+        isFinallyStage: {
+            type: Boolean,
+            default: false
         },
-        watch: {
-            'container.elements.length': function (newVal, oldVal) {
-                if (newVal !== oldVal) {
-                    this.updateCruveConnectHeight()
-                }
-            }
-        },
-        mounted () {
-            this.updateCruveConnectHeight()
-            if (this.containerDisabled) {
-                this.handleChange(this.container, { runContainer: false })
-            }
-        },
-        updated () {
-            this.updateCruveConnectHeight()
-        },
-        methods: {
-            updateCruveConnectHeight () {
-                this.$nextTick(() => {
-                    if (this.$refs.stageContainer) {
-                        this.cruveHeight = getOuterHeight(this.$refs.stageContainer)
-                    }
-                })
-            }
+        handleChange: {
+            type: Function,
+            required: true
         }
+    })
+
+    const reactiveData = inject('reactiveData')
+    const stageContainerWrap = ref(null)
+    const stageContainer = ref(null)
+    const jobBox = ref(null)
+    const cruveHeight = ref(0)
+    const clothStyle = ref({})
+    let resizeObserver = null
+
+    const listeners = useListeners()
+
+    const containerDisabled = computed(() => {
+        return !!(props.container.jobControlOption && props.container.jobControlOption.enable === false) || props.stageDisabled
+    })
+
+    const isMatrix = computed(() => {
+        return reactiveData.isExecDetail && props.container.matrixGroupFlag && props.container.groupContainers
+    })
+
+    const showLastCruveLine = computed(() => {
+        return (props.stageIndex !== props.stageLength - 1 || reactiveData.editable) && !props.isFinallyStage
+    })
+
+    const showLeftCruveLine = computed(() => {
+        return props.stageIndex > 0
+    })
+
+    const jobComponentName = computed(() => {
+        return isMatrix.value ? MatrixGroup : Job
+    })
+
+    const jobComponentProps = computed(() => {
+        return {
+            ...(isMatrix.value
+                ? {
+                    matrix: props.container
+                }
+                : {
+                    container: props.container
+                }),
+            updateCruveConnectHeight: updateCruveConnectHeight,
+            disabled: containerDisabled.value,
+            stage: props.stage,
+            stageIndex: props.stageIndex,
+            containerIndex: props.containerIndex,
+            stageLength: props.stageLength,
+            containerLength: props.containerLength,
+            stageDisabled: props.stageDisabled,
+            isTriggerStage: props.isTriggerStage,
+            isFinallyStage: props.isFinallyStage,
+            handleChange: props.handleChange
+        }
+    })
+
+    const clothActive = computed(() => hasLocateHighlight(props.container))
+
+    const clothVisible = computed(() => clothActive.value && !!clothStyle.value.top)
+
+    const applyClothPosition = () => {
+        if (!clothActive.value) {
+            clothStyle.value = {}
+            return
+        }
+
+        const targetEl = findLocateHighlightTarget(props.container)
+        clothStyle.value = getLocateClothStyle(stageContainerWrap.value, targetEl) || {}
     }
+
+    const updateLocateClothPosition = () => {
+        nextTick(() => {
+            applyClothPosition()
+            requestAnimationFrame(applyClothPosition)
+        })
+    }
+
+    watch(clothActive, (active) => {
+        if (active) {
+            updateLocateClothPosition()
+        } else {
+            clothStyle.value = {}
+        }
+    })
+
+    const updateCruveConnectHeight = () => {
+        nextTick(() => {
+            if (stageContainer.value) {
+                cruveHeight.value = getOuterHeight(stageContainer.value)
+            }
+            if (clothActive.value) {
+                applyClothPosition()
+            }
+        })
+    }
+
+    onMounted(() => {
+        resizeObserver = new ResizeObserver(() => {
+            updateCruveConnectHeight()
+        })
+        if (stageContainerWrap.value) {
+            resizeObserver.observe(stageContainerWrap.value)
+        }
+    })
+
+    onBeforeUnmount(() => {
+        if (resizeObserver && stageContainerWrap.value) {
+            resizeObserver.unobserve(stageContainerWrap.value)
+        }
+    })
+
+    defineExpose({
+        jobBox,
+        updateLocateClothPosition
+    })
 </script>
 
 <style lang="scss">
     @use "sass:math";
     @import "./conf";
+
     .devops-stage-container {
         text-align: left;
-        margin: 16px 20px 0 20px;
+        margin: 16px 20px 24px 20px;
         position: relative;
 
         // 实心圆点
@@ -179,7 +243,7 @@
             }
             border-radius: 50%;
         }
-        
+
         // 三角箭头
         .container-connect-triangle {
             position: absolute;
@@ -191,7 +255,7 @@
 
         .connect-line {
             position: absolute;
-            top: math.div($itemHeight, 2) - 4;
+            top: 1px;
             stroke: $primaryColor;
             stroke-width: 1;
             fill: none;

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -37,38 +37,6 @@ import org.springframework.stereotype.Repository
 
 @Repository@Suppress("ALL")
 class QualityHisMetadataDao {
-
-    // todo can be removed
-    fun saveHisOriginMetadata(
-        dslContext: DSLContext,
-        projectId: String,
-        pipelineId: String,
-        buildId: String,
-        buildNo: String,
-        callbackStr: String
-    ) {
-        with(TQualityHisOriginMetadata.T_QUALITY_HIS_ORIGIN_METADATA) {
-            dslContext.insertInto(
-                this,
-                PROJECT_ID,
-                PIPELINE_ID,
-                BUILD_ID,
-                BUILD_NO,
-                RESULT_DATA,
-                CREATE_TIME
-            )
-                .values(
-                    projectId,
-                    pipelineId,
-                    buildId,
-                    buildNo,
-                    callbackStr,
-                    System.currentTimeMillis()
-                )
-                .execute()
-        }
-    }
-
     fun batchSaveHisDetailMetadata(
         dslContext: DSLContext,
         projectId: String,
@@ -159,13 +127,11 @@ class QualityHisMetadataDao {
     fun getHisMetadataByCreateTime(
         dslContext: DSLContext,
         time: Long,
-        offset: Long,
         pageSize: Int = 10000
     ): Result<TQualityHisDetailMetadataRecord> {
         return with(TQualityHisDetailMetadata.T_QUALITY_HIS_DETAIL_METADATA) {
             dslContext.selectFrom(this)
                 .where(CREATE_TIME.lt(time).or(CREATE_TIME.isNull))
-                .offset(offset)
                 .limit(pageSize)
                 .fetch()
         }
@@ -176,6 +142,14 @@ class QualityHisMetadataDao {
             dslContext.deleteFrom(this)
                 .where(CREATE_TIME.lt(time).or(CREATE_TIME.isNull))
                 .limit(pageSize)
+                .execute()
+        }
+    }
+
+    fun deleteHisMetaByBuildId(dslContext: DSLContext, buildId: String): Int {
+        return with(TQualityHisDetailMetadata.T_QUALITY_HIS_DETAIL_METADATA) {
+            dslContext.deleteFrom(this)
+                .where(BUILD_ID.eq(buildId))
                 .execute()
         }
     }

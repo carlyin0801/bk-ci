@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -32,3 +32,16 @@ const val BK_CI_PLUGIN_FE_DIR = "bk-plugin-fe"
 
 const val REALM_LOCAL = "local"
 const val REALM_BK_REPO = "bkrepo"
+const val BKREPO_DEFAULT_USER = "admin"
+const val BKREPO_DEVOPS_PROJECT_ID = "devops"
+const val BKREPO_STORE_PROJECT_ID = "bk-store"
+const val BKREPO_STATIC_PROJECT_ID = "bkcdn"
+const val BKREPO_COMMOM_REPO = "common"
+
+const val REPO_NAME_PIPELINE = "pipeline"
+const val REPO_NAME_CUSTOM = "custom"
+const val REPO_NAME_IMAGE = "image"
+const val REPO_NAME_REPORT = "report"
+const val REPO_NAME_PLUGIN = "plugin"
+const val REPO_NAME_STATIC = "static"
+const val REPO_NAME_CREATIVE = "creative_stream_repo"

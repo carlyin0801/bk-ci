@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,15 +28,19 @@
 package com.tencent.devops.log.resources
 
 import com.tencent.devops.common.api.pojo.Result
-import com.tencent.devops.log.event.LogStatusEvent
+import com.tencent.devops.common.log.pojo.QueryLogs
 import com.tencent.devops.common.log.pojo.TaskBuildLogProperty
 import com.tencent.devops.common.log.pojo.enums.LogStorageMode
-import com.tencent.devops.log.event.LogOriginEvent
+import com.tencent.devops.common.log.pojo.enums.LogType
 import com.tencent.devops.common.log.pojo.message.LogMessage
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.log.api.print.BuildLogPrintResource
+import com.tencent.devops.log.event.LogOriginEvent
+import com.tencent.devops.log.event.LogStatusEvent
 import com.tencent.devops.log.meta.Ansi
 import com.tencent.devops.log.service.BuildLogPrintService
+import com.tencent.devops.log.service.BuildLogQueryService
+import com.tencent.devops.log.service.IndexService
 import com.tencent.devops.log.service.LogStatusService
 import io.micrometer.core.annotation.Timed
 import io.micrometer.core.instrument.Counter
@@ -53,24 +57,39 @@ import org.springframework.beans.factory.annotation.Value
 class BuildLogPrintResourceImpl @Autowired constructor(
     private val buildLogPrintService: BuildLogPrintService,
     private val logStatusService: LogStatusService,
-    private val meterRegistry: MeterRegistry
+    private val indexService: IndexService,
+    private val meterRegistry: MeterRegistry,
+    private val buildLogQueryService: BuildLogQueryService
 ) : BuildLogPrintResource {
 
     @Value("\${spring.application.name:#{null}}")
     private val applicationName: String? = null
 
-    override fun addLogLine(buildId: String, logMessage: LogMessage): Result<Boolean> {
+    override fun addLogLine(
+        buildId: String,
+        logMessage: LogMessage,
+        projectId: String?,
+        pipelineId: String?
+    ): Result<Boolean> {
         if (buildId.isBlank()) {
-            logger.error("Invalid build ID[$buildId]")
+            logger.warn("Invalid build ID[$buildId]")
             return Result(false)
         }
-        buildLogPrintService.dispatchEvent(LogOriginEvent(buildId, listOf(logMessage)))
+        buildLogPrintService.dispatchEvent(
+            LogOriginEvent(buildId, listOf(logMessage), projectId = projectId, pipelineId = pipelineId),
+            recordTraffic = true
+        )
         return Result(true)
     }
 
-    override fun addRedLogLine(buildId: String, logMessage: LogMessage): Result<Boolean> {
+    override fun addRedLogLine(
+        buildId: String,
+        logMessage: LogMessage,
+        projectId: String?,
+        pipelineId: String?
+    ): Result<Boolean> {
         if (buildId.isBlank()) {
-            logger.error("Invalid build ID[$buildId]")
+            logger.warn("Invalid build ID[$buildId]")
             return Result(false)
         }
         buildLogPrintService.dispatchEvent(
@@ -80,15 +99,23 @@ class BuildLogPrintResourceImpl @Autowired constructor(
                     logMessage.copy(
                         message = Ansi().bold().fgRed().a(logMessage.message).reset().toString()
                     )
-                )
-            )
+                ),
+                projectId = projectId,
+                pipelineId = pipelineId
+            ),
+            recordTraffic = true
         )
         return Result(true)
     }
 
-    override fun addYellowLogLine(buildId: String, logMessage: LogMessage): Result<Boolean> {
+    override fun addYellowLogLine(
+        buildId: String,
+        logMessage: LogMessage,
+        projectId: String?,
+        pipelineId: String?
+    ): Result<Boolean> {
         if (buildId.isBlank()) {
-            logger.error("Invalid build ID[$buildId]")
+            logger.warn("Invalid build ID[$buildId]")
             return Result(false)
         }
         buildLogPrintService.dispatchEvent(
@@ -98,19 +125,30 @@ class BuildLogPrintResourceImpl @Autowired constructor(
                     logMessage.copy(
                         message = Ansi().bold().fgYellow().a(logMessage.message).reset().toString()
                     )
-                )
-            )
+                ),
+                projectId = projectId,
+                pipelineId = pipelineId
+            ),
+            recordTraffic = true
         )
         return Result(true)
     }
 
     @Timed
-    override fun addLogMultiLine(buildId: String, logMessages: List<LogMessage>): Result<Boolean> {
+    override fun addLogMultiLine(
+        buildId: String,
+        logMessages: List<LogMessage>,
+        projectId: String?,
+        pipelineId: String?
+    ): Result<Boolean> {
         if (buildId.isBlank()) {
-            logger.error("Invalid build ID[$buildId]")
+            logger.warn("Invalid build ID[$buildId]")
             return Result(false)
         }
-        buildLogPrintService.dispatchEvent(LogOriginEvent(buildId, logMessages))
+        buildLogPrintService.dispatchEvent(
+            LogOriginEvent(buildId, logMessages, projectId = projectId, pipelineId = pipelineId),
+            recordTraffic = true
+        )
         recordMultiLogCount(logMessages.size)
         return Result(true)
     }
@@ -119,24 +157,35 @@ class BuildLogPrintResourceImpl @Autowired constructor(
         buildId: String,
         tag: String?,
         subTag: String?,
-        jobId: String?,
+        containerHashId: String?,
         executeCount: Int?,
-        logMode: String?
+        logMode: String?,
+        jobId: String?,
+        stepId: String?,
+        projectId: String?,
+        pipelineId: String?
     ): Result<Boolean> {
         if (buildId.isBlank()) {
-            logger.error("Invalid build ID[$buildId]")
+            logger.warn("Invalid build ID[$buildId]")
             return Result(false)
         }
+        val index = indexService.getIndexName(buildId)
+        logger.info("Start to print log to index[$index]")
         buildLogPrintService.dispatchEvent(
             LogStatusEvent(
                 buildId = buildId,
                 finished = false,
-                tag = tag ?: "",
+                tag = tag,
                 subTag = subTag,
-                jobId = jobId ?: "",
+                jobId = containerHashId,
                 executeCount = executeCount,
-                logStorageMode = LogStorageMode.parse(logMode)
-            )
+                logStorageMode = LogStorageMode.parse(logMode),
+                userJobId = jobId,
+                stepId = stepId,
+                projectId = projectId,
+                pipelineId = pipelineId
+            ),
+            recordTraffic = true
         )
         return Result(true)
     }
@@ -146,24 +195,33 @@ class BuildLogPrintResourceImpl @Autowired constructor(
         finished: Boolean,
         tag: String?,
         subTag: String?,
-        jobId: String?,
+        containerHashId: String?,
         executeCount: Int?,
-        logMode: String?
+        logMode: String?,
+        jobId: String?,
+        stepId: String?,
+        projectId: String?,
+        pipelineId: String?
     ): Result<Boolean> {
         if (buildId.isBlank()) {
-            logger.error("Invalid build ID[$buildId]")
+            logger.warn("Invalid build ID[$buildId]")
             return Result(false)
         }
         buildLogPrintService.dispatchEvent(
             LogStatusEvent(
                 buildId = buildId,
                 finished = finished,
-                tag = tag ?: "",
+                tag = tag,
                 subTag = subTag,
-                jobId = jobId ?: "",
+                jobId = containerHashId,
                 executeCount = executeCount,
-                logStorageMode = LogStorageMode.parse(logMode)
-            )
+                logStorageMode = LogStorageMode.parse(logMode),
+                userJobId = jobId,
+                stepId = stepId,
+                projectId = projectId,
+                pipelineId = pipelineId
+            ),
+            recordTraffic = true
         )
         return Result(false)
     }
@@ -174,7 +232,7 @@ class BuildLogPrintResourceImpl @Autowired constructor(
         propertyList: List<TaskBuildLogProperty>
     ): Result<Boolean> {
         if (buildId.isBlank()) {
-            logger.error("Invalid build ID[$buildId]")
+            logger.warn("Invalid build ID[$buildId]")
             return Result(false)
         }
         logStatusService.updateStorageMode(
@@ -185,9 +243,70 @@ class BuildLogPrintResourceImpl @Autowired constructor(
         return Result(true)
     }
 
-    /**
-     * 记录日志列表函数
-     */
+    override fun getInitLogs(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        debug: Boolean?,
+        logType: LogType?,
+        tag: String?,
+        subTag: String?,
+        jobId: String?,
+        executeCount: Int?
+    ): Result<QueryLogs> {
+        val initLogs = buildLogQueryService.getInitLogs(
+            userId = userId,
+            projectId = projectId,
+            pipelineId = pipelineId,
+            buildId = buildId,
+            debug = debug,
+            logType = logType,
+            tag = tag,
+            subTag = subTag,
+            containerHashId = jobId,
+            executeCount = executeCount,
+            jobId = null,
+            stepId = null,
+            reverse = false
+        )
+        recordMultiLogCount(initLogs.data?.logs?.size ?: 0)
+        return initLogs
+    }
+
+    override fun getAfterLogs(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        start: Long,
+        debug: Boolean?,
+        logType: LogType?,
+        tag: String?,
+        subTag: String?,
+        jobId: String?,
+        executeCount: Int?
+    ): Result<QueryLogs> {
+        val afterLogs = buildLogQueryService.getAfterLogs(
+            userId = userId,
+            projectId = projectId,
+            pipelineId = pipelineId,
+            buildId = buildId,
+            start = start,
+            debug = debug,
+            logType = logType,
+            tag = tag,
+            subTag = subTag,
+            containerHashId = jobId,
+            executeCount = executeCount,
+            jobId = null,
+            stepId = null
+        )
+        recordMultiLogCount(afterLogs.data?.logs?.size ?: 0)
+
+        return afterLogs
+    }
+
     private fun recordMultiLogCount(count: Number) {
         Counter
             .builder("multi_log_count")

@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS `T_LOG_STATUS`
     `TAG`           varchar(64)          DEFAULT NULL COMMENT '标签',
     `SUB_TAG` varchar(256) DEFAULT NULL COMMENT '子标签',
     `JOB_ID`        varchar(64)          DEFAULT NULL COMMENT 'JOB ID',
+	`USER_JOB_ID` varchar(128) NULL COMMENT '真正的jobId，已经存在的 JOB_ID 字段其实是 container hash id',
+	`STEP_ID` varchar(64) NULL COMMENT '用户填写的插件id',
     `MODE`        varchar(32)          DEFAULT NULL COMMENT 'LogStorageMode',
     `EXECUTE_COUNT` int(11)     NOT NULL COMMENT '执行次数',
     `FINISHED`      bit(1)      NOT NULL DEFAULT b'0' COMMENT 'build is finished or not',
@@ -55,5 +57,19 @@ CREATE TABLE IF NOT EXISTS `T_LOG_SUBTAGS`
   PRIMARY KEY (`ID`),
   UNIQUE KEY `BUILD_ID_2` (`BUILD_ID`,`TAG`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COMMENT='构建日志子标签表';
+
+-- ----------------------------
+-- Table structure for T_LOG_BUILD_PROJECT
+-- ----------------------------
+
+CREATE TABLE IF NOT EXISTS `T_LOG_BUILD_PROJECT` (
+  `BUILD_ID` varchar(64) NOT NULL COMMENT '构建ID',
+  `PROJECT_ID` varchar(64) DEFAULT NULL COMMENT '项目ID，空表示尚未上报',
+  `PIPELINE_ID` varchar(64) DEFAULT NULL COMMENT '流水线ID，空表示尚未上报',
+  `CREATED_TIME` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `UPDATED_TIME` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (`BUILD_ID`),
+  KEY `IDX_PROJECT_ID` (`PROJECT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='构建与项目/流水线映射，供日志流量聚合与查询鉴权';
 
 SET FOREIGN_KEY_CHECKS = 1;

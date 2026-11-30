@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -56,7 +56,8 @@ class SystemDockerBindGenerator @Autowired constructor(private val dockerHostCon
                 Bind(getGolangPath(), Volume(dockerHostConfig.volumeGolangCache)),
                 Bind(getSbtPath(), Volume(dockerHostConfig.volumeSbtCache)),
                 Bind(getSbt2Path(), Volume(dockerHostConfig.volumeSbt2Cache)),
-                Bind(getYarnPath(), Volume(dockerHostConfig.volumeYarnCache))
+                Bind(getYarnPath(), Volume(dockerHostConfig.volumeYarnCache)),
+                Bind(dockerHostConfig.hostPathCommonEnv, Volume(dockerHostConfig.volumeCommonEnv), AccessMode.rw)
             )
 
             if (qpcUniquePath.isNullOrBlank()) {

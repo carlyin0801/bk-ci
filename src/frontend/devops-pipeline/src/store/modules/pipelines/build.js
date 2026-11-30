@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -17,56 +17,26 @@
  * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-import ajax from '@/utils/request'
 import {
     PROCESS_API_URL_PREFIX
 } from '@/store/constants'
-import { getQueryParamList } from '../../../utils/util'
+import ajax from '@/utils/request'
+import { flatSearchKey, isEmptyObj } from '@/utils/util'
 
 const prefix = `/${PROCESS_API_URL_PREFIX}/user/builds/`
 const pluginPrefix = 'plugin/api'
 
 const state = {
     historyPageStatus: {
-        currentPage: 1,
-        scrollTop: 0,
-        queryStr: false,
-        hasNext: false,
         isQuerying: false,
-        queryMap: {
-            query: {
-                status: [],
-                materialAlias: [],
-                materialBranch: [],
-                dateTimeRange: []
-            },
-            searchKey: []
+        count: 0,
+        page: 1,
+        pageSize: 20,
+        dateTimeRange: [],
+        query: {
         },
-        pageSize: 24
+        searchKey: []
     }
-}
-
-function flatSearchKey (searchKey) {
-    return searchKey.reduce((searchMap, item) => {
-        if (Array.isArray(item.values)) {
-            if (typeof searchMap[item.id] === 'undefined') {
-                searchMap[item.id] = Array.from(new Set(item.values.map(v => v.id)))
-            } else {
-                searchMap[item.id] = Array.from(new Set([
-                    ...searchMap[item.id],
-                    ...item.values.map(v => v.id)
-                ]))
-            }
-        }
-        return searchMap
-    }, {})
-}
-
-function generateQueryString (query) {
-    return Object.keys(query).map(key => {
-        const val = key !== 'dateTimeRange' && query[key]
-        return getQueryParamList(val, key)
-    }).filter(item => item).join('&')
 }
 
 const getters = {
@@ -79,12 +49,6 @@ const mutations = {
             ...state.historyPageStatus,
             ...status
         }
-    },
-    updateCurrentRouterQuery (state, queryStr) {
-        state.historyPageStatus = {
-            ...state.historyPageStatus,
-            ...queryStr
-        }
     }
 }
 
@@ -92,20 +56,17 @@ const actions = {
     setHistoryPageStatus ({ commit, state }, newStatus) {
         commit('updateHistoryPageStatus', newStatus)
     },
-    setRouterQuery ({ commit, state }, query) {
-        commit('updateCurrentRouterQuery', query)
-    },
-    resetHistoryFilterCondition ({ commit }) {
+    resetHistoryFilterCondition ({ commit, state }, { retainArchiveFlag = false } = {}) {
+        const archiveFlag = state.historyPageStatus.query.archiveFlag
+        const newQuery = retainArchiveFlag && archiveFlag ? { archiveFlag } : {}
+
         commit('updateHistoryPageStatus', {
-            queryMap: {
-                query: {
-                    status: [],
-                    materialAlias: [],
-                    materialBranch: [],
-                    dateTimeRange: []
-                },
-                searchKey: []
-            }
+            count: 0,
+            dateTimeRange: [],
+            page: 1,
+            pageSize: 20,
+            query: newQuery,
+            searchKey: []
         })
     },
     /**
@@ -119,8 +80,10 @@ const actions = {
      *
      * @return {Promise} promise 对象
      */
-    requestStartupInfo ({ commit, state, dispatch }, { projectId, pipelineId }) {
-        return ajax.get(`${prefix}${projectId}/${pipelineId}/manualStartupInfo`).then(response => {
+    requestStartupInfo ({ commit, state, dispatch }, { projectId, pipelineId, ...params }) {
+        return ajax.get(`${prefix}${projectId}/${pipelineId}/manualStartupInfo`, {
+            params
+        }).then(response => {
             return response.data
         })
     },
@@ -135,14 +98,21 @@ const actions = {
      *
      * @return {Promise} promise 对象
      */
-    requestExecPipeline ({ commit, state, dispatch }, { projectId, pipelineId, params }) {
-        let url = `${prefix}${projectId}/${pipelineId}`
-        if (params.buildNo && typeof params.buildNo.buildNo !== 'undefined') {
-            url += `?buildNo=${params.buildNo.buildNo}`
+    requestExecPipeline ({ commit, state, dispatch }, { projectId, pipelineId, version, branch, params }) {
+        const url = `${prefix}${projectId}/${pipelineId}`
+        // PAC 分支模式使用 branch 参数，其他情况使用 version 参数
+        const query = branch
+            ? { branch }
+            : { version }
+        if (params.buildNo && typeof params.buildNo.currentBuildNo !== 'undefined') {
+            Object.assign(query, {
+                buildNo: params.buildNo.currentBuildNo
+            })
             delete params.buildNo
         }
-        return ajax.post(url, {
-            ...params
+        console.log('exec', query)
+        return ajax.post(url, params, {
+            params: query
         }).then(response => {
             return response.data
         })
@@ -180,6 +150,11 @@ const actions = {
             return response.data
         })
     },
+    requestConcurrencyQueue ({ commit, state, dispatch }, { projectId, pipelineId, buildId }) {
+        return ajax.get(`${prefix}${projectId}/${pipelineId}/${buildId}/concurrencyQueue`).then(response => {
+            return response.data
+        })
+    },
     /**
      * 获取当前流水线的历史记录
      *
@@ -191,20 +166,33 @@ const actions = {
      *
      * @return {Promise} promise 对象
      */
-    requestPipelinesHistory ({ commit, state, dispatch }, { projectId, pipelineId, page, pageSize }) {
-        const { historyPageStatus: { queryMap } } = state
-        const filterStr = generateQueryString({
-            ...queryMap.query,
-            ...flatSearchKey(queryMap.searchKey)
+    requestPipelinesHistory ({ commit, state, dispatch }, { projectId, pipelineId, isDebug, archiveFlag: isArchive }) {
+        const { historyPageStatus: { query, searchKey, page, pageSize } } = state
+        const { archiveFlag, ...otherQuery } = query
+        const conditions = {
+            ...otherQuery,
+            ...flatSearchKey(searchKey)
+        }
+        const queryMap = new URLSearchParams()
+        Object.entries(conditions).forEach(([k, v]) => {
+            if (Array.isArray(v)) {
+                v.forEach(vv => queryMap.append(k, vv))
+            } else queryMap.append(k, v)
         })
         dispatch('setHistoryPageStatus', {
-            isQuerying: !!filterStr
-        })
-        dispatch('setRouterQuery', {
-            queryStr: filterStr
+            isQuerying: !isEmptyObj(conditions)
         })
 
-        return ajax.get(`${prefix}${projectId}/${pipelineId}/history/new?page=${page}&pageSize=${pageSize}&${filterStr}`).then(response => {
+        if (isDebug) {
+            queryMap.append('debug', true)
+        }
+        queryMap.append('page', page)
+        queryMap.append('pageSize', pageSize)
+        if (isArchive) {
+            queryMap.append('archiveFlag', isArchive)
+        }
+        console.log(conditions, queryMap, `${queryMap}`)
+        return ajax.get(`${prefix}${projectId}/${pipelineId}/history/new?${queryMap}`).then(response => {
             return response.data
         })
     },
@@ -315,6 +303,23 @@ const actions = {
     requestMetadataInfo ({ commit, state, dispatch }, { projectId, artifactoryType, path }) {
         return ajax.get(`artifactory/api/user/artifactories/${projectId}/${artifactoryType}/show?path=${path}`).then(response => {
             return response.data
+        })
+    },
+    /**
+     * 重放流水线
+     */
+    requestRePlayPipeline ({ commit, state, dispatch }, { projectId, pipelineId, buildId, forceTrigger = false }) {
+        return ajax.post(`${prefix}${projectId}/${pipelineId}/${buildId}/replayByBuild?forceTrigger=${forceTrigger}`).then(response => {
+            return response.data
+        }).catch(e => {
+            return e
+        })
+    },
+    requestPipelineCanReplay ({ commit, state, dispatch }, { projectId, pipelineId, buildId }) {
+        return ajax.get(`${prefix}${projectId}/${pipelineId}/${buildId}/replay/check`).then(response => {
+            return response.data
+        }).catch(e => {
+            return e
         })
     }
 }

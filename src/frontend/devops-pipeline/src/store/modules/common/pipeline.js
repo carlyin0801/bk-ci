@@ -2,7 +2,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -18,46 +18,60 @@
  * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-import request from '@/utils/request'
 import {
+    ARTIFACTORY_API_URL_PREFIX,
+    AUTH_URL_PREFIX,
     FETCH_ERROR,
     PROCESS_API_URL_PREFIX,
     QUALITY_API_URL_PREFIX,
-    ARTIFACTORY_API_URL_PREFIX,
     REPOSITORY_API_URL_PREFIX,
     STORE_API_URL_PREFIX
 } from '@/store/constants'
+import request from '@/utils/request'
 
 import {
-    REPOSITORY_MUTATION,
-    TEMPLATE_CATEGORY_MUTATION,
-    PIPELINE_TEMPLATE_MUTATION,
-    STORE_TEMPLATE_MUTATION,
-    TEMPLATE_MUTATION,
-    UPDATE_PIPELINE_SETTING_MUNTATION,
-    RESET_PIPELINE_SETTING_MUNTATION,
-    REFRESH_QUALITY_LOADING_MUNTATION,
-    QUALITY_ATOM_MUTATION,
     INTERCEPT_ATOM_MUTATION,
-    INTERCEPT_TEMPLATE_MUTATION
+    INTERCEPT_TEMPLATE_MUTATION,
+    PIPELINE_TEMPLATE_MUTATION,
+    QUALITY_ATOM_MUTATION,
+    REFRESH_QUALITY_LOADING_MUNTATION,
+    REPOSITORY_MUTATION,
+    SET_PAC_SUPPORT_SCM_TYPE_LIST,
+    SET_PROJECT_PERM,
+    SET_HAS_DRAFT,
+    STORE_TEMPLATE_MUTATION,
+    TEMPLATE_CATEGORY_MUTATION,
+    TEMPLATE_MUTATION
 } from './constants'
 
 function rootCommit (commit, ACTION_CONST, payload) {
     commit(ACTION_CONST, payload, { root: true })
 }
 
+/**
+ * 更新草稿状态
+ * @param {Function} commit - Vuex commit 函数
+ * @param {Object} data - 响应数据
+ */
+function updateHasDraftStatus (commit, data) {
+    const hasDraft = data?.status && !['NORMAL', 'BRANCH', 'PUBLISHED', 'RELEASE_OUTDATED'].includes(data.status)
+    commit('SET_HAS_DRAFT', hasDraft)
+}
+
 export const state = {
     templateCategory: null,
     refreshLoading: false,
-    pipelineTemplate: null,
+    pipelineTemplateMap: new Map(),
     storeTemplate: null,
     template: null,
     reposList: null,
     appNodes: {},
-    pipelineSetting: {},
     ruleList: [],
     templateRuleList: [],
-    qualityAtom: []
+    qualityAtom: [],
+    pacSupportScmTypeList: [],
+    hasDraft: false, // 编辑/回滚/保存草稿/发布 时点击，调用draftStatus接口获得当前流水线/模板的草稿状态
+    hasProjectPermission: false
 }
 
 export const mutations = {
@@ -74,9 +88,9 @@ export const mutations = {
             templateCategory: [customCategory, ...categoryList, storeCategory]
         })
     },
-    [PIPELINE_TEMPLATE_MUTATION]: (state, { pipelineTemplate }) => {
+    [PIPELINE_TEMPLATE_MUTATION]: (state, { pipelineTemplateMap }) => {
         return Object.assign(state, {
-            pipelineTemplate
+            pipelineTemplateMap
         })
     },
     [STORE_TEMPLATE_MUTATION]: (state, { storeTemplate }) => {
@@ -120,26 +134,32 @@ export const mutations = {
         })
         return state
     },
-    [UPDATE_PIPELINE_SETTING_MUNTATION]: (state, { container, param }) => {
-        Object.assign(container, param)
-        return state
-    },
-    [RESET_PIPELINE_SETTING_MUNTATION]: (state, payload) => {
-        return Object.assign(state, {
-            pipelineSetting: {}
-        })
-    },
     [REFRESH_QUALITY_LOADING_MUNTATION]: (state, status) => {
         const refreshLoading = status
         Object.assign(state, {
             refreshLoading
         })
         return state
+    },
+    [SET_PAC_SUPPORT_SCM_TYPE_LIST]: (state, pacSupportScmTypeList) => {
+        Object.assign(state, {
+            pacSupportScmTypeList
+        })
+    },
+    [SET_PROJECT_PERM]: (state, hasProjectPermission) => {
+        Object.assign(state, {
+            hasProjectPermission
+        })
+    },
+    [SET_HAS_DRAFT]: (state, hasDraft) => {
+        Object.assign(state, {
+            hasDraft
+        })
     }
 }
 
 export const actions = {
-    
+
     // 获取模板的所有范畴
     requestCategory: async ({ commit }) => {
         try {
@@ -154,9 +174,23 @@ export const actions = {
     // 新增流水线时拉取模板
     requestPipelineTemplate: async ({ commit }, { projectId }) => {
         try {
-            const response = await request.get(`/${PROCESS_API_URL_PREFIX}/user/templates/projects/${projectId}/allTemplates`)
+            const response = await request.get(`/${PROCESS_API_URL_PREFIX}/user/pipeline/template/v2/${projectId}/allTemplates`)
+            const pipelineTemplateMap = new Map()
+            for (const key in (response?.data?.templates ?? {})) {
+                const item = response.data.templates[key]
+                const id = item.srcTemplateId || key
+                pipelineTemplateMap.set(id, {
+                    ...item,
+                    isStore: item.templateType === 'CONSTRAINT'
+                })
+            }
+            if (pipelineTemplateMap.size) { // 设置第一个模板为空模板
+                const firstKey = pipelineTemplateMap.keys().next().value
+                pipelineTemplateMap.get(firstKey).isEmptyTemplate = true
+            }
+            
             commit(PIPELINE_TEMPLATE_MUTATION, {
-                pipelineTemplate: (response.data || {}).templates
+                pipelineTemplateMap
             })
         } catch (e) {
             rootCommit(commit, FETCH_ERROR, e)
@@ -181,11 +215,11 @@ export const actions = {
             rootCommit(commit, FETCH_ERROR, e)
         }
     },
-    requestInterceptAtom: async ({ commit }, { projectId, pipelineId }) => {
-        const params = {
-            pipelineId: pipelineId
-        }
+    requestInterceptAtom: async ({ commit }, { projectId, ...params }) => {
         try {
+            if (!projectId || !params.pipelineId) {
+                return
+            }
             const response = await request.get(`/${QUALITY_API_URL_PREFIX}/user/rules/v2/${projectId}/matchRuleList`, { params })
 
             commit(INTERCEPT_ATOM_MUTATION, {
@@ -222,13 +256,38 @@ export const actions = {
             rootCommit(commit, FETCH_ERROR, e)
         }
     },
+    startDebugDocker: async ({ commit }, data) => {
+        return request.post('dispatch-docker/api/user/docker/debug/start/', data).then(response => {
+            return response.data
+        })
+    },
+    stopDebugDocker: async ({ commit }, { projectId, pipelineId, vmSeqId, dispatchType }) => {
+        return request.post(`dispatch-docker/api/user/docker/debug/stop/projects/${projectId}/pipelines/${pipelineId}/vmseqs/${vmSeqId}?dispatchType=${dispatchType}`).then(response => {
+            return response.data
+        })
+    },
+    resizeTerm: async ({ commit }, { resizeUrl, params }) => {
+        return request.post(`dispatch-docker/api/user/${resizeUrl}`, params).then(response => {
+            return response && response.Id
+        })
+    },
     requestPartFile: async ({ commit }, { projectId, params }) => {
         return request.post(`${ARTIFACTORY_API_URL_PREFIX}/user/artifactories/${projectId}/search`, params).then(response => {
             return response.data
         })
     },
-    requestExternalUrl: async ({ commit }, { projectId, artifactoryType, path }) => {
-        return request.post(`${ARTIFACTORY_API_URL_PREFIX}/user/artifactories/${projectId}/${artifactoryType}/externalUrl?path=${encodeURIComponent(path)}`).then(response => {
+    requestOutputs: async ({ commit }, { projectId, pipelineId, buildId, ...params }) => {
+        const hasBuildId = !!buildId
+        const { data } = await request.post(`${ARTIFACTORY_API_URL_PREFIX}/user/pipeline/output/${projectId}/${pipelineId}/${hasBuildId ? `${buildId}/` : ''}search`, params)
+        return {
+            page: 1,
+            pageSize: data.pageSize ?? data.length,
+            count: data.count ?? data.length,
+            records: data.records ?? data
+        }
+    },
+    requestExternalUrl: async ({ commit }, { projectId, type, path }) => {
+        return request.post(`${ARTIFACTORY_API_URL_PREFIX}/user/artifactories/${projectId}/${type}/externalUrl?path=${encodeURIComponent(path)}`).then(response => {
             return response.data
         })
     },
@@ -238,8 +297,19 @@ export const actions = {
             return response.data
         })
     },
-    requestCopyArtifactory: async ({ commit }, { projectId, pipelineId, buildId, params }) => {
-        return request.post(`${ARTIFACTORY_API_URL_PREFIX}/user/artifactories/${projectId}/${pipelineId}/${buildId}/copyToCustom`, params).then(response => {
+    requestCustomFolder: async (_, { projectId, params }) => {
+        const res = await request.get(`${ARTIFACTORY_API_URL_PREFIX}/user/custom-repo/${projectId}/dir/tree`, {
+            params
+        })
+        return res.data
+    },
+    requestCopyArtifactory: async ({ commit }, { projectId, pipelineId, buildNo, params }) => {
+        return request.post(`${ARTIFACTORY_API_URL_PREFIX}/user/artifactories/${projectId}/${pipelineId}/${buildNo}/copyToCustom`, params).then(response => {
+            return response.data
+        })
+    },
+    requestCopyArtifactories: async ({ commit }, params) => {
+        return request.post(`${ARTIFACTORY_API_URL_PREFIX}/user/artifactories/file/copy`, params).then(response => {
             return response.data
         })
     },
@@ -255,6 +325,11 @@ export const actions = {
     },
     requestFileInfo: async ({ commit }, { projectId, path, type }) => {
         return request.get(`/${ARTIFACTORY_API_URL_PREFIX}/user/artifactories/${projectId}/${type}/show?path=${encodeURIComponent(path)}`).then(response => {
+            return response.data
+        })
+    },
+    getMetadataLabel: async ({ commit }, { projectId, pipelineId, debug }) => {
+        return request.get(`/${ARTIFACTORY_API_URL_PREFIX}/user/artifactories/quality/metadata/${projectId}/pipeline/${pipelineId}?debug=${debug}`).then(response => {
             return response.data
         })
     },
@@ -278,8 +353,91 @@ export const actions = {
             return response.data
         })
     },
-    
+
     updateRefreshQualityLoading: ({ commit }, status) => {
         commit(REFRESH_QUALITY_LOADING_MUNTATION, status)
+    },
+    getSupportPacScmTypeList: async ({ commit, state }) => {
+        try {
+            if (state.pacSupportScmTypeList.length) {
+                return
+            }
+            const { data } = await request.get(`${REPOSITORY_API_URL_PREFIX}/user/repositories/pac/supportScmType`)
+            commit(SET_PAC_SUPPORT_SCM_TYPE_LIST, data)
+        } catch (e) {
+            console.log(e)
+        }
+    },
+    getDraftStatus: async ({ commit }, { projectId, pipelineId, actionType, version, versionStatus, baseDraftVersion, releaseVersion }) => {
+        const params = new URLSearchParams({ actionType, version, versionStatus, releaseVersion})
+        baseDraftVersion && params.append('baseDraftVersion', baseDraftVersion)
+        
+        const url = `${PROCESS_API_URL_PREFIX}/user/version/projects/${projectId}/pipelines/${pipelineId}/draftStatus?${params}`
+        const { data } = await request.get(url)
+        
+        updateHasDraftStatus(commit, data)
+        
+        return data
+    },
+    getDraftVersion: async ({ commit }, { projectId, pipelineId, version, page, pageSize }) => {
+        return request.get(`${PROCESS_API_URL_PREFIX}/user/version/projects/${projectId}/pipelines/${pipelineId}/draftVersions?version=${version}&page=${page}&pageSize=${pageSize}`).then(response => {
+            return response.data
+        })
+    },
+    getTemplateDraftStatus: async ({ commit }, { projectId, templateId, actionType, version, versionStatus, baseDraftVersion, releaseVersion }) => {
+        const params = new URLSearchParams({ actionType, version, versionStatus, releaseVersion})
+        baseDraftVersion && params.append('baseDraftVersion', baseDraftVersion)
+        
+        const url = `${PROCESS_API_URL_PREFIX}/user/pipeline/template/v2/${projectId}/${templateId}/draftStatus?${params}`
+        const { data } = await request.get(url)
+        
+        updateHasDraftStatus(commit, data)
+        
+        return data
+    },
+    getTemplateDraftVersion: async ({ commit }, { projectId, templateId, version, page, pageSize }) => {
+        return request.get(`${PROCESS_API_URL_PREFIX}/user/pipeline/template/v2/${projectId}/${templateId}/draftVersions?version=${version}&page=${page}&pageSize=${pageSize}`).then(response => {
+            return response.data
+        })
+    },
+    isPACOAuth: async (_, { projectId, ...query }) => {
+        const { data } = await request.get(`${REPOSITORY_API_URL_PREFIX}/user/repositories/${projectId}/isOauth`, {
+            params: query
+        })
+        return data
+    },
+    getPACRepoList: async (_, { projectId, ...params }) => {
+        try {
+            const { data } = await request.get(`${REPOSITORY_API_URL_PREFIX}/user/repositories/${projectId}/hasPermissionList`, {
+                params
+            })
+            return data
+        } catch (e) {
+            console.log(e)
+        }
+    },
+    getPACRepoCiDirList: (_, { projectId, repoHashId }) => {
+        return request.get(`${REPOSITORY_API_URL_PREFIX}/user/repositories/pac/${projectId}/${repoHashId}/ciSubDir`)
+    },
+    /**
+     * 获取PAC分支列表
+     * @param {String} projectId 项目ID
+     * @param {String} pipelineId 流水线ID
+     * @param {String} search 搜索关键字
+     * @returns {Promise}
+     */
+    getPACBranchList: (_, { projectId, pipelineId, search = '', page, pageSize }) => {
+        return request.get(`${PROCESS_API_URL_PREFIX}/user/version/projects/${projectId}/pipelines/${pipelineId}/listPacVersions?page=${page}&pageSize=${pageSize}`, {
+            params: {
+                search
+            }
+        }).then(response => response.data)
+    },
+    validatePermission: async (_, { projectId, ...params }) => {
+        return request.post(`${AUTH_URL_PREFIX}/user/auth/permission/batch/validate`, params, {
+            headers: {
+                'X-DEVOPS-PROJECT-ID': projectId
+            }
+        })
     }
 }

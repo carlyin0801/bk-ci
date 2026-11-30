@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -57,7 +57,7 @@ class UserPipelineQualityResourceImpl @Autowired constructor(
             pipelineRepositoryService.getPipelineInfo(
                 projectId = projectId,
                 pipelineId = pipelineId,
-                channelCode = channelCode
+                channelCode = channelCode ?: ChannelCode.getRequestChannelCode()
             ) ?: throw RuntimeException("pipeline info not found for $pipelineId")
         )
     }
@@ -88,7 +88,7 @@ class UserPipelineQualityResourceImpl @Autowired constructor(
                 page = page,
                 pageSize = pageSize,
                 sortType = PipelineSortType.CREATE_TIME,
-                channelCode = ChannelCode.BS,
+                channelCode = ChannelCode.getRequestChannelCode(),
                 viewId = viewId ?: PIPELINE_VIEW_ALL_PIPELINES,
                 checkPermission = true,
                 filterByPipelineName = keywords

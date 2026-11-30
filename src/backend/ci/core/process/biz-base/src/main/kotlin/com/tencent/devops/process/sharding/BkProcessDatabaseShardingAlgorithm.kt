@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -39,9 +39,16 @@ import com.tencent.devops.project.api.service.ServiceShardingRoutingRuleResource
 import org.apache.shardingsphere.sharding.api.sharding.standard.PreciseShardingValue
 import org.apache.shardingsphere.sharding.api.sharding.standard.RangeShardingValue
 import org.apache.shardingsphere.sharding.api.sharding.standard.StandardShardingAlgorithm
+import java.util.Properties
 
 class BkProcessDatabaseShardingAlgorithm : StandardShardingAlgorithm<String> {
 
+    /**
+     * 分片路由算法
+     * @param availableTargetNames 可用的数据源列表
+     * @param shardingValue 分片规则名称
+     * @return 分片规则值（数据源名称）
+     */
     override fun doSharding(
         availableTargetNames: MutableCollection<String>,
         shardingValue: PreciseShardingValue<String>
@@ -93,5 +100,5 @@ class BkProcessDatabaseShardingAlgorithm : StandardShardingAlgorithm<String> {
         return null
     }
 
-    override fun init() = Unit
+    override fun init(props: Properties?) = Unit
 }

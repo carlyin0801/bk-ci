@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,11 +27,13 @@
 
 package com.tencent.devops.plugin.worker.task.archive
 
+import com.tencent.bkrepo.repository.pojo.token.TokenType
 import com.tencent.devops.common.api.exception.ParamBlankException
 import com.tencent.devops.common.api.exception.TaskExecuteException
 import com.tencent.devops.common.api.pojo.ErrorCode
 import com.tencent.devops.common.api.pojo.ErrorType
 import com.tencent.devops.common.api.util.JsonUtil
+import com.tencent.devops.common.api.util.MessageUtil
 import com.tencent.devops.common.archive.element.ReportArchiveElement
 import com.tencent.devops.common.util.HttpRetryUtils
 import com.tencent.devops.process.pojo.BuildTask
@@ -41,10 +43,13 @@ import com.tencent.devops.process.pojo.report.enums.ReportTypeEnum
 import com.tencent.devops.process.utils.PIPELINE_START_USER_ID
 import com.tencent.devops.process.utils.REPORT_DYNAMIC_ROOT_URL
 import com.tencent.devops.worker.common.api.ArtifactApiFactory
-import com.tencent.devops.worker.common.api.archive.pojo.TokenType
 import com.tencent.devops.worker.common.api.report.ReportSDKApi
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.ENTRANCE_FILE_CHECK_FINISH
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.ENTRANCE_FILE_NOT_IN_FOLDER
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.FOLDER_NOT_EXIST
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.UPLOAD_CUSTOM_OUTPUT_SUCCESS
+import com.tencent.devops.worker.common.env.AgentEnv
 import com.tencent.devops.worker.common.logger.LoggerService
-import com.tencent.devops.worker.common.service.RepoServiceFactory
 import com.tencent.devops.worker.common.task.ITask
 import com.tencent.devops.worker.common.task.TaskClassType
 import com.tencent.devops.worker.common.utils.TaskUtil
@@ -56,6 +61,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.regex.Pattern
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 @TaskClassType(classTypes = [ReportArchiveElement.classType])
 class ReportArchiveTask : ITask() {
@@ -75,6 +82,15 @@ class ReportArchiveTask : ITask() {
         val reportType = taskParams["reportType"] ?: ReportTypeEnum.INTERNAL.name
         val indexFileParam: String
         var indexFileContent: String
+        val token = api.getRepoToken(
+            userId = buildVariables.variables[PIPELINE_START_USER_ID] ?: "",
+            projectId = buildVariables.projectId,
+            repoName = "report",
+            path = "/${buildVariables.pipelineId}/${buildVariables.buildId}",
+            type = TokenType.UPLOAD,
+            expireSeconds = TaskUtil.getTimeOut(buildTask).times(60)
+        )
+        var compressed = false
         if (reportType == ReportTypeEnum.INTERNAL.name) {
             val fileDirParam = taskParams["fileDir"] ?: throw ParamBlankException("param [fileDir] is empty")
             indexFileParam = taskParams["indexFile"] ?: throw ParamBlankException("param [indexFile] is empty")
@@ -84,7 +100,11 @@ class ReportArchiveTask : ITask() {
                 throw TaskExecuteException(
                     errorCode = ErrorCode.USER_RESOURCE_NOT_FOUND,
                     errorType = ErrorType.USER,
-                    errorMsg = "文件夹($fileDirParam)不存在"
+                    errorMsg = MessageUtil.getMessageByLocale(
+                        FOLDER_NOT_EXIST,
+                        AgentEnv.getLocaleLanguage(),
+                        arrayOf(fileDirParam)
+                    )
                 )
             }
 
@@ -93,27 +113,29 @@ class ReportArchiveTask : ITask() {
                 throw TaskExecuteException(
                     errorCode = ErrorCode.USER_RESOURCE_NOT_FOUND,
                     errorType = ErrorType.USER,
-                    errorMsg = "入口文件($indexFileParam)不在文件夹($fileDirParam)下"
+                    errorMsg = MessageUtil.getMessageByLocale(
+                        ENTRANCE_FILE_NOT_IN_FOLDER,
+                        AgentEnv.getLocaleLanguage(),
+                        arrayOf(indexFileParam, fileDirParam)
+                    )
                 )
             }
-            LoggerService.addNormalLine("入口文件检测完成")
+            LoggerService.addNormalLine(
+                MessageUtil.getMessageByLocale(ENTRANCE_FILE_CHECK_FINISH, AgentEnv.getLocaleLanguage())
+            )
             val reportRootUrl = api.getRootUrl(elementId).data!!
             addEnv(REPORT_DYNAMIC_ROOT_URL, reportRootUrl)
 
             indexFileContent = indexFile.readText()
-            indexFileContent = indexFileContent.replace("\${$REPORT_DYNAMIC_ROOT_URL}", reportRootUrl)
-            indexFile.writeText(indexFileContent)
+            // pdf文件即使变量不存在，重新写入文件，虽然文件md5不变，但是会无法正常显示
+            if (!indexFile.name.endsWith(".pdf")) {
+                indexFileContent = indexFileContent.replace("\${$REPORT_DYNAMIC_ROOT_URL}", reportRootUrl)
+                indexFile.writeText(indexFileContent)
+            }
 
             val fileDirPath = Paths.get(fileDir.canonicalPath)
-            val allFileList = recursiveGetFiles(fileDir)
-            val token = RepoServiceFactory.getInstance().getRepoToken(
-                userId = buildVariables.variables[PIPELINE_START_USER_ID] ?: "",
-                projectId = buildVariables.projectId,
-                repoName = "report",
-                path = "/${buildVariables.pipelineId}/${buildVariables.buildId}",
-                type = TokenType.UPLOAD,
-                expireSeconds = TaskUtil.getTimeOut(buildTask).times(60)
-            )
+            val allFileList = getAllFiles(fileDir, buildVariables.pipelineId)
+            compressed = allFileList.size == 1 && allFileList.first().name == COMPRESS_REPORT_FILE_NAME
             if (allFileList.size > 10) {
                 val executors = Executors.newFixedThreadPool(10)
                 allFileList.forEach {
@@ -130,7 +152,13 @@ class ReportArchiveTask : ITask() {
                     uploadReportFile(fileDirPath, it, elementId, buildVariables, token)
                 }
             }
-            LoggerService.addNormalLine("上传自定义产出物成功，共产生了${allFileList.size}个文件")
+            LoggerService.addNormalLine(
+                MessageUtil.getMessageByLocale(
+                    UPLOAD_CUSTOM_OUTPUT_SUCCESS,
+                    AgentEnv.getLocaleLanguage(),
+                    arrayOf("${allFileList.size}")
+                )
+            )
         } else {
             val reportUrl = taskParams["reportUrl"] as String
             indexFileParam = reportUrl // 第三方构建产出物链接
@@ -152,7 +180,16 @@ class ReportArchiveTask : ITask() {
         }
 
         logger.info("indexFileParam is:$indexFileParam,reportNameParam is:$reportNameParam,reportType is:$reportType")
-        api.createReportRecord(elementId, indexFileParam, reportNameParam, reportType, reportEmail)
+        api.createReportRecord(
+            buildVariables = buildVariables,
+            taskId = elementId,
+            indexFile = indexFileParam,
+            name = reportNameParam,
+            reportType = reportType,
+            reportEmail = reportEmail,
+            token = token,
+            compressed = compressed
+        )
     }
 
     private fun uploadReportFile(
@@ -174,12 +211,62 @@ class ReportArchiveTask : ITask() {
         }
     }
 
+    private fun getAllFiles(dir: File, pipelineId: String): List<File> {
+        val config = api.getPluginConfig().data!!
+        if (config.enableCompress || config.enableCompressPipelines.contains(pipelineId)) {
+            return compress(dir, config.compressThreshold, config.compressSizeLimit)
+        }
+        return recursiveGetFiles(dir)
+    }
+
+    private fun compress(dir: File, compressThreshold: Long, compressSizeLimit: Long): List<File> {
+        val files = recursiveGetFiles(dir)
+        if (files.size < compressThreshold) {
+            return files
+        }
+        if (files.sumOf { it.length() } > compressSizeLimit) {
+            return files
+        }
+        return try {
+            compressDir(dir, files)
+        } catch (e: Exception) {
+            logger.warn("compress failed: ", e)
+            files
+        }
+    }
+
+    private fun compressDir(
+        dir: File,
+        files: List<File>
+    ): List<File> {
+        val zipFile = File(dir, COMPRESS_REPORT_FILE_NAME)
+        zipFile.outputStream().use { outputStream ->
+            ZipOutputStream(outputStream).use { zipOut ->
+                files.filter { it.isFile }.forEach { file ->
+                    addFileToZip(dir, file, zipOut)
+                }
+            }
+        }
+        return listOf(zipFile)
+    }
+
+    private fun addFileToZip(dir: File, file: File, zipOut: ZipOutputStream) {
+        val relativePath = dir.toPath().relativize(file.toPath()).toString()
+        zipOut.putNextEntry(ZipEntry(relativePath))
+        file.inputStream().use { inputStream ->
+            inputStream.copyTo(zipOut)
+        }
+        zipOut.closeEntry()
+    }
+
     private fun recursiveGetFiles(file: File): List<File> {
         val fileList = mutableListOf<File>()
         file.listFiles()?.forEach {
             if (it.isDirectory) {
                 val subFileList = recursiveGetFiles(it)
                 fileList.addAll(subFileList)
+            } else if (it.name == COMPRESS_REPORT_FILE_NAME) {
+                // skip
             } else {
                 fileList.add(it)
             }
@@ -194,5 +281,9 @@ class ReportArchiveTask : ITask() {
         } else {
             File(workspace, filePath)
         }
+    }
+
+    companion object {
+        const val COMPRESS_REPORT_FILE_NAME = "bkrepo_compressed_report.zip"
     }
 }

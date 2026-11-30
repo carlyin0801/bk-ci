@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,19 +28,58 @@
 package com.tencent.devops.dispatch.controller
 
 import com.tencent.devops.common.api.pojo.Page
+import com.tencent.devops.common.api.pojo.Result
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.dispatch.api.ServiceAgentResource
-import com.tencent.devops.dispatch.pojo.thirdPartyAgent.AgentBuildInfo
+import com.tencent.devops.dispatch.pojo.thirdpartyagent.AgentBuildInfo
+import com.tencent.devops.dispatch.service.ThirdPartyAgentDockerService
 import com.tencent.devops.dispatch.service.ThirdPartyAgentService
 import org.springframework.beans.factory.annotation.Autowired
 
-@RestResource@Suppress("ALL")
-class ServiceAgentResourceImpl @Autowired constructor(val thirdPartyAgentService: ThirdPartyAgentService) : ServiceAgentResource {
+@RestResource
+@Suppress("ALL")
+class ServiceAgentResourceImpl @Autowired constructor(
+    val thirdPartyAgentService: ThirdPartyAgentService,
+    val thirdPartyAgentDockerService: ThirdPartyAgentDockerService
+) : ServiceAgentResource {
+    @Deprecated("最新的构建表包含了executeCount的情况，但是这个方法是按老逻辑单BuildId返回的，所以后续尽可能不使用，只维持")
     override fun listAgentBuild(
         agentId: String,
+        status: String?,
+        pipelineId: String?,
         page: Int?,
         pageSize: Int?
     ): Page<AgentBuildInfo> {
-        return thirdPartyAgentService.listAgentBuilds(agentId, page, pageSize)
+        return thirdPartyAgentService.listAgentBuilds(
+            agentId = agentId,
+            status = status,
+            pipelineId = pipelineId,
+            page = page,
+            pageSize = pageSize
+        )
+    }
+
+    override fun listLatestBuildPipelines(agentIds: List<String>): List<AgentBuildInfo> {
+        return thirdPartyAgentService.listLatestBuildPipelines(
+            agentIds = agentIds
+        )
+    }
+
+    override fun getDockerDebugUrl(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        buildId: String?,
+        vmSeqId: String
+    ): Result<String> {
+        return Result(
+            thirdPartyAgentDockerService.createThirdDockerDebugUrl(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildId = buildId,
+                vmSeqId = vmSeqId
+            )
+        )
     }
 }

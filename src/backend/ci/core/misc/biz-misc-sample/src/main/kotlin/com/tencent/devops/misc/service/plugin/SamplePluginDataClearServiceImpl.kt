@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,16 +27,14 @@
 
 package com.tencent.devops.misc.service.plugin
 
-import com.tencent.devops.misc.dao.plugin.PluginDataClearDao
 import org.jooq.DSLContext
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
 
 @Service
 class SamplePluginDataClearServiceImpl @Autowired constructor(
-    dslContext: DSLContext,
-    pluginDataClearDao: PluginDataClearDao
-) : PluginDataClearService(dslContext, pluginDataClearDao) {
+    dslContext: DSLContext
+) : PluginDataClearService(dslContext) {
 
     override fun deleteTableData(dslContext: DSLContext, buildId: String) {
         // 开源版无需额外清理数据

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,16 +28,31 @@
 package com.tencent.devops.project.service
 
 import com.tencent.devops.common.api.pojo.Page
+import com.tencent.devops.common.api.pojo.Pagination
 import com.tencent.devops.common.auth.api.AuthPermission
+import com.tencent.devops.common.auth.api.AuthResourceType
+import com.tencent.devops.common.auth.api.pojo.ProjectConditionDTO
+import com.tencent.devops.common.auth.api.pojo.SubjectScopeInfo
+import com.tencent.devops.model.project.tables.records.TProjectRecord
+import com.tencent.devops.project.pojo.OperationalProductVO
 import com.tencent.devops.project.pojo.ProjectBaseInfo
+import com.tencent.devops.project.pojo.ProjectByConditionDTO
+import com.tencent.devops.project.pojo.ProjectCollation
 import com.tencent.devops.project.pojo.ProjectCreateExtInfo
 import com.tencent.devops.project.pojo.ProjectCreateInfo
 import com.tencent.devops.project.pojo.ProjectCreateUserInfo
+import com.tencent.devops.project.pojo.ProjectDiffVO
 import com.tencent.devops.project.pojo.ProjectLogo
+import com.tencent.devops.project.pojo.ProjectOrganizationInfo
+import com.tencent.devops.project.pojo.ProjectProperties
+import com.tencent.devops.project.pojo.ProjectSortType
+import com.tencent.devops.project.pojo.ProjectUpdateCreatorDTO
 import com.tencent.devops.project.pojo.ProjectUpdateInfo
 import com.tencent.devops.project.pojo.ProjectVO
 import com.tencent.devops.project.pojo.Result
+import com.tencent.devops.project.pojo.enums.PluginDetailsDisplayOrder
 import com.tencent.devops.project.pojo.enums.ProjectChannelCode
+import com.tencent.devops.project.pojo.enums.ProjectLabel
 import com.tencent.devops.project.pojo.enums.ProjectValidateType
 import org.glassfish.jersey.media.multipart.FormDataContentDisposition
 import java.io.InputStream
@@ -56,10 +71,9 @@ interface ProjectService {
     fun create(
         userId: String,
         projectCreateInfo: ProjectCreateInfo,
-        accessToken: String?,
-        createExt: ProjectCreateExtInfo,
-        projectId: String? = null,
-        channel: ProjectChannelCode
+        createExtInfo: ProjectCreateExtInfo,
+        defaultProjectId: String? = null,
+        projectChannel: ProjectChannelCode
     ): String
 
     fun createExtProject(
@@ -74,9 +88,30 @@ interface ProjectService {
     /**
      * 根据项目ID/英文ID获取项目信息对象
      * @param englishName projectCode 英文ID
+     * @param needTips 前端是否需要tips弹框,目前只有项目详情页需要
      * @return ProjectVO 如果没有则为null
      */
-    fun getByEnglishName(userId: String, englishName: String, accessToken: String?): ProjectVO?
+    fun getByEnglishName(
+        userId: String,
+        englishName: String
+    ): ProjectVO?
+
+    /**
+     * 根据项目ID/英文ID获取项目信息对象
+     * @param englishName projectCode 英文ID
+     * @return ProjectVO 如果没有则为null
+     */
+    fun show(
+        userId: String,
+        englishName: String
+    ): ProjectVO?
+
+    /**
+     * 根据项目ID/英文ID获取项目审批中对比信息
+     * @param englishName projectCode 英文ID
+     * @return ProjectDiffVO 如果没有则为null
+     */
+    fun diff(userId: String, englishName: String): ProjectDiffVO?
 
     /**
      * 根据项目ID/英文ID获取项目信息对象
@@ -86,35 +121,76 @@ interface ProjectService {
     fun getByEnglishName(englishName: String): ProjectVO?
 
     /**
-     * 修改项目信息
+     * 修改项目信息 [englishName]是项目英文名，目前平台在api接口上会把他命名成projectId，实际上与t_project表中的project_id字段不同
+     * 后续会统一
      */
-    fun update(userId: String, projectId: String, projectUpdateInfo: ProjectUpdateInfo, accessToken: String?): Boolean
+    fun update(
+        userId: String,
+        englishName: String,
+        projectUpdateInfo: ProjectUpdateInfo,
+        needApproval: Boolean? = false
+    ): Boolean
 
     /**
      * 更新Logo
      */
     fun updateLogo(
         userId: String,
-        projectId: String,
+        englishName: String, /* englishName is projectId */
         inputStream: InputStream,
-        disposition: FormDataContentDisposition,
-        accessToken: String?
+        disposition: FormDataContentDisposition
     ): Result<ProjectLogo>
 
-    fun updateProjectName(
+    /**
+     * 上传Logo
+     */
+    fun uploadLogo(
         userId: String,
-        projectCode: String,
-        projectName: String
-    ): Boolean
+        inputStream: InputStream
+    ): Result<String>
+
+    fun updateProjectName(userId: String, projectId: String/* projectId is englishName */, projectName: String): Boolean
 
     /**
      * 获取所有项目信息
      */
-    fun list(userId: String, accessToken: String?, enabled: Boolean? = null): List<ProjectVO>
+    fun list(
+        userId: String,
+        enabled: Boolean? = null,
+        unApproved: Boolean,
+        sortType: ProjectSortType? = null,
+        collation: ProjectCollation? = null,
+        hidden: Boolean? = null
+    ): List<ProjectVO>
 
-    fun list(userId: String): List<ProjectVO>
+    fun listProjectsForApply(
+        userId: String,
+        projectName: String?,
+        projectId: String?,
+        page: Int,
+        pageSize: Int
+    ): Pagination<ProjectByConditionDTO>
 
-    fun list(projectCodes: Set<String>): List<ProjectVO>
+    /**
+     * 按权限查询用户有权限的项目
+     */
+    fun listByPermission(
+        userId: String,
+        permission: AuthPermission,
+        resourceType: AuthResourceType? = null,
+        enabled: Boolean? = null
+    ): List<ProjectVO>
+
+    fun list(
+        userId: String,
+        productIds: String? = null,
+        channelCodes: String? = null,
+        sort: ProjectSortType? = null,
+        page: Int? = null,
+        pageSize: Int? = null
+    ): List<ProjectVO>
+
+    fun list(projectCodes: Set<String>, enabled: Boolean?): List<ProjectVO>
 
     fun listOnlyByProjectCode(projectCodes: Set<String>): List<ProjectVO>
 
@@ -122,9 +198,21 @@ interface ProjectService {
 
     fun list(limit: Int, offset: Int): Page<ProjectVO>
 
-    fun listByChannel(limit: Int, offset: Int, projectChannelCode: ProjectChannelCode): Page<ProjectVO>
+    fun listByChannel(limit: Int, offset: Int, projectChannelCode: List<String>): Page<ProjectVO>
 
     fun getAllProject(): List<ProjectVO>
+
+    fun listProjectsByCondition(
+        projectConditionDTO: ProjectConditionDTO,
+        limit: Int,
+        offset: Int
+    ): List<ProjectByConditionDTO>
+
+    fun listProjectDetailsByCondition(
+        projectConditionDTO: ProjectConditionDTO,
+        limit: Int,
+        offset: Int
+    ): List<ProjectVO>
 
     /**
      * 获取用户已的可访问项目列表=
@@ -133,9 +221,12 @@ interface ProjectService {
 
     fun getNameByCode(projectCodes: String): HashMap<String, String>
 
-    fun grayProjectSet(): Set<String>
-
-    fun updateUsableStatus(userId: String, projectId: String, enabled: Boolean)
+    fun updateUsableStatus(
+        userId: String? = null,
+        englishName: String /* englishName is projectId */,
+        enabled: Boolean,
+        checkPermission: Boolean = true
+    )
 
     fun searchProjectByProjectName(projectName: String, limit: Int, offset: Int): Page<ProjectVO>
 
@@ -145,16 +236,12 @@ interface ProjectService {
 
     fun getMaxId(): Long
 
-    fun getProjectListById(
-        minId: Long,
-        maxId: Long
-    ): List<ProjectBaseInfo>
+    fun getProjectListById(minId: Long, maxId: Long): List<ProjectBaseInfo>
 
     fun verifyUserProjectPermission(
         userId: String,
         projectId: String,
-        permission: AuthPermission,
-        accessToken: String?
+        permission: AuthPermission
     ): Boolean
 
     fun listSecrecyProject(): Set<String>?
@@ -163,7 +250,85 @@ interface ProjectService {
 
     fun relationIamProject(projectCode: String, relationId: String): Boolean
 
-    fun getProjectByName(
-        projectName: String
-    ): ProjectVO?
+    fun getProjectByName(projectName: String): ProjectVO?
+
+    fun updateProjectProperties(userId: String? = null, projectCode: String, properties: ProjectProperties): Boolean
+
+    fun setDisableWhenInactiveFlag(projectCodes: List<String>): Boolean
+
+    fun cancelCreateProject(userId: String, projectId: String): Boolean
+
+    fun cancelUpdateProject(userId: String, projectId: String): Boolean
+
+    fun isRbacPermission(projectId: String): Boolean
+
+    fun updateProjectSubjectScopes(
+        projectId: String,
+        subjectScopes: List<SubjectScopeInfo>
+    ): Boolean
+
+    fun updateProjectCreator(projectUpdateCreatorDtoList: List<ProjectUpdateCreatorDTO>): Boolean
+
+    fun getOperationalProducts(): List<OperationalProductVO>
+
+    fun getProductByProductId(productId: Int): OperationalProductVO?
+
+    fun getOperationalProductsByBgName(bgName: String): List<OperationalProductVO>
+
+    fun updateProjectProductId(
+        englishName: String,
+        productName: String? = null,
+        productId: Int? = null
+    )
+
+    fun updateOrganizationByEnglishName(
+        englishName: String,
+        projectOrganizationInfo: ProjectOrganizationInfo
+    )
+
+    fun fixProjectOrganization(
+        tProjectRecord: TProjectRecord
+    ): ProjectOrganizationInfo
+
+    fun listProjectIdsByLabel(
+        label: ProjectLabel,
+        page: Int? = null,
+        pageSize: Int? = null
+    ): Page<String>
+
+    fun getProjectListByProductId(
+        productId: Int
+    ): List<ProjectBaseInfo>
+
+    fun getExistedEnglishName(
+        englishNameList: List<String>
+    ): List<String>?
+
+    fun remindUserOfRelatedProduct(
+        userId: String,
+        englishName: String
+    ): Boolean
+
+    fun updatePluginDetailsDisplay(
+        englishName: String,
+        pluginDetailsDisplayOrder: List<PluginDetailsDisplayOrder>
+    ): Boolean
+
+    fun getPipelineDialect(projectId: String): String
+
+    fun isHidden(englishName: String): Boolean
+
+    /**
+     * 收藏或取消收藏项目
+     */
+    fun favor(userId: String, projectId: String, favor: Boolean): Boolean
+
+    /**
+     * 回填已有个人项目的默认收藏，可重复执行
+     */
+    fun migratePersonalProjectFavor(): Int
+
+    fun updateHiddenStatus(englishName: String, hidden: Boolean)
+
+    fun updatePipelineLimit(userId: String, englishName: String, pipelineLimit: Int): Boolean
 }

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -72,9 +72,29 @@ enum class PipelineNotifyTemplateEnum(val templateCode: String) {
     PIPELINE_SHUTDOWN_CANCEL_NOTIFY_TEMPLATE_DETAIL("PIPELINE_SHUTDOWN_CANCEL_NOTIFY_TEMPLATE_DETAIL"),
 
     /**
+     * 流水线设置-触发审核的通知触发人模板代码
+     */
+    PIPELINE_TRIGGER_REVIEW_NOTIFY_TEMPLATE("PIPELINE_TRIGGER_REVIEW_NOTIFY_TEMPLATE"),
+
+    /**
      * 流水线设置-人工审核插件的通知模板代码
      */
     PIPELINE_MANUAL_REVIEW_ATOM_NOTIFY_TEMPLATE("MANUAL_REVIEW_ATOM_NOTIFY_TEMPLATE"),
+
+    /**
+     * 流水线设置-人工审核插件的通知模板代码
+     */
+    PIPELINE_MANUAL_REVIEW_ATOM_REMINDER_NOTIFY_TEMPLATE("MANUAL_REVIEW_ATOM_REMINDER_NOTIFY_TEMPLATE"),
+
+    /**
+     * 流水线设置-stage阶段审核的通知触发人模板代码
+     */
+    PIPELINE_MANUAL_REVIEW_STAGE_NOTIFY_TO_TRIGGER_TEMPLATE("MANUAL_REVIEW_STAGE_NOTIFY_TO_TRIGGER_TEMPLATE"),
+
+    /**
+     * 流水线设置-stage阶段审核驳回时通知触发人模板代码
+     */
+    PIPELINE_MANUAL_REVIEW_STAGE_REJECT_TO_TRIGGER_TEMPLATE("MANUAL_REVIEW_STAGE_REJECT_TO_TRIGGER_TEMPLATE"),
 
     /**
      * 流水线设置-stage阶段审核的通知模板代码
@@ -92,11 +112,39 @@ enum class PipelineNotifyTemplateEnum(val templateCode: String) {
     PIPELINE_WEBHOOK_REGISTER_FAILURE_NOTIFY_TEMPLATE("PIPELINE_WEBHOOK_REGISTER_FAILURE_NOTIFY_TEMPLATE"),
 
     /**
+     * 流水线CallBack接口熔断通知模板代码
+     *
+     */
+    PIPELINE_CALLBACK_DISABLE_NOTIFY_TEMPLATE("PIPELINE_CALLBACK_DISABLE_NOTIFY_TEMPLATE"),
+
+    /**
      * 未知模板代码
      */
     UNKNOWN("NULL");
 
+    /**
+     * 判断是否属于审核通知类模板（需要走审核通知流程，包含生成审核 URL、补充项目信息等）
+     */
+    fun isReviewNotifyTemplate(): Boolean = this in REVIEW_NOTIFY_TEMPLATES
+
+    /**
+     * 判断是否需要跳转到审核页面的模板类型（人工审核插件 / stage 阶段审核）
+     */
+    fun isReviewPageTemplate(): Boolean = this == PIPELINE_MANUAL_REVIEW_STAGE_NOTIFY_TEMPLATE ||
+        this == PIPELINE_MANUAL_REVIEW_ATOM_NOTIFY_TEMPLATE
+
     companion object {
+
+        /**
+         * 审核通知类模板集合
+         */
+        private val REVIEW_NOTIFY_TEMPLATES = setOf(
+            PIPELINE_MANUAL_REVIEW_STAGE_NOTIFY_TEMPLATE,
+            PIPELINE_MANUAL_REVIEW_ATOM_NOTIFY_TEMPLATE,
+            PIPELINE_TRIGGER_REVIEW_NOTIFY_TEMPLATE,
+            PIPELINE_MANUAL_REVIEW_STAGE_NOTIFY_TO_TRIGGER_TEMPLATE,
+            PIPELINE_MANUAL_REVIEW_STAGE_REJECT_TO_TRIGGER_TEMPLATE
+        )
 
         fun parse(name: String?): PipelineNotifyTemplateEnum {
             return try {

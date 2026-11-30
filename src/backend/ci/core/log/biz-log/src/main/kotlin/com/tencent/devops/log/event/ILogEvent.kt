@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,12 +27,15 @@
 
 package com.tencent.devops.log.event
 
-import com.tencent.devops.common.stream.pojo.IEvent
+import com.tencent.devops.common.event.pojo.IEvent
 
 open class ILogEvent(
     open val buildId: String,
     override var retryTime: Int,
-    override var delayMills: Int
+    override var delayMills: Int,
+    open val projectId: String? = null,
+    // 查询鉴权用的流水线归属；ES 存取仍只认 buildId，本字段不进入索引
+    open val pipelineId: String? = null
 ) : IEvent(delayMills, retryTime) {
     companion object {
         private const val DELAY_DURATION_MILLS = 3 * 1000

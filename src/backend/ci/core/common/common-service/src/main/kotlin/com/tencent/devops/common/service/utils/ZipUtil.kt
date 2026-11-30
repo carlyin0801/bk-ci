@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -40,7 +40,7 @@ import java.nio.charset.Charset
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
-import javax.ws.rs.NotFoundException
+import jakarta.ws.rs.NotFoundException
 
 @Suppress("ALL")
 object ZipUtil {
@@ -56,8 +56,6 @@ object ZipUtil {
         }
         // 开始解压
         var zipFile: ZipFile? = null
-        var inputStream: InputStream? = null
-        var fos: OutputStream? = null
         try {
             zipFile = ZipFile(srcFile, Charset.forName("UTF-8"))
             val entries = zipFile.entries()
@@ -68,18 +66,16 @@ object ZipUtil {
                     entryName = entryName.substring(entryName.indexOf("/") + 1) // 去掉根目录
                 }
                 // 如果是文件夹则需创建文件目录
-                val pair = handleZipFile(entry, destDirPath, entryName, zipFile)
-                fos = pair.first
-                inputStream = pair.second
+                handleZipFile(entry, destDirPath, entryName, zipFile)
             }
         } catch (e: IOException) {
             logger.error("UNZIP file[${srcFile.canonicalPath}] with error: ", e)
         } finally {
-            closeUnzipFileStream(fos, inputStream, zipFile)
+            closeZipFile(zipFile)
         }
     }
 
-    fun zipDir(srcDir: File, zipFile: String) {
+    fun zipDir(srcDir: File, zipFile: String): File {
         FileOutputStream(zipFile).use { fileOutputStream ->
             BufferedOutputStream(fileOutputStream).use { bufferedOutputStream ->
                 ZipOutputStream(bufferedOutputStream).use { zipOutputStream ->
@@ -87,6 +83,7 @@ object ZipUtil {
                 }
             }
         }
+        return File(zipFile)
     }
 
     private fun handleZipOutputStream(srcDir: File, zipOutputStream: ZipOutputStream) {
@@ -107,6 +104,10 @@ object ZipUtil {
     @Suppress("RECEIVER_NULLABILITY_MISMATCH_BASED_ON_JAVA_ANNOTATIONS")
     private fun zipFiles(zipOut: ZipOutputStream, sourceFile: File, parentDirPath: String) {
         val buf = ByteArray(2048)
+        if (sourceFile.isFile) {
+            zipFile(zipOut, sourceFile, sourceFile.name, buf)
+            return
+        }
         for (file in sourceFile.listFiles()) {
             val basePath = if (parentDirPath.isBlank()) {
                 file.name
@@ -153,26 +154,34 @@ object ZipUtil {
         destDirPath: String,
         entryName: String?,
         zipFile: ZipFile
-    ): Pair<OutputStream?, InputStream?> {
+    ) {
         var inputStream: InputStream? = null
         var fos: OutputStream? = null
+        // createRootDirFlag=false 剥掉根目录后可能出现空 entryName（合法 no-op），保持与历史行为兼容
+        if (entryName.isNullOrEmpty()) {
+            return
+        }
+        // 防御 Zip Slip：使用 canonical path 校验，确保解压目标始终位于目标目录之下
+        val destDir = File(destDirPath).canonicalFile
+        val targetFile = File(destDir, entryName).canonicalFile
+        if (!targetFile.toPath().startsWith(destDir.toPath())) {
+            throw SecurityException("Zip Slip detected: $entryName")
+        }
         if (entry.isDirectory) {
-            val dirPath = "$destDirPath/$entryName"
-            val dir = File(dirPath)
-            dir.mkdirs()
+            targetFile.mkdirs()
         } else {
             // 如果是文件，就先创建一个文件，然后用io流把内容copy过去
-            val targetFile = File("$destDirPath/$entryName")
-            if (!targetFile.parentFile.exists()) {
-                targetFile.parentFile.mkdirs()
-            }
+            targetFile.parentFile?.let { if (!it.exists()) it.mkdirs() }
             targetFile.createNewFile()
-            // 将压缩文件内容写入到这个文件中
-            inputStream = zipFile.getInputStream(entry)
-            fos = FileOutputStream(targetFile)
-            copyUnzipFile(inputStream, fos)
+            try {
+                // 将压缩文件内容写入到这个文件中
+                inputStream = zipFile.getInputStream(entry)
+                fos = FileOutputStream(targetFile)
+                copyUnzipFile(inputStream, fos)
+            } finally {
+                closeStream(fos, inputStream)
+            }
         }
-        return Pair(fos, inputStream)
     }
 
     private fun copyUnzipFile(inputStream: InputStream, fos: FileOutputStream) {
@@ -182,28 +191,27 @@ object ZipUtil {
             fos.write(buf, 0, len)
             len = inputStream.read(buf)
         }
+        fos.flush()
     }
 
-    private fun closeUnzipFileStream(fos: OutputStream?, inputStream: InputStream?, zipFile: ZipFile?) {
+    private fun closeStream(fos: OutputStream?, inputStream: InputStream?) {
         if (null != fos) {
             try {
                 fos.close()
             } catch (e: IOException) {
                 logger.error("outputStream close error!", e)
             } finally {
-                closeInputStream(inputStream, zipFile)
+                closeInputStream(inputStream)
             }
         }
     }
 
-    private fun closeInputStream(inputStream: InputStream?, zipFile: ZipFile?) {
+    private fun closeInputStream(inputStream: InputStream?) {
         if (null != inputStream) {
             try {
                 inputStream.close()
             } catch (e: IOException) {
                 logger.error("inputStream close error!", e)
-            } finally {
-                closeZipFile(zipFile)
             }
         }
     }

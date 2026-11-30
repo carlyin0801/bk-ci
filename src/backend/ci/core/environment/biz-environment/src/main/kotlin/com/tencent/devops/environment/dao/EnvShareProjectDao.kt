@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -43,6 +43,7 @@ class EnvShareProjectDao {
         projectId: String,
         envId: Long,
         name: String?,
+        creator: String?,
         offset: Int,
         limit: Int
     ): List<TEnvShareProjectInfo> {
@@ -63,6 +64,9 @@ class EnvShareProjectDao {
             .and((a.ENV_ID.eq(envId)))
         if (!name.isNullOrBlank()) {
             dsl.and(a.SHARED_PROJECT_NAME.like("%$name%"))
+        }
+        if (!creator.isNullOrBlank()) {
+            dsl.and(a.CREATOR.eq(creator))
         }
         return dsl.orderBy(a.UPDATE_TIME.desc()).limit(limit).offset(offset)
             .fetch().map {
@@ -253,6 +257,17 @@ class EnvShareProjectDao {
                 .where(ENV_ID.eq(envId))
                 .and(MAIN_PROJECT_ID.eq(mainProjectId))
                 .and(SHARED_PROJECT_ID.eq(sharedProjectId))
+                .execute()
+        }
+    }
+
+    fun deleteByEnvId(
+        dslContext: DSLContext,
+        envId: Long
+    ) {
+        with(TEnvShareProject.T_ENV_SHARE_PROJECT) {
+            dslContext.deleteFrom(this)
+                .where(ENV_ID.eq(envId))
                 .execute()
         }
     }

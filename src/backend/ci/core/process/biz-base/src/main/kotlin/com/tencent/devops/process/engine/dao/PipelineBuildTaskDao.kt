@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,33 +27,34 @@
 
 package com.tencent.devops.process.engine.dao
 
+import com.google.common.collect.Lists
+import com.tencent.devops.common.api.constant.coerceAtMaxLength
 import com.tencent.devops.common.api.pojo.ErrorType
 import com.tencent.devops.common.api.util.JsonUtil
 import com.tencent.devops.common.pipeline.enums.BuildStatus
 import com.tencent.devops.common.pipeline.pojo.element.ElementAdditionalOptions
-import com.tencent.devops.common.service.utils.CommonUtils
 import com.tencent.devops.model.process.Tables.T_PIPELINE_BUILD_TASK
 import com.tencent.devops.model.process.tables.TPipelineBuildTask
 import com.tencent.devops.model.process.tables.records.TPipelineBuildTaskRecord
 import com.tencent.devops.process.engine.pojo.PipelineBuildTask
 import com.tencent.devops.process.engine.pojo.UpdateTaskInfo
 import com.tencent.devops.process.utils.PIPELINE_TASK_MESSAGE_STRING_LENGTH_MAX
-import org.jooq.DSLContext
-import org.jooq.Record1
-import org.jooq.Result
-import org.slf4j.LoggerFactory
-import org.springframework.stereotype.Repository
 import java.time.Duration
 import java.util.concurrent.TimeUnit
+import org.jooq.DSLContext
+import org.jooq.Record1
+import org.jooq.Record3
+import org.jooq.RecordMapper
+import org.jooq.Result
+import org.jooq.impl.DSL.count
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Repository
 
 @Suppress("TooManyFunctions", "LongParameterList")
 @Repository
 class PipelineBuildTaskDao {
 
-    fun create(
-        dslContext: DSLContext,
-        buildTask: PipelineBuildTask
-    ) {
+    fun create(dslContext: DSLContext, buildTask: PipelineBuildTask) {
 
         val count =
             with(T_PIPELINE_BUILD_TASK) {
@@ -66,6 +67,7 @@ class PipelineBuildTaskDao {
                     CONTAINER_TYPE,
                     CONTAINER_ID,
                     CONTAINER_HASH_ID,
+                    JOB_ID,
                     TASK_SEQ,
                     TASK_ID,
                     STEP_ID,
@@ -90,6 +92,7 @@ class PipelineBuildTaskDao {
                         buildTask.containerType,
                         buildTask.containerId,
                         buildTask.containerHashId,
+                        buildTask.jobId,
                         buildTask.taskSeq,
                         buildTask.taskId,
                         buildTask.stepId,
@@ -111,17 +114,90 @@ class PipelineBuildTaskDao {
         logger.info("save the buildTask=$buildTask, result=${count == 1}")
     }
 
+    @Suppress("LongMethod")
     fun batchSave(dslContext: DSLContext, taskList: Collection<PipelineBuildTask>) {
         with(T_PIPELINE_BUILD_TASK) {
+            dslContext.insertInto(
+                this,
+                PROJECT_ID,
+                PIPELINE_ID,
+                BUILD_ID,
+                STAGE_ID,
+                CONTAINER_ID,
+                TASK_NAME,
+                TASK_ID,
+                STEP_ID,
+                TASK_PARAMS,
+                TASK_TYPE,
+                TASK_ATOM,
+                START_TIME,
+                END_TIME,
+                STARTER,
+                APPROVER,
+                STATUS,
+                EXECUTE_COUNT,
+                TASK_SEQ,
+                SUB_PROJECT_ID,
+                SUB_BUILD_ID,
+                CONTAINER_TYPE,
+                ADDITIONAL_OPTIONS,
+                TOTAL_TIME,
+                ERROR_TYPE,
+                ERROR_CODE,
+                ERROR_MSG,
+                CONTAINER_HASH_ID,
+                JOB_ID,
+                ATOM_CODE
+            ).also { insert ->
+                taskList.forEach {
+                    insert.values(
+                        it.projectId,
+                        it.pipelineId,
+                        it.buildId,
+                        it.stageId,
+                        it.containerId,
+                        it.taskName,
+                        it.taskId,
+                        it.stepId,
+                        JsonUtil.toJson(it.taskParams, formatted = false),
+                        it.taskType,
+                        it.taskAtom,
+                        it.startTime,
+                        it.endTime,
+                        it.starter,
+                        it.approver,
+                        it.status.ordinal,
+                        it.executeCount,
+                        it.taskSeq,
+                        it.subProjectId,
+                        it.subBuildId,
+                        it.containerType,
+                        it.additionalOptions?.let { self -> JsonUtil.toJson(self, formatted = false) },
+                        if (it.endTime != null && it.startTime != null) {
+                            TimeUnit.MILLISECONDS.toSeconds(Duration.between(it.startTime, it.endTime).toMillis())
+                        } else {
+                            null
+                        },
+                        it.errorType?.ordinal,
+                        it.errorCode,
+                        it.errorMsg?.coerceAtMaxLength(PIPELINE_TASK_MESSAGE_STRING_LENGTH_MAX),
+                        it.containerHashId,
+                        it.jobId,
+                        it.atomCode
+                    )
+                }
+            }.execute()
+        }
+    }
+
+    fun batchUpdate(dslContext: DSLContext, taskList: List<PipelineBuildTask>) {
+        with(T_PIPELINE_BUILD_TASK) {
             taskList.forEach {
-                dslContext.insertInto(this)
-                    .set(PROJECT_ID, it.projectId)
+                dslContext.update(this)
                     .set(PIPELINE_ID, it.pipelineId)
-                    .set(BUILD_ID, it.buildId)
                     .set(STAGE_ID, it.stageId)
                     .set(CONTAINER_ID, it.containerId)
                     .set(TASK_NAME, it.taskName)
-                    .set(TASK_ID, it.taskId)
                     .set(STEP_ID, it.stepId)
                     .set(TASK_PARAMS, JsonUtil.toJson(it.taskParams, formatted = false))
                     .set(TASK_TYPE, it.taskType)
@@ -140,55 +216,12 @@ class PipelineBuildTaskDao {
                         ADDITIONAL_OPTIONS,
                         it.additionalOptions?.let { self -> JsonUtil.toJson(self, formatted = false) }
                     )
-                    .set(
-                        TOTAL_TIME,
-                        if (it.endTime != null && it.startTime != null) {
-                            TimeUnit.MILLISECONDS.toSeconds(Duration.between(it.startTime, it.endTime).toMillis())
-                        } else {
-                            null
-                        }
-                    )
-                    .set(ERROR_TYPE, it.errorType?.ordinal)
-                    .set(ERROR_CODE, it.errorCode)
-                    .set(
-                        ERROR_MSG,
-                        CommonUtils.interceptStringInLength(it.errorMsg, PIPELINE_TASK_MESSAGE_STRING_LENGTH_MAX)
-                    )
-                    .set(CONTAINER_HASH_ID, it.containerHashId)
-                    .set(ATOM_CODE, it.atomCode)
-                    .execute()
-            }
-        }
-    }
-
-    fun batchUpdate(dslContext: DSLContext, taskList: List<TPipelineBuildTaskRecord>) {
-        with(T_PIPELINE_BUILD_TASK) {
-            taskList.forEach {
-                dslContext.update(this)
-                    .set(PIPELINE_ID, it.pipelineId)
-                    .set(STAGE_ID, it.stageId)
-                    .set(CONTAINER_ID, it.containerId)
-                    .set(TASK_NAME, it.taskName)
-                    .set(STEP_ID, it.stepId)
-                    .set(TASK_PARAMS, it.taskParams)
-                    .set(TASK_TYPE, it.taskType)
-                    .set(TASK_ATOM, it.taskAtom)
-                    .set(START_TIME, it.startTime)
-                    .set(END_TIME, it.endTime)
-                    .set(STARTER, it.starter)
-                    .set(APPROVER, it.approver)
-                    .set(STATUS, it.status)
-                    .set(EXECUTE_COUNT, it.executeCount)
-                    .set(TASK_SEQ, it.taskSeq)
-                    .set(SUB_PROJECT_ID, it.subProjectId)
-                    .set(SUB_BUILD_ID, it.subBuildId)
-                    .set(CONTAINER_TYPE, it.containerType)
-                    .set(ADDITIONAL_OPTIONS, it.additionalOptions)
                     .set(TOTAL_TIME, it.totalTime)
-                    .set(ERROR_TYPE, it.errorType)
-                    .set(ERROR_MSG, it.errorMsg)
+                    .set(ERROR_TYPE, it.errorType?.ordinal)
+                    .set(ERROR_MSG, it.errorMsg?.coerceAtMaxLength(PIPELINE_TASK_MESSAGE_STRING_LENGTH_MAX))
                     .set(ERROR_CODE, it.errorCode)
                     .set(CONTAINER_HASH_ID, it.containerHashId)
+                    .set(JOB_ID, it.jobId)
                     .set(ATOM_CODE, it.atomCode)
                     .where(BUILD_ID.eq(it.buildId).and(TASK_ID.eq(it.taskId)).and(PROJECT_ID.eq(it.projectId)))
                     .execute()
@@ -200,16 +233,23 @@ class PipelineBuildTaskDao {
         dslContext: DSLContext,
         projectId: String,
         buildId: String,
-        taskId: String?
-    ): TPipelineBuildTaskRecord? {
-
+        taskId: String?,
+        stepId: String?,
+        executeCount: Int?
+    ): PipelineBuildTask? {
         return with(T_PIPELINE_BUILD_TASK) {
 
             val where = dslContext.selectFrom(this).where(BUILD_ID.eq(buildId).and(PROJECT_ID.eq(projectId)))
             if (taskId != null) {
                 where.and(TASK_ID.eq(taskId))
             }
-            where.fetchAny()
+            if (stepId != null) {
+                where.and(STEP_ID.eq(stepId))
+            }
+            if (executeCount != null) {
+                where.and(EXECUTE_COUNT.eq(executeCount))
+            }
+            where.fetchAny(mapper)
         }
     }
 
@@ -231,48 +271,33 @@ class PipelineBuildTaskDao {
         }
     }
 
-    fun listByStatus(
+    fun getByBuildId(dslContext: DSLContext, projectId: String, buildId: String): Collection<PipelineBuildTask> {
+        return with(T_PIPELINE_BUILD_TASK) {
+            dslContext.selectFrom(this)
+                .where(BUILD_ID.eq(buildId).and(PROJECT_ID.eq(projectId)))
+                .orderBy(TASK_SEQ.asc()).fetch(mapper)
+        }
+    }
+
+    fun getTasksInCondition(
         dslContext: DSLContext,
         projectId: String,
         buildId: String,
         containerId: String?,
-        statusSet: Collection<BuildStatus>?
-    ): List<TPipelineBuildTaskRecord> {
+        statusSet: Collection<BuildStatus>?,
+        startTaskSeq: Int? = null,
+        endTaskSeq: Int? = null
+    ): List<PipelineBuildTask> {
         return with(T_PIPELINE_BUILD_TASK) {
             val where = dslContext.selectFrom(this)
                 .where(BUILD_ID.eq(buildId).and(PROJECT_ID.eq(projectId)))
-            if (!containerId.isNullOrBlank()) {
-                where.and(CONTAINER_ID.eq(containerId))
+            containerId?.let { where.and(CONTAINER_ID.eq(containerId)) }
+            if (!statusSet.isNullOrEmpty()) {
+                where.and(STATUS.`in`(statusSet.map { it.ordinal }))
             }
-            if (statusSet != null && statusSet.isNotEmpty()) {
-                val statusIntSet = mutableSetOf<Int>()
-                statusSet.forEach {
-                    statusIntSet.add(it.ordinal)
-                }
-                where.and(STATUS.`in`(statusIntSet))
-            }
-            where.orderBy(TASK_SEQ.asc()).fetch()
-        }
-    }
-
-    fun getByBuildId(
-        dslContext: DSLContext,
-        projectId: String,
-        buildId: String
-    ): Collection<TPipelineBuildTaskRecord> {
-        return with(T_PIPELINE_BUILD_TASK) {
-            dslContext.selectFrom(this)
-                .where(BUILD_ID.eq(buildId).and(PROJECT_ID.eq(projectId)))
-                .orderBy(TASK_SEQ.asc()).fetch()
-        }
-    }
-
-    fun deletePipelineBuildTasks(dslContext: DSLContext, projectId: String, pipelineId: String): Int {
-        return with(T_PIPELINE_BUILD_TASK) {
-            dslContext.delete(this)
-                .where(PROJECT_ID.eq(projectId))
-                .and(PIPELINE_ID.eq(pipelineId))
-                .execute()
+            startTaskSeq?.let { where.and(TASK_SEQ.ge(startTaskSeq)) }
+            endTaskSeq?.let { where.and(TASK_SEQ.le(endTaskSeq)) }
+            where.orderBy(TASK_SEQ.asc()).fetch(mapper)
         }
     }
 
@@ -290,40 +315,6 @@ class PipelineBuildTaskDao {
                 .and(BUILD_ID.eq(buildId))
                 .and(CONTAINER_ID.eq(containerId))
                 .execute()
-        }
-    }
-
-    fun convert(tPipelineBuildTaskRecord: TPipelineBuildTaskRecord): PipelineBuildTask? {
-        return with(tPipelineBuildTaskRecord) {
-            PipelineBuildTask(
-                projectId = projectId,
-                pipelineId = pipelineId,
-                buildId = buildId,
-                stageId = stageId,
-                containerId = containerId,
-                containerHashId = containerHashId,
-                containerType = containerType,
-                taskSeq = taskSeq,
-                taskId = taskId,
-                stepId = stepId,
-                taskName = taskName,
-                taskType = taskType,
-                taskAtom = taskAtom,
-                status = BuildStatus.values()[status],
-                taskParams = JsonUtil.toMutableMap(taskParams),
-                additionalOptions = JsonUtil.toOrNull(additionalOptions, ElementAdditionalOptions::class.java),
-                executeCount = executeCount ?: 1,
-                starter = starter,
-                approver = approver,
-                subProjectId = subProjectId,
-                subBuildId = subBuildId,
-                startTime = startTime,
-                endTime = endTime,
-                errorType = if (errorType == null) null else ErrorType.values()[errorType],
-                errorCode = errorCode,
-                errorMsg = errorMsg,
-                atomCode = atomCode
-            )
         }
     }
 
@@ -353,6 +344,7 @@ class PipelineBuildTaskDao {
             val taskId = updateTaskInfo.taskId
             val baseStep = dslContext.update(this)
                 .set(STATUS, updateTaskInfo.taskStatus.ordinal)
+                .set(EXECUTE_COUNT, updateTaskInfo.executeCount)
             updateTaskInfo.starter?.let { baseStep.set(STARTER, it) }
             updateTaskInfo.approver?.let { baseStep.set(APPROVER, it) }
             updateTaskInfo.startTime?.let { baseStep.set(START_TIME, it) }
@@ -361,31 +353,36 @@ class PipelineBuildTaskDao {
             updateTaskInfo.errorType?.let { baseStep.set(ERROR_TYPE, it.num) }
             updateTaskInfo.errorCode?.let { baseStep.set(ERROR_CODE, it) }
             updateTaskInfo.errorMsg?.let {
-                val key = PIPELINE_TASK_MESSAGE_STRING_LENGTH_MAX
-                baseStep.set(ERROR_MSG, CommonUtils.interceptStringInLength(it, key))
+                baseStep.set(ERROR_MSG, it.coerceAtMaxLength(PIPELINE_TASK_MESSAGE_STRING_LENGTH_MAX))
             }
+            updateTaskInfo.additionalOptions?.let {
+                baseStep.set(ADDITIONAL_OPTIONS, JsonUtil.toJson(it, formatted = false))
+            }
+            updateTaskInfo.taskParams?.let { baseStep.set(TASK_PARAMS, JsonUtil.toJson(it, formatted = false)) }
             updateTaskInfo.platformCode?.let { baseStep.set(PLATFORM_CODE, it) }
             updateTaskInfo.platformErrorCode?.let { baseStep.set(PLATFORM_ERROR_CODE, it) }
             baseStep.where(BUILD_ID.eq(buildId)).and(TASK_ID.eq(taskId)).and(PROJECT_ID.eq(projectId)).execute()
         }
     }
 
-    fun setTaskErrorInfo(
+    fun countGroupByBuildId(
         dslContext: DSLContext,
         projectId: String,
-        buildId: String,
-        taskId: String,
-        errorType: ErrorType,
-        errorCode: Int,
-        errorMsg: String
-    ) {
-        with(T_PIPELINE_BUILD_TASK) {
-            dslContext.update(this)
-                .set(ERROR_TYPE, errorType.num)
-                .set(ERROR_CODE, errorCode)
-                .set(ERROR_MSG, CommonUtils.interceptStringInLength(errorMsg, PIPELINE_TASK_MESSAGE_STRING_LENGTH_MAX))
-                .where(BUILD_ID.eq(buildId)).and(TASK_ID.eq(taskId)).and(PROJECT_ID.eq(projectId))
-                .execute()
+        buildIds: Collection<String>
+    ): List<Record3<String/*BUILD_ID*/, Int/*STATUS*/, Int/*COUNT*/>> {
+        with(TPipelineBuildTask.T_PIPELINE_BUILD_TASK) {
+            val result = mutableListOf<Record3<String, Int, Int>>()
+            Lists.partition<String>(buildIds.toList(), 100).forEach { partBuilds ->
+                result.addAll(
+                    dslContext.select(BUILD_ID, STATUS, count())
+                        .from(this)
+                        .where(PROJECT_ID.eq(projectId))
+                        .and(BUILD_ID.`in`(partBuilds))
+                        .groupBy(BUILD_ID, STATUS)
+                        .fetch()
+                )
+            }
+            return result
         }
     }
 
@@ -414,7 +411,46 @@ class PipelineBuildTaskDao {
         }
     }
 
+    class PipelineBuildTaskJooqMapper : RecordMapper<TPipelineBuildTaskRecord, PipelineBuildTask> {
+        override fun map(record: TPipelineBuildTaskRecord?): PipelineBuildTask? {
+            return record?.run {
+                PipelineBuildTask(
+                    projectId = projectId,
+                    pipelineId = pipelineId,
+                    buildId = buildId,
+                    stageId = stageId,
+                    containerId = containerId,
+                    containerHashId = containerHashId,
+                    containerType = containerType,
+                    jobId = jobId,
+                    taskSeq = taskSeq,
+                    taskId = taskId,
+                    stepId = stepId,
+                    taskName = taskName,
+                    taskType = taskType,
+                    taskAtom = taskAtom,
+                    status = BuildStatus.values()[status],
+                    taskParams = JsonUtil.toMutableMap(taskParams),
+                    additionalOptions = JsonUtil.toOrNull(additionalOptions, ElementAdditionalOptions::class.java),
+                    executeCount = executeCount ?: 1,
+                    starter = starter,
+                    approver = approver,
+                    subProjectId = subProjectId,
+                    subBuildId = subBuildId,
+                    startTime = startTime,
+                    endTime = endTime,
+                    totalTime = totalTime,
+                    errorType = if (errorType == null) null else ErrorType.values()[errorType],
+                    errorCode = errorCode,
+                    errorMsg = errorMsg,
+                    atomCode = atomCode
+                )
+            }
+        }
+    }
+
     companion object {
+        private val mapper = PipelineBuildTaskJooqMapper()
         private val logger = LoggerFactory.getLogger(PipelineBuildTaskDao::class.java)
     }
 }

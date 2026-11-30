@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -30,14 +30,24 @@ package com.tencent.devops.project.resources
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.project.api.service.ServiceProjectTagResource
 import com.tencent.devops.project.pojo.Result
+import com.tencent.devops.project.service.ProjectService
 import com.tencent.devops.project.service.ProjectTagService
 import org.springframework.beans.factory.annotation.Autowired
 
 @RestResource
 class ServiceProjectTagResourceImpl @Autowired constructor(
-    val projectTagService: ProjectTagService
+    val projectTagService: ProjectTagService,
+    val projectService: ProjectService
 ) : ServiceProjectTagResource {
     override fun checkProjectRouter(projectId: String): Result<Boolean> {
         return Result(projectTagService.checkProjectTag(projectId))
+    }
+
+    override fun isRbacPermission(projectId: String): Result<Boolean> {
+        return Result(projectService.isRbacPermission(projectId))
+    }
+
+    override fun updateProjectRouteTag(projectCode: String, tag: String): Result<Boolean> {
+        return Result(projectTagService.updateTagByProject(projectCode = projectCode, tag = tag))
     }
 }

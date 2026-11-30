@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -34,34 +34,41 @@ import com.tencent.devops.common.pipeline.pojo.StageReviewRequest
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.openapi.api.apigw.v3.ApigwBuildResourceV3
 import com.tencent.devops.openapi.utils.ApiGatewayUtil
+import com.tencent.devops.openapi.utils.ApigwParamUtil
 import com.tencent.devops.process.api.service.ServiceBuildResource
 import com.tencent.devops.process.pojo.BuildHistory
 import com.tencent.devops.process.pojo.BuildHistoryWithVars
 import com.tencent.devops.process.pojo.BuildId
 import com.tencent.devops.process.pojo.BuildManualStartupInfo
 import com.tencent.devops.process.pojo.BuildTaskPauseInfo
-import com.tencent.devops.process.pojo.pipeline.ModelDetail
+import com.tencent.devops.process.pojo.pipeline.ModelRecord
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 
 @RestResource
+@Suppress("TooManyFunctions")
 class ApigwBuildResourceV3Impl @Autowired constructor(
     private val client: Client,
     private val apiGatewayUtil: ApiGatewayUtil
 ) : ApigwBuildResourceV3 {
+
     override fun manualStartupInfo(
         appCode: String?,
         apigwType: String?,
         userId: String,
         projectId: String,
-        pipelineId: String
+        pipelineId: String,
+        debugVersion: Int?,
+        branch: String?
     ): Result<BuildManualStartupInfo> {
-        logger.info("$pipelineId|manualStartupInfo|user($userId)")
+        logger.info("OPENAPI_BUILD_V3|$userId|manual startup info|$projectId|$pipelineId|$branch")
         return client.get(ServiceBuildResource::class).manualStartupInfo(
             userId = userId,
             projectId = projectId,
             pipelineId = pipelineId,
-            channelCode = apiGatewayUtil.getChannelCode()
+            version = debugVersion,
+            channelCode = apiGatewayUtil.getChannelCode(),
+            branch = branch
         )
     }
 
@@ -71,15 +78,22 @@ class ApigwBuildResourceV3Impl @Autowired constructor(
         userId: String,
         projectId: String,
         pipelineId: String,
-        buildId: String
-    ): Result<ModelDetail> {
-        logger.info("$buildId|DETAIL|user($userId)")
-        return client.get(ServiceBuildResource::class).getBuildDetail(
+        buildId: String,
+        executeCount: Int?,
+        archiveFlag: Boolean?
+    ): Result<ModelRecord> {
+        logger.info(
+            "OPENAPI_BUILD_V3|$userId|detail|$projectId|$pipelineId|$buildId|" +
+                "executeCount=$executeCount|archiveFlag=$archiveFlag"
+        )
+        return client.get(ServiceBuildResource::class).getBuildRecordByExecuteCount(
             userId = userId,
             projectId = projectId,
             pipelineId = pipelineId,
             buildId = buildId,
-            channelCode = apiGatewayUtil.getChannelCode()
+            executeCount = executeCount,
+            channelCode = apiGatewayUtil.getChannelCode(),
+            archiveFlag = archiveFlag
         )
     }
 
@@ -91,17 +105,39 @@ class ApigwBuildResourceV3Impl @Autowired constructor(
         pipelineId: String,
         page: Int?,
         pageSize: Int?,
-        updateTimeDesc: Boolean?
+        updateTimeDesc: Boolean?,
+        archiveFlag: Boolean?
     ): Result<BuildHistoryPage<BuildHistory>> {
-        logger.info("$pipelineId|getHistoryBuild|user($userId)")
+        logger.info("OPENAPI_BUILD_V3|$userId|get history build|$projectId|$pipelineId|$page|$pageSize|$updateTimeDesc")
         return client.get(ServiceBuildResource::class).getHistoryBuild(
             userId = userId,
             projectId = projectId,
             pipelineId = pipelineId,
             page = page ?: 1,
-            pageSize = pageSize ?: 20,
+            pageSize = ApigwParamUtil.standardSize(pageSize) ?: 20,
             channelCode = apiGatewayUtil.getChannelCode(),
-            updateTimeDesc = updateTimeDesc
+            updateTimeDesc = updateTimeDesc,
+            materialAlias = null,
+            materialUrl = null,
+            materialBranch = null,
+            materialCommitId = null,
+            materialCommitMessage = null,
+            status = null,
+            trigger = null,
+            queueTimeStartTime = null,
+            queueTimeEndTime = null,
+            startTimeStartTime = null,
+            startTimeEndTime = null,
+            endTimeStartTime = null,
+            endTimeEndTime = null,
+            totalTimeMin = null,
+            totalTimeMax = null,
+            remark = null,
+            buildNoStart = null,
+            buildNoEnd = null,
+            buildMsg = null,
+            startUser = null,
+            archiveFlag = archiveFlag
         )
     }
 
@@ -111,18 +147,22 @@ class ApigwBuildResourceV3Impl @Autowired constructor(
         userId: String,
         projectId: String,
         pipelineId: String,
-        values: Map<String, String>,
-        buildNo: Int?
+        imateSessionId: String?,
+        values: Map<String, String>?,
+        buildNo: Int?,
+        branch: String?
     ): Result<BuildId> {
-        logger.info("$pipelineId|manualStartup|user($userId)")
+        logger.info("OPENAPI_BUILD_V3|$userId|start|$projectId|$pipelineId|$values|$buildNo|$branch")
         return client.get(ServiceBuildResource::class).manualStartupNew(
             userId = userId,
             projectId = projectId,
             pipelineId = pipelineId,
-            values = values,
+            values = values ?: emptyMap(),
             buildNo = buildNo,
             channelCode = apiGatewayUtil.getChannelCode(),
-            startType = StartType.SERVICE
+            startType = StartType.SERVICE,
+            imateSessionId = imateSessionId,
+            branch = branch
         )
     }
 
@@ -134,7 +174,7 @@ class ApigwBuildResourceV3Impl @Autowired constructor(
         pipelineId: String,
         buildId: String
     ): Result<Boolean> {
-        logger.info("$pipelineId|manualShutdown|user($userId)")
+        logger.info("OPENAPI_BUILD_V3|$userId|stop|$projectId|$pipelineId|$buildId")
         return client.get(ServiceBuildResource::class).manualShutdown(
             userId = userId,
             projectId = projectId,
@@ -155,7 +195,10 @@ class ApigwBuildResourceV3Impl @Autowired constructor(
         failedContainer: Boolean?,
         skipFailedTask: Boolean?
     ): Result<BuildId> {
-        logger.info("$pipelineId|retry|user($userId)")
+        logger.info(
+            "OPENAPI_BUILD_V3|$userId|retry|$projectId|$pipelineId|$buildId|$taskId|$failedContainer" +
+                    "|$skipFailedTask"
+        )
         return client.get(ServiceBuildResource::class).retry(
             userId = userId,
             projectId = projectId,
@@ -177,7 +220,7 @@ class ApigwBuildResourceV3Impl @Autowired constructor(
         pipelineId: String,
         buildId: String
     ): Result<BuildHistoryWithVars> {
-        logger.info("$pipelineId|getBuildStatus|user($userId)|build($buildId)")
+        logger.info("OPENAPI_BUILD_V3|$userId|get status|$projectId|$pipelineId|$buildId")
         return client.get(ServiceBuildResource::class).getBuildStatus(
             userId = userId,
             projectId = projectId,
@@ -198,7 +241,10 @@ class ApigwBuildResourceV3Impl @Autowired constructor(
         cancel: Boolean?,
         reviewRequest: StageReviewRequest?
     ): Result<Boolean> {
-        logger.info("$pipelineId|manualStartStage|user($userId)|build($buildId)")
+        logger.info(
+            "OPENAPI_BUILD_V3|$userId|manual start stage|$projectId|$pipelineId|$buildId|$stageId|$cancel" +
+                    "|$reviewRequest"
+        )
         return client.get(ServiceBuildResource::class).manualStartStage(
             userId = userId,
             projectId = projectId,
@@ -219,7 +265,7 @@ class ApigwBuildResourceV3Impl @Autowired constructor(
         buildId: String,
         variableNames: List<String>
     ): Result<Map<String, String>> {
-        logger.info("$pipelineId|getVariableValue|user($userId)|build($buildId)")
+        logger.info("OPENAPI_BUILD_V3|$userId|get variable value|$projectId|$pipelineId|$buildId|$variableNames")
         return client.get(ServiceBuildResource::class).getBuildVariableValue(
             userId = userId,
             projectId = projectId,
@@ -236,7 +282,7 @@ class ApigwBuildResourceV3Impl @Autowired constructor(
         buildId: String,
         taskPauseExecute: BuildTaskPauseInfo
     ): Result<Boolean> {
-        logger.info("$pipelineId| $buildId| $userId |executionPauseAtom $taskPauseExecute")
+        logger.info("OPENAPI_BUILD_V3|$userId|execution pause atom|$projectId|$pipelineId|$buildId|$taskPauseExecute")
         return client.get(ServiceBuildResource::class).executionPauseAtom(
             userId = userId,
             projectId = projectId,
@@ -247,7 +293,7 @@ class ApigwBuildResourceV3Impl @Autowired constructor(
     }
 
     override fun buildRestart(userId: String, projectId: String, pipelineId: String, buildId: String): Result<String> {
-        logger.info("buildRestart $userId|$projectId|$pipelineId|$buildId")
+        logger.info("OPENAPI_BUILD_V3|$userId|build restart|$projectId|$pipelineId|$buildId")
         return client.get(ServiceBuildResource::class).buildRestart(
             userId = userId,
             projectId = projectId,

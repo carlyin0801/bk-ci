@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,14 +28,23 @@
 package com.tencent.devops.common.security.autoconfig
 
 import com.tencent.devops.common.security.jwt.JwtManager
+import com.tencent.devops.common.security.crypto.CryptoKeyRefreshExecutor
+import com.tencent.devops.common.security.crypto.CryptoKeyRefreshProperties
+import com.tencent.devops.common.security.crypto.CryptoKeyRefreshWriter
+import com.tencent.devops.common.security.crypto.OpCryptoKeyRefreshResource
 import com.tencent.devops.common.security.util.EnvironmentUtil
+import com.tencent.devops.common.redis.RedisOperation
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.autoconfigure.AutoConfigureOrder
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication
+import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.DependsOn
 import org.springframework.core.Ordered
+import org.springframework.scheduling.TaskScheduler
 import org.springframework.scheduling.annotation.EnableScheduling
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler
 
 /**
  *
@@ -44,7 +53,12 @@ import org.springframework.scheduling.annotation.EnableScheduling
 @EnableScheduling
 @Configuration
 @AutoConfigureOrder(Ordered.LOWEST_PRECEDENCE)
+@EnableConfigurationProperties(CryptoKeyRefreshProperties::class)
 class ServiceSecurityAutoConfiguration {
+    companion object {
+        const val JWT_MANAGER_SCHEDULER = "jwtManagerScheduler"
+    }
+
     @Value("\${bkci.security.public-key:#{null}}")
     private val publicKey: String? = null
 
@@ -60,4 +74,32 @@ class ServiceSecurityAutoConfiguration {
     @Bean
     @DependsOn("environmentUtil")
     fun jwtManager() = JwtManager(privateKey, publicKey, enable)
+
+    @Bean(name = [JWT_MANAGER_SCHEDULER])
+    fun jwtManagerScheduler(): TaskScheduler {
+        val scheduler = ThreadPoolTaskScheduler()
+        scheduler.poolSize = 1
+        scheduler.setThreadNamePrefix("jwt-scheduler-")
+        scheduler.initialize()
+        return scheduler
+    }
+
+    @Bean
+    fun cryptoKeyRefreshExecutor(
+        redisOperation: RedisOperation,
+        properties: CryptoKeyRefreshProperties
+    ) = CryptoKeyRefreshExecutor(redisOperation, properties)
+
+    @Bean
+    @ConditionalOnWebApplication
+    fun opCryptoKeyRefreshResource(
+        @Value("\${spring.application.name:}")
+        applicationName: String,
+        executor: CryptoKeyRefreshExecutor,
+        writers: List<CryptoKeyRefreshWriter>
+    ) = OpCryptoKeyRefreshResource(
+        applicationName = applicationName,
+        executor = executor,
+        writers = writers
+    )
 }

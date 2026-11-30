@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,7 +29,8 @@ package com.tencent.devops.websocket.handler
 
 import com.tencent.devops.common.api.auth.AUTH_HEADER_DEVOPS_USER_ID
 import com.tencent.devops.common.redis.RedisOperation
-import com.tencent.devops.common.websocket.utils.RedisUtlis
+import com.tencent.devops.common.service.utils.SpringContextUtil
+import com.tencent.devops.common.websocket.utils.WsRedisUtils
 import com.tencent.devops.websocket.servcie.WebsocketService
 import com.tencent.devops.websocket.utils.HostUtils
 import org.slf4j.LoggerFactory
@@ -41,7 +42,6 @@ import org.springframework.web.socket.handler.WebSocketHandlerDecorator
 
 class SessionHandler @Autowired constructor(
     delegate: WebSocketHandler,
-    private val websocketService: WebsocketService,
     private val redisOperation: RedisOperation
 ) : WebSocketHandlerDecorator(delegate) {
 
@@ -56,14 +56,15 @@ class SessionHandler @Autowired constructor(
             logger.warn("connection closed can not find sessionId, $uri| ${session.remoteAddress}")
             super.afterConnectionClosed(session, closeStatus)
         }
-        val page = RedisUtlis.getPageFromSessionPageBySession(redisOperation, sessionId!!)
-        val userId = RedisUtlis.getUserBySession(redisOperation, sessionId)
+        val page = WsRedisUtils.getPageFromSessionPageBySession(redisOperation, sessionId!!)
+        val userId = WsRedisUtils.getUserBySession(redisOperation, sessionId)
         if (userId.isNullOrEmpty()) {
-            logger.warn("connection closed can not find userId, $uri| ${session?.remoteAddress}| $sessionId")
+            logger.warn("connection closed can not find userId, $uri| ${session.remoteAddress}| $sessionId")
             super.afterConnectionClosed(session, closeStatus)
         } else {
             logger.info("connection closed closeStatus[$closeStatus] user[$userId] page[$page], session[$sessionId]")
-            websocketService.clearAllBySession(userId, sessionId)
+            SpringContextUtil.getBean(WebsocketService::class.java)
+                .removeCacheSession(sessionId)
         }
 
         super.afterConnectionClosed(session, closeStatus)
@@ -72,9 +73,11 @@ class SessionHandler @Autowired constructor(
     override fun afterConnectionEstablished(session: WebSocketSession) {
         val uri = session.uri
         val remoteId = session.remoteAddress
-        val sessionId = uri?.query?.substringAfter("sessionId=")
+        val sessionId = uri?.query?.split("&")
+            ?.firstOrNull { it.contains("sessionId") }?.substringAfter("sessionId=")
         val webUser = session.handshakeHeaders[AUTH_HEADER_DEVOPS_USER_ID]
-        websocketService.addCacheSession(sessionId!!)
+        SpringContextUtil.getBean(WebsocketService::class.java)
+            .addCacheSession(sessionId!!)
         logger.info("connection success: |$sessionId| $uri | $remoteId | $webUser ")
         super.afterConnectionEstablished(session)
     }

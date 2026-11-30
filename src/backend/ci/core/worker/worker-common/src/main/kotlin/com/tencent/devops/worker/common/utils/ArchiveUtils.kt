@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -30,10 +30,13 @@ package com.tencent.devops.worker.common.utils
 import com.tencent.devops.common.api.exception.TaskExecuteException
 import com.tencent.devops.common.api.pojo.ErrorCode
 import com.tencent.devops.common.api.pojo.ErrorType
+import com.tencent.devops.common.api.util.MessageUtil
 import com.tencent.devops.common.util.HttpRetryUtils
 import com.tencent.devops.process.pojo.BuildVariables
 import com.tencent.devops.worker.common.api.ArtifactApiFactory
 import com.tencent.devops.worker.common.api.archive.ArchiveSDKApi
+import com.tencent.devops.worker.common.constants.WorkerMessageCode
+import com.tencent.devops.worker.common.env.AgentEnv
 import com.tencent.devops.worker.common.logger.LoggerService
 import java.io.File
 import java.io.IOException
@@ -55,7 +58,8 @@ object ArchiveUtils {
         destPath: String,
         workspace: File,
         buildVariables: BuildVariables,
-        token: String? = null
+        token: String? = null,
+        metadata: Map<String, String> = emptyMap()
     ): Int {
         val (fileList, size) = prepareToArchiveFiles(filePath, workspace)
         fileList.forEachIndexed { index, it ->
@@ -67,7 +71,8 @@ object ArchiveUtils {
                     file = it,
                     destPath = destPath,
                     buildVariables = buildVariables,
-                    token = token
+                    token = token,
+                    metadata = metadata
                 )
             }
             LoggerService.addNormalLine("${index + 1}/$size file(s) finished")
@@ -79,7 +84,8 @@ object ArchiveUtils {
         filePath: String,
         workspace: File,
         buildVariables: BuildVariables,
-        token: String? = null
+        token: String? = null,
+        metadata: Map<String, String> = emptyMap()
     ): Int {
         val (fileList, size) = prepareToArchiveFiles(filePath, workspace)
         fileList.forEachIndexed { index, it ->
@@ -90,7 +96,8 @@ object ArchiveUtils {
                 api.uploadPipeline(
                     file = it,
                     buildVariables = buildVariables,
-                    token = token
+                    token = token,
+                    metadata = metadata
                 )
             }
             LoggerService.addNormalLine("${index + 1}/$size file(s) finished")
@@ -108,7 +115,10 @@ object ArchiveUtils {
             throw TaskExecuteException(
                 errorCode = ErrorCode.USER_INPUT_INVAILD,
                 errorType = ErrorType.USER,
-                errorMsg = "单次归档文件数太多，请打包后再归档！"
+                errorMsg = MessageUtil.getMessageByLocale(
+                    WorkerMessageCode.ARCHIVE_FILE_LIMIT,
+                    AgentEnv.getLocaleLanguage()
+                )
             )
         }
         LoggerService.addNormalLine("$size file match: ")

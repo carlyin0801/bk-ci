@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -35,7 +35,7 @@ import com.github.dockerjava.api.model.Binds
 import com.github.dockerjava.api.model.HostConfig
 import com.github.dockerjava.api.model.Volume
 import com.github.dockerjava.core.DefaultDockerClientConfig
-import com.github.dockerjava.core.DockerClientBuilder
+import com.github.dockerjava.core.DockerClientImpl
 import com.github.dockerjava.okhttp.OkDockerHttpClient
 import com.github.dockerjava.transport.DockerHttpClient
 import com.tencent.devops.buildless.config.BuildLessConfig
@@ -47,16 +47,19 @@ import com.tencent.devops.buildless.utils.ENTRY_POINT_CMD
 import com.tencent.devops.buildless.utils.ENV_BK_CI_DOCKER_HOST_IP
 import com.tencent.devops.buildless.utils.ENV_BK_CI_DOCKER_HOST_WORKSPACE
 import com.tencent.devops.buildless.utils.ENV_CONTAINER_NAME
+import com.tencent.devops.buildless.utils.ENV_DEFAULT_LOCALE_LANGUAGE
+import com.tencent.devops.buildless.utils.ENV_DEVOPS_FILE_GATEWAY
+import com.tencent.devops.buildless.utils.ENV_DEVOPS_GATEWAY
 import com.tencent.devops.buildless.utils.ENV_DOCKER_HOST_IP
 import com.tencent.devops.buildless.utils.ENV_DOCKER_HOST_PORT
 import com.tencent.devops.buildless.utils.ENV_JOB_BUILD_TYPE
+import com.tencent.devops.buildless.utils.ENV_KEY_BK_TAG
 import com.tencent.devops.buildless.utils.ENV_KEY_GATEWAY
-import com.tencent.devops.buildless.utils.ENV_KEY_PROJECT_ID
 import com.tencent.devops.buildless.utils.RandomUtil
 import com.tencent.devops.buildless.utils.RedisUtils
 import com.tencent.devops.common.api.util.ShaUtils
+import com.tencent.devops.common.service.BkTag
 import com.tencent.devops.common.service.config.CommonConfig
-import com.tencent.devops.common.service.gray.Gray
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.io.File
@@ -72,7 +75,7 @@ import kotlin.streams.toList
 
 @Service
 class BuildLessContainerService(
-    private val gray: Gray,
+    private val bkTag: BkTag,
     private val redisUtils: RedisUtils,
     private val commonConfig: CommonConfig,
     private val buildLessConfig: BuildLessConfig
@@ -89,10 +92,7 @@ class BuildLessContainerService(
         .readTimeout(120000)
         .build()
 
-    val httpDockerCli: DockerClient = DockerClientBuilder
-        .getInstance(config)
-        .withDockerHttpClient(httpClient)
-        .build()
+    val httpDockerCli: DockerClient = DockerClientImpl.getInstance(config, httpClient)
 
     fun createContainer() {
         val volumeApps = Volume(buildLessConfig.volumeApps)
@@ -121,26 +121,7 @@ class BuildLessContainerService(
                 .withName(containerName)
                 .withLabels(mapOf(BUILDLESS_POOL_PREFIX to ""))
                 .withCmd("/bin/sh", ENTRY_POINT_CMD)
-                .withEnv(
-                    listOf(
-                        "$ENV_KEY_GATEWAY=${buildLessConfig.gateway}",
-                        "TERM=xterm-256color",
-                        "$ENV_KEY_PROJECT_ID=${
-                            if (gray.isGray()) {
-                                "grayproject"
-                            } else {
-                                ""
-                            }
-                        }",
-                        "$ENV_DOCKER_HOST_IP=${CommonUtils.getHostIp()}",
-                        "$ENV_DOCKER_HOST_PORT=${commonConfig.serverPort}",
-                        "$BK_DISTCC_LOCAL_IP=${CommonUtils.getHostIp()}",
-                        "$ENV_BK_CI_DOCKER_HOST_IP=${CommonUtils.getHostIp()}",
-                        "$ENV_JOB_BUILD_TYPE=BUILD_LESS",
-                        "$ENV_CONTAINER_NAME=$containerName",
-                        "$ENV_BK_CI_DOCKER_HOST_WORKSPACE=$linkPath"
-                    )
-                )
+                .withEnv(generateEnv(containerName, linkPath))
                 .withHostConfig(
                     // CPU and memory Limit
                     HostConfig()
@@ -173,6 +154,9 @@ class BuildLessContainerService(
             return
         }
 
+        // 删除缓存信息
+        redisUtils.deleteBuildLessPoolContainer(containerId)
+
         try {
             // docker stop
             val containerInfo = httpDockerCli.inspectContainerCmd(containerId).exec()
@@ -180,9 +164,9 @@ class BuildLessContainerService(
                 httpDockerCli.stopContainerCmd(containerId).withTimeout(15).exec()
             }
         } catch (e: NotModifiedException) {
-            logger.error("$buildId|$vmSeqId Stop the container failed, containerId: $containerId already stopped.")
+            logger.warn("$buildId|$vmSeqId Stop the container failed, containerId: $containerId already stopped.")
         } catch (ignored: Throwable) {
-            logger.error(
+            logger.warn(
                 "$buildId|$vmSeqId Stop the container failed, containerId: $containerId, " +
                         "error msg: $ignored", ignored
             )
@@ -192,11 +176,12 @@ class BuildLessContainerService(
             // docker rm
             httpDockerCli.removeContainerCmd(containerId).exec()
         } catch (ignored: Throwable) {
-            logger.error(
+            logger.warn(
                 "$buildId|$vmSeqId Stop the container failed, containerId: $containerId, error msg: $ignored",
                 ignored
             )
         } finally {
+            // 最终确认缓存已被清理
             redisUtils.deleteBuildLessPoolContainer(containerId)
         }
     }
@@ -249,7 +234,8 @@ class BuildLessContainerService(
             // 是否已运行超过12小时
             val buildLessPoolInfo = redisUtils.getBuildLessPoolContainer(container.id)
             if (checkStartTime(startTime) &&
-                (buildLessPoolInfo == null || buildLessPoolInfo.status == ContainerStatus.IDLE)) {
+                (buildLessPoolInfo == null || buildLessPoolInfo.status == ContainerStatus.IDLE)
+            ) {
                 timeoutContainerList.add(container.id)
             }
         }
@@ -257,7 +243,53 @@ class BuildLessContainerService(
         return timeoutContainerList
     }
 
-    fun createSymbolicLink(hostWorkspace: String): String {
+    fun checkContainerRunning(containerId: String): Boolean {
+        try {
+            val containerInfo = httpDockerCli
+                .listContainersCmd()
+                .withStatusFilter(setOf("running"))
+                .withLabelFilter(mapOf(BUILDLESS_POOL_PREFIX to ""))
+                .exec()
+
+            return containerInfo.any {
+                val shortId = if (it.id.length > 12) it.id.substring(0, 12) else it.id
+                shortId == containerId
+            }
+        } catch (e: Exception) {
+            logger.error("===> check container running failed, containerId: $containerId, error msg: $e")
+            return false
+        }
+    }
+
+    private fun generateEnv(containerName: String, linkPath: String): List<String> {
+        val envList = mutableListOf<String>()
+        envList.addAll(
+            listOf(
+                "$ENV_KEY_GATEWAY=${buildLessConfig.gateway}",
+                "TERM=xterm-256color",
+                "$ENV_KEY_BK_TAG=${bkTag.getFinalTag()}",
+                "$ENV_DOCKER_HOST_IP=${CommonUtils.getHostIp()}",
+                "$ENV_DOCKER_HOST_PORT=${commonConfig.serverPort}",
+                "$BK_DISTCC_LOCAL_IP=${CommonUtils.getHostIp()}",
+                "$ENV_BK_CI_DOCKER_HOST_IP=${CommonUtils.getHostIp()}",
+                "$ENV_JOB_BUILD_TYPE=BUILD_LESS",
+                "$ENV_CONTAINER_NAME=$containerName",
+                "$ENV_BK_CI_DOCKER_HOST_WORKSPACE=$linkPath",
+                "$ENV_DEFAULT_LOCALE_LANGUAGE=${commonConfig.devopsDefaultLocaleLanguage}"
+            )
+        )
+
+        buildLessConfig.idcGateway?.let {
+            envList.add("$ENV_DEVOPS_GATEWAY=$it")
+        }
+        buildLessConfig.fileIdcGateway?.let {
+            envList.add("$ENV_DEVOPS_FILE_GATEWAY=$it")
+        }
+
+        return envList
+    }
+
+    private fun createSymbolicLink(hostWorkspace: String): String {
         val hostWorkspaceFile = File(hostWorkspace)
         if (!hostWorkspaceFile.exists()) {
             hostWorkspaceFile.mkdirs() // 新建的流水线的工作空间路径为空则新建目录

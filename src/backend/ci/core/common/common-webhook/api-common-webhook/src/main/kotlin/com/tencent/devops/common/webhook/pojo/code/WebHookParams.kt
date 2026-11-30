@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -62,9 +62,30 @@ data class WebHookParams(
     var includeCrTypes: String? = null,
     // issue事件action
     var includeIssueAction: String? = null,
+    // 事件包含的负责人
+    var includeAssignees: String? = null,
+    // 事件排除的负责人
+    var excludeAssignees: String? = null,
     // mr事件action
     var includeMrAction: String? = null,
     // note事件action
     var includeNoteComment: String? = null,
-    var includeNoteTypes: String? = null
+    var includeNoteTypes: String? = null,
+    // push事件action
+    var includePushAction: String? = null,
+    var enableThirdFilter: Boolean? = false,
+    var thirdUrl: String? = null,
+    var thirdSecretToken: String? = null,
+    // 插件版本
+    var version: String? = null,
+    // 跳过WIP
+    var skipWip: Boolean? = false,
+    // 触发代码库的链接地址[SVN触发时需关注{关联代码库地址}和{触发器配置的相对路径}]
+    var sourceRepoUrl: String? = "",
+    // tag事件action
+    var includeTagAction: String? = null,
+    // 包含的label
+    var includeLabels: String? = null,
+    // 排查的label
+    var excludeLabels: String? = null
 )

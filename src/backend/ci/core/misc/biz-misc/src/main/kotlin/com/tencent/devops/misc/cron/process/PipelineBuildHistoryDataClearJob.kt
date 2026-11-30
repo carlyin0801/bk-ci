@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -30,30 +30,24 @@ package com.tencent.devops.misc.cron.process
 import com.tencent.devops.common.redis.RedisLock
 import com.tencent.devops.common.redis.RedisOperation
 import com.tencent.devops.misc.config.MiscBuildDataClearConfig
-import com.tencent.devops.misc.pojo.project.ProjectDataClearConfig
-import com.tencent.devops.misc.service.artifactory.ArtifactoryDataClearService
-import com.tencent.devops.misc.service.dispatch.DispatchDataClearService
-import com.tencent.devops.misc.service.plugin.PluginDataClearService
-import com.tencent.devops.misc.service.process.ProcessDataClearService
+import com.tencent.devops.misc.service.process.PipelineBuildDataClearService
+import com.tencent.devops.misc.service.process.PipelineTemplateDataClearService
 import com.tencent.devops.misc.service.process.ProcessMiscService
 import com.tencent.devops.misc.service.project.ProjectDataClearConfigFactory
 import com.tencent.devops.misc.service.project.ProjectDataClearConfigService
 import com.tencent.devops.misc.service.project.ProjectMiscService
-import com.tencent.devops.misc.service.quality.QualityDataClearService
-import com.tencent.devops.misc.service.repository.RepositoryDataClearService
-import org.slf4j.LoggerFactory
-import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.beans.factory.annotation.Value
-import org.springframework.scheduling.annotation.Scheduled
-import org.springframework.stereotype.Component
-import java.time.LocalDateTime
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import javax.annotation.PostConstruct
+import jakarta.annotation.PostConstruct
+import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.scheduling.annotation.Scheduled
+import org.springframework.stereotype.Component
 
 @Component
 @Suppress("ALL")
@@ -62,12 +56,8 @@ class PipelineBuildHistoryDataClearJob @Autowired constructor(
     private val miscBuildDataClearConfig: MiscBuildDataClearConfig,
     private val projectMiscService: ProjectMiscService,
     private val processMiscService: ProcessMiscService,
-    private val processDataClearService: ProcessDataClearService,
-    private val repositoryDataClearService: RepositoryDataClearService,
-    private val dispatchDataClearService: DispatchDataClearService,
-    private val pluginDataClearService: PluginDataClearService,
-    private val qualityDataClearService: QualityDataClearService,
-    private val artifactoryDataClearService: ArtifactoryDataClearService
+    private val pipelineBuildDataClearService: PipelineBuildDataClearService,
+    private val pipelineTemplateDataClearService: PipelineTemplateDataClearService
 ) {
     companion object {
         private val logger = LoggerFactory.getLogger(PipelineBuildHistoryDataClearJob::class.java)
@@ -84,6 +74,9 @@ class PipelineBuildHistoryDataClearJob @Autowired constructor(
 
     @Value("\${process.deletedPipelineStoreDays:30}")
     private val deletedPipelineStoreDays: Long = 30 // 回收站已删除流水线保存天数
+
+    @Value("\${process.archivePipelineStoreDays:735}")
+    private val archivePipelineStoreDays: Long = 735 // 归档流水线保存天数
 
     @PostConstruct
     fun init() {
@@ -159,8 +152,8 @@ class PipelineBuildHistoryDataClearJob @Autowired constructor(
                     )
                 }
             }
-        } catch (t: Throwable) {
-            logger.warn("pipelineBuildHistoryDataClear failed", t)
+        } catch (ignored: Throwable) {
+            logger.warn("pipelineBuildHistoryDataClear failed", ignored)
         } finally {
             lock.unlock()
         }
@@ -173,7 +166,7 @@ class PipelineBuildHistoryDataClearJob @Autowired constructor(
         maxThreadProjectPrimaryId: Long
     ): Future<Boolean> {
         val threadName = "Thread-$threadNo"
-        return executor!!.submit(Callable<Boolean> {
+        return executor!!.submit(Callable {
             var handleProjectPrimaryId =
                 redisOperation.get(key = "$threadName:$PIPELINE_BUILD_HISTORY_DATA_CLEAR_PROJECT_ID_KEY",
                     isDistinguishCluster = true)?.toLong()
@@ -193,7 +186,7 @@ class PipelineBuildHistoryDataClearJob @Autowired constructor(
                 isDistinguishCluster = true)
             try {
                 val maxEveryProjectHandleNum = miscBuildDataClearConfig.maxEveryProjectHandleNum
-                var maxHandleProjectPrimaryId = handleProjectPrimaryId ?: 0L
+                var maxHandleProjectPrimaryId = handleProjectPrimaryId.toLong()
                 val projectInfoList = if (projectIdList.isNullOrEmpty()) {
                     val channelCodeList = miscBuildDataClearConfig.clearChannelCodes.split(",")
                     maxHandleProjectPrimaryId = handleProjectPrimaryId + maxEveryProjectHandleNum
@@ -216,8 +209,12 @@ class PipelineBuildHistoryDataClearJob @Autowired constructor(
                         maxHandleProjectPrimaryId = projectPrimaryId
                     }
                     val projectId = projectInfo.projectId
-                    // 清理流水线构建数据
+                    // 清理普通流水线构建数据
                     clearPipelineBuildData(projectId, projectDataClearConfigService)
+                    // 清理归档流水线构建数据
+                    clearPipelineBuildData(projectId, projectDataClearConfigService, true)
+                    // 清理模板草稿版本数据
+                    clearTemplateData(projectId)
                 }
                 // 将当前已处理完的最大项目Id存入redis
                 redisOperation.set(
@@ -226,13 +223,15 @@ class PipelineBuildHistoryDataClearJob @Autowired constructor(
                     expired = false,
                     isDistinguishCluster = true
                 )
-            } catch (ignore: Exception) {
-                logger.warn("pipelineBuildHistoryDataClear doClearBus failed", ignore)
+            } catch (ignored: Throwable) {
+                logger.warn("pipelineBuildHistoryDataClear doClearBus failed", ignored)
             } finally {
                 // 释放redis集合中的线程编号
-                redisOperation.sremove(key = PIPELINE_BUILD_HISTORY_DATA_CLEAR_THREAD_SET_KEY,
-                    values = threadNo.toString(),
-                    isDistinguishCluster = true)
+                redisOperation.sremove(
+                    PIPELINE_BUILD_HISTORY_DATA_CLEAR_THREAD_SET_KEY,
+                    threadNo.toString(),
+                    isDistinguishCluster = true
+                )
             }
             return@Callable true
         })
@@ -240,25 +239,36 @@ class PipelineBuildHistoryDataClearJob @Autowired constructor(
 
     private fun clearPipelineBuildData(
         projectId: String,
-        projectDataClearConfigService: ProjectDataClearConfigService
+        projectDataClearConfigService: ProjectDataClearConfigService,
+        archiveFlag: Boolean? = null
     ) {
         // 获取当前项目下流水线记录的最小主键ID值
-        var minId = processMiscService.getMinPipelineInfoIdByProjectId(projectId)
+        var minId = processMiscService.getMinPipelineInfoIdByProjectId(projectId, archiveFlag)
         do {
             logger.info("pipelineBuildHistoryPastDataClear clearPipelineBuildData projectId:$projectId,minId:$minId")
+            val gapDays = if (archiveFlag == true) {
+                archivePipelineStoreDays
+            } else {
+                null
+            }
             val pipelineIdList = processMiscService.getPipelineIdListByProjectId(
                 projectId = projectId,
                 minId = minId,
-                limit = DEFAULT_PAGE_SIZE.toLong()
+                limit = DEFAULT_PAGE_SIZE.toLong(),
+                archiveFlag = archiveFlag,
+                gapDays = gapDays
             )
             if (!pipelineIdList.isNullOrEmpty()) {
                 // 重置minId的值
                 minId = processMiscService.getPipelineInfoIdByPipelineId(
                     projectId = projectId,
-                    pipelineId = pipelineIdList[pipelineIdList.size - 1]
+                    pipelineId = pipelineIdList[pipelineIdList.size - 1],
+                    archiveFlag = archiveFlag
                 ) + 1
             }
-            val deletePipelineIdList = if (pipelineIdList.isNullOrEmpty()) {
+            val deletePipelineIdList = if (archiveFlag == true) {
+                pipelineIdList
+            } else if (pipelineIdList.isNullOrEmpty()) {
                 null
             } else {
                 processMiscService.getClearDeletePipelineIdList(
@@ -267,93 +277,36 @@ class PipelineBuildHistoryDataClearJob @Autowired constructor(
                     gapDays = deletedPipelineStoreDays
                 )
             }
-            val projectDataClearConfig = projectDataClearConfigService.getProjectDataClearConfig()
             pipelineIdList?.forEach { pipelineId ->
                 logger.info("pipelineBuildHistoryPastDataClear start..............")
-                val deleteFlag = deletePipelineIdList?.contains(pipelineId) == true
-                if (deleteFlag) {
-                    // 清理已删除流水线记录
-                    cleanDeletePipelineData(pipelineId, projectId)
+                if (archiveFlag == true) {
+                    pipelineBuildDataClearService.cleanDeletePipelineData(pipelineId, projectId, true)
+                } else if (deletePipelineIdList?.contains(pipelineId) == true) {
+                    pipelineBuildDataClearService.cleanDeletePipelineData(pipelineId, projectId)
                 } else {
-                    // 清理正常流水线记录
-                    cleanNormalPipelineData(pipelineId, projectId, projectDataClearConfig)
+                    val projectDataClearConfig = projectDataClearConfigService.getProjectDataClearConfig()
+                    pipelineBuildDataClearService.cleanNormalPipelineData(pipelineId, projectId, projectDataClearConfig)
                 }
             }
         } while (pipelineIdList?.size == DEFAULT_PAGE_SIZE)
     }
 
-    private fun cleanNormalPipelineData(
-        pipelineId: String,
-        projectId: String,
-        projectDataClearConfig: ProjectDataClearConfig
-    ) {
-        // 判断构建记录是否超过系统展示的最大数量，如果超过则需清理超量的数据
-        val maxPipelineBuildNum = processMiscService.getMaxPipelineBuildNum(projectId, pipelineId)
-        val maxKeepNum = projectDataClearConfig.maxKeepNum
-        val maxBuildNum = maxPipelineBuildNum - maxKeepNum
-        if (maxBuildNum > 0) {
-            logger.info("pipelineBuildHistoryRecentDataClear start.............")
-            cleanBuildHistoryData(
-                pipelineId = pipelineId,
+    private fun clearTemplateData(projectId: String) {
+        var templateOffset = 0
+        do {
+            val templateIds = processMiscService.getTemplateIdsByProjectId(
                 projectId = projectId,
-                isCompletelyDelete = true,
-                maxBuildNum = maxBuildNum.toInt()
+                limit = DEFAULT_PAGE_SIZE,
+                offset = templateOffset
             )
-        }
-        // 根据流水线ID依次查询T_PIPELINE_BUILD_HISTORY表中X个月前的构建记录
-        cleanBuildHistoryData(
-            pipelineId = pipelineId,
-            projectId = projectId,
-            isCompletelyDelete = false,
-            maxStartTime = projectDataClearConfig.maxStartTime
-        )
-    }
-
-    private fun cleanDeletePipelineData(pipelineId: String, projectId: String) {
-        // 删除已删除流水线构建记录
-        cleanBuildHistoryData(
-            pipelineId = pipelineId,
-            projectId = projectId,
-            isCompletelyDelete = true
-        )
-        // 删除已删除流水线记录
-        processDataClearService.clearPipelineData(projectId, pipelineId)
-    }
-
-    private fun cleanBuildHistoryData(
-        pipelineId: String,
-        projectId: String,
-        isCompletelyDelete: Boolean,
-        maxBuildNum: Int? = null,
-        maxStartTime: LocalDateTime? = null
-    ) {
-        val totalBuildCount = processMiscService.getTotalBuildCount(projectId, pipelineId, maxBuildNum, maxStartTime)
-        logger.info("pipelineBuildHistoryDataClear|$projectId|$pipelineId|totalBuildCount=$totalBuildCount")
-        var totalHandleNum = processMiscService.getMinPipelineBuildNum(projectId, pipelineId).toInt()
-        while (totalHandleNum < totalBuildCount) {
-            val pipelineHistoryBuildIdList = processMiscService.getHistoryBuildIdList(
-                projectId = projectId,
-                pipelineId = pipelineId,
-                totalHandleNum = totalHandleNum,
-                handlePageSize = DEFAULT_PAGE_SIZE,
-                isCompletelyDelete = isCompletelyDelete,
-                maxBuildNum = maxBuildNum,
-                maxStartTime = maxStartTime
-            )
-            pipelineHistoryBuildIdList?.forEach { buildId ->
-                // 依次删除process表中的相关构建记录(T_PIPELINE_BUILD_HISTORY做为基准表，
-                // 为了保证构建流水记录删干净，T_PIPELINE_BUILD_HISTORY记录要最后删)
-                processDataClearService.clearBaseBuildData(projectId, buildId)
-                repositoryDataClearService.clearBuildData(buildId)
-                if (isCompletelyDelete) {
-                    dispatchDataClearService.clearBuildData(buildId)
-                    pluginDataClearService.clearBuildData(buildId)
-                    qualityDataClearService.clearBuildData(buildId)
-                    artifactoryDataClearService.clearBuildData(buildId)
-                    processDataClearService.clearOtherBuildData(projectId, pipelineId, buildId)
-                }
+            if (templateIds.isEmpty()) return
+            templateIds.forEach { templateId ->
+                pipelineTemplateDataClearService.clearTemplateDraftVersionData(
+                    projectId = projectId,
+                    templateId = templateId
+                )
             }
-            totalHandleNum += DEFAULT_PAGE_SIZE
-        }
+            templateOffset += DEFAULT_PAGE_SIZE
+        } while (templateIds.size == DEFAULT_PAGE_SIZE)
     }
 }

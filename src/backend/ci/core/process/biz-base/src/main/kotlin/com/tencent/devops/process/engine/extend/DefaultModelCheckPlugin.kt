@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,6 +29,7 @@ package com.tencent.devops.process.engine.extend
 
 import com.tencent.devops.common.api.check.Preconditions
 import com.tencent.devops.common.api.exception.ErrorCodeException
+import com.tencent.devops.common.api.pojo.OS
 import com.tencent.devops.common.api.util.JsonUtil
 import com.tencent.devops.common.client.Client
 import com.tencent.devops.common.pipeline.Model
@@ -37,18 +38,28 @@ import com.tencent.devops.common.pipeline.container.NormalContainer
 import com.tencent.devops.common.pipeline.container.Stage
 import com.tencent.devops.common.pipeline.container.TriggerContainer
 import com.tencent.devops.common.pipeline.container.VMBuildContainer
+import com.tencent.devops.common.pipeline.dialect.IPipelineDialect
 import com.tencent.devops.common.pipeline.enums.JobRunCondition
-import com.tencent.devops.common.pipeline.enums.VMBaseOS
+import com.tencent.devops.common.pipeline.enums.StageRunCondition
 import com.tencent.devops.common.pipeline.extend.ModelCheckPlugin
+import com.tencent.devops.common.pipeline.pojo.BuildFormProperty
+import com.tencent.devops.common.pipeline.pojo.PipelineRunEnvOsCheckParam
 import com.tencent.devops.common.pipeline.pojo.element.Element
+import com.tencent.devops.common.pipeline.pojo.element.RunCondition
 import com.tencent.devops.common.pipeline.pojo.element.atom.BeforeDeleteParam
+import com.tencent.devops.common.pipeline.pojo.element.atom.ElementBatchCheckParam
+import com.tencent.devops.common.pipeline.pojo.element.atom.ElementHolder
 import com.tencent.devops.common.pipeline.pojo.element.market.MarketBuildAtomElement
 import com.tencent.devops.common.pipeline.pojo.element.market.MarketBuildLessAtomElement
-import com.tencent.devops.common.pipeline.type.BuildType
+import com.tencent.devops.common.pipeline.pojo.element.market.MarketEventAtomElement
+import com.tencent.devops.common.pipeline.pojo.setting.PipelineSetting
+import com.tencent.devops.common.pipeline.pojo.setting.Subscription
 import com.tencent.devops.process.constant.ProcessMessageCode
+import com.tencent.devops.process.constant.ProcessMessageCode.ERROR_INCORRECT_NOTIFICATION_MESSAGE_CONTENT
 import com.tencent.devops.process.engine.atom.AtomUtils
+import com.tencent.devops.process.engine.atom.plugin.IElementBizPluginService
 import com.tencent.devops.process.engine.common.Timeout
-import com.tencent.devops.process.engine.control.DependOnUtils
+import com.tencent.devops.process.engine.service.PipelineRepositoryService.Companion.checkParam
 import com.tencent.devops.process.engine.utils.PipelineUtils
 import com.tencent.devops.process.plugin.load.ContainerBizRegistrar
 import com.tencent.devops.process.plugin.load.ElementBizRegistrar
@@ -56,23 +67,40 @@ import com.tencent.devops.process.pojo.config.JobCommonSettingConfig
 import com.tencent.devops.process.pojo.config.PipelineCommonSettingConfig
 import com.tencent.devops.process.pojo.config.StageCommonSettingConfig
 import com.tencent.devops.process.pojo.config.TaskCommonSettingConfig
+import com.tencent.devops.process.utils.DependOnUtils
 import com.tencent.devops.process.utils.KEY_JOB
 import com.tencent.devops.process.utils.KEY_STAGE
 import com.tencent.devops.process.utils.KEY_TASK
+import com.tencent.devops.process.utils.PIPELINE_CONDITION_EXPRESSION_LENGTH_MAX
+import com.tencent.devops.process.utils.PIPELINE_ID
+import com.tencent.devops.process.utils.PROJECT_NAME
+import com.tencent.devops.process.utils.PipelineVarUtil
 import com.tencent.devops.store.pojo.common.KEY_INPUT
 import com.tencent.devops.store.pojo.common.StoreParam
-import com.tencent.devops.store.pojo.common.StoreVersion
+import com.tencent.devops.store.pojo.common.version.StoreVersion
 import org.slf4j.LoggerFactory
 
+@Suppress("ComplexMethod", "ComplexCondition")
 open class DefaultModelCheckPlugin constructor(
     open val client: Client,
     open val pipelineCommonSettingConfig: PipelineCommonSettingConfig,
     open val stageCommonSettingConfig: StageCommonSettingConfig,
     open val jobCommonSettingConfig: JobCommonSettingConfig,
-    open val taskCommonSettingConfig: TaskCommonSettingConfig
+    open val taskCommonSettingConfig: TaskCommonSettingConfig,
+    open val elementBizPluginServices: List<IElementBizPluginService>
 ) : ModelCheckPlugin {
 
-    override fun checkModelIntegrity(model: Model, projectId: String?) {
+    override fun checkModelIntegrity(
+        model: Model,
+        projectId: String?,
+        userId: String,
+        isTemplate: Boolean,
+        oauthUser: String?,
+        pipelineDialect: IPipelineDialect?,
+        pipelineId: String,
+        runEnvOsCheckParam: PipelineRunEnvOsCheckParam?
+    ): Int {
+        var metaSize = 0
         // 检查流水线名称
         PipelineUtils.checkPipelineName(
             name = model.name,
@@ -98,134 +126,327 @@ open class DefaultModelCheckPlugin constructor(
                 params = arrayOf("", KEY_STAGE, pipelineCommonSettingConfig.maxStageNum.toString())
             )
         }
-        val stage = stages.getOrNull(0)
-            ?: throw ErrorCodeException(
-                defaultMessage = "流水线Stage为空",
-                errorCode = ProcessMessageCode.ERROR_PIPELINE_MODEL_NEED_JOB
-            )
-        if (stage.containers.size != 1) {
-            logger.warn("The trigger stage contain more than one container (${stage.containers.size})")
-            throw ErrorCodeException(
-                defaultMessage = "流水线只能有一个触发Stage",
-                errorCode = ProcessMessageCode.ONLY_ONE_TRIGGER_JOB_IN_PIPELINE
-            )
-        }
 
+        val trigger = stages.getOrNull(0)
+            ?: throw ErrorCodeException(errorCode = ProcessMessageCode.ERROR_PIPELINE_MODEL_NEED_JOB)
         // 检查触发容器
-        checkTriggerContainer(stage)
-
+        val paramsMap = checkTriggerContainer(
+            trigger = trigger,
+            supportChineseVarName = pipelineDialect?.supportChineseVarName(),
+            isTemplate = isTemplate
+        )
+        val contextMap = PipelineVarUtil.fillVariableMap(paramsMap.mapValues { it.value.defaultValue.toString() })
         val elementCnt = mutableMapOf<String, Int>()
         val containerCnt = mutableMapOf<String, Int>()
         val lastPosition = model.stages.size - 1
-        model.stages.forEachIndexed { nowPosition, s ->
-            val containers = s.containers
+        val elementHolders = mutableMapOf<String, MutableList<ElementHolder>>()
+
+        model.stages.forEachIndexed { nowPosition, stage ->
+            val containers = stage.containers
             // 判断stage下container数量是否超过系统限制
             if (containers.size > stageCommonSettingConfig.maxJobNum) {
                 throw ErrorCodeException(
                     errorCode = ProcessMessageCode.ERROR_PIPELINE_MODEL_COMPONENT_NUM_TOO_LARGE,
                     params = arrayOf(
-                        s.name ?: "stage_$nowPosition",
+                        stage.name ?: "stage_$nowPosition",
                         KEY_JOB,
                         stageCommonSettingConfig.maxJobNum.toString()
                     )
                 )
             }
             if (containers.isEmpty()) {
-                throw ErrorCodeException(
-                    defaultMessage = "流水线Stage为空",
-                    errorCode = ProcessMessageCode.ERROR_PIPELINE_MODEL_NEED_JOB
-                )
+                throw ErrorCodeException(errorCode = ProcessMessageCode.ERROR_PIPELINE_MODEL_NEED_JOB)
             }
 
-            if (s.finally) { // finallyStage只能存在于最后一个
+            if (stage.finally) { // finallyStage只能存在于最后一个
                 if (nowPosition < lastPosition) {
-                    throw ErrorCodeException(
-                        defaultMessage = "流水线: 每个Model只能包含一个FinallyStage，并且处于最后位置",
-                        errorCode = ProcessMessageCode.ERROR_FINALLY_STAGE
-                    )
+                    throw ErrorCodeException(errorCode = ProcessMessageCode.ERROR_FINALLY_STAGE)
                 }
             }
 
             // #4531 检查stage审核组配置是否符合要求
-            if (s.stageControlOption?.manualTrigger == true || s.checkIn?.manualTrigger == true) {
-                checkStageReviewers(s)
+            stage.checkStageReviewers()
+            val stageControlOption = stage.stageControlOption
+            if (stageControlOption?.runCondition == StageRunCondition.CUSTOM_CONDITION_MATCH) {
+                val length = stageControlOption.customCondition?.length ?: 0
+                if (length > PIPELINE_CONDITION_EXPRESSION_LENGTH_MAX) throw ErrorCodeException(
+                    errorCode = ProcessMessageCode.ERROR_PIPELINE_CONDITION_EXPRESSION_TOO_LONG,
+                    params = arrayOf(
+                        stage.name ?: stage.id.toString(),
+                        PIPELINE_CONDITION_EXPRESSION_LENGTH_MAX.toString()
+                    )
+                )
             }
 
             val atomVersions = mutableSetOf<StoreVersion>()
-            val atomInputParamList = mutableListOf<StoreParam>()
-            checkElements(
-                stage = s,
+            val atomCheckParams = mutableListOf<AtomUtils.AtomCheckParam>()
+
+            metaSize += stage.checkJob(
                 containerCnt = containerCnt,
                 elementCnt = elementCnt,
                 atomVersions = atomVersions,
-                atomInputParamList = atomInputParamList
+                contextMap = contextMap,
+                atomCheckParams = atomCheckParams,
+                elementHolders = elementHolders,
+                stageIndex = nowPosition
             )
             if (!projectId.isNullOrEmpty() && atomVersions.isNotEmpty()) {
                 AtomUtils.checkModelAtoms(
                     projectCode = projectId,
                     atomVersions = atomVersions,
-                    atomInputParamList = atomInputParamList,
+                    atomCheckParams = atomCheckParams,
                     inputTypeConfigMap = AtomUtils.getInputTypeConfigMap(taskCommonSettingConfig),
-                    client = client
+                    client = client,
+                    runEnvOsCheckParam = runEnvOsCheckParam
                 )
             }
             DependOnUtils.checkRepeatedJobId(stage)
         }
+
+        val param = ElementBatchCheckParam(
+            projectId = projectId,
+            pipelineId = pipelineId,
+            userId = userId,
+            contextMap = contextMap,
+            isTemplate = isTemplate,
+            oauthUser = oauthUser
+        )
+        batchCheckElement(param = param, elementHolders = elementHolders)
+
+        return metaSize
     }
 
-    private fun checkStageReviewers(stage: Stage) {
-        stage.resetBuildOption()
-        if (stage.checkIn?.reviewGroups.isNullOrEmpty()) {
+    override fun checkSettingIntegrity(setting: PipelineSetting, projectId: String?) {
+        setting.successSubscriptionList?.checkSubscriptionList()
+        setting.failSubscriptionList?.checkSubscriptionList()
+        setting.checkParam()
+    }
+
+    private fun List<Subscription>.checkSubscriptionList() {
+        this.forEach { subscription ->
+            // #8161 历史数据可能存在没有加通知类型的情况，暂时不加检查
+            //
+//            if (subscription.types.isEmpty()) {
+//                throw ErrorCodeException(
+//                    errorCode = ERROR_INCORRECT_NOTIFICATION_TYPE
+//                )
+//            }
+            if (subscription.types.isNotEmpty() && subscription.content.isBlank()) {
+                throw ErrorCodeException(
+                    errorCode = ERROR_INCORRECT_NOTIFICATION_MESSAGE_CONTENT
+                )
+            }
+        }
+    }
+
+    private fun Stage.checkStageReviewers() {
+        if (checkIn?.manualTrigger != true) {
+            return
+        }
+        resetBuildOption()
+        if (checkIn?.reviewGroups.isNullOrEmpty()) {
             throw ErrorCodeException(
-                defaultMessage = "Stage(${stage.name})准入配置不正确",
                 errorCode = ProcessMessageCode.ERROR_PIPELINE_STAGE_NO_REVIEW_GROUP,
-                params = arrayOf(stage.name ?: stage.id ?: "")
+                params = arrayOf(name ?: id ?: "")
             )
         }
-        stage.checkIn?.reviewGroups?.forEach { group ->
-            if (group.reviewers.isEmpty()) throw ErrorCodeException(
-                defaultMessage = "Stage(${stage.name})中审核组(${group.name})未配置审核人",
+        checkIn?.reviewGroups?.forEach { group ->
+            if (group.reviewers.isEmpty() && group.groups.isEmpty()) throw ErrorCodeException(
                 errorCode = ProcessMessageCode.ERROR_PIPELINE_STAGE_REVIEW_GROUP_NO_USER,
-                params = arrayOf(stage.name!!, group.name)
+                params = arrayOf(name!!, group.name)
             )
         }
-        stage.checkIn?.timeout = if (stage.checkIn?.timeout in 1..(Timeout.DEFAULT_STAGE_TIMEOUT_HOURS * 30)) {
-            stage.checkIn?.timeout
+        PipelineUtils.checkStageReviewParam(checkIn?.reviewParams)
+
+        checkIn?.timeout = if (checkIn?.timeout in 1..(Timeout.DEFAULT_STAGE_TIMEOUT_HOURS * 30)) {
+            checkIn?.timeout
         } else {
             Timeout.DEFAULT_STAGE_TIMEOUT_HOURS
         }
     }
 
-    private fun checkElements(
-        stage: Stage,
+    private fun Stage.checkJob(
         containerCnt: MutableMap<String, Int>,
         elementCnt: MutableMap<String, Int>,
         atomVersions: MutableSet<StoreVersion>,
-        atomInputParamList: MutableList<StoreParam>
-    ) {
-        stage.containers.forEach { c ->
-            val tasks = c.elements
+        contextMap: Map<String, String>,
+        atomCheckParams: MutableList<AtomUtils.AtomCheckParam>,
+        elementHolders: MutableMap<String, MutableList<ElementHolder>>,
+        stageIndex: Int
+    ): Int /* MetaSize*/ {
+        var metaSize = 0
+        containers.forEachIndexed { containerIndex, container ->
+
+            checkMutexGroup(container = container, contextMap = contextMap)
+
+            checkJobCondition(container = container, finallyStage = finally, contextMap = contextMap)
+
             // 判断job下task数量是否超过系统限制
-            if (tasks.size > jobCommonSettingConfig.maxTaskNum) {
+            metaSize += container.elements.size
+            if (container.elements.size > jobCommonSettingConfig.maxTaskNum) {
                 throw ErrorCodeException(
                     errorCode = ProcessMessageCode.ERROR_PIPELINE_MODEL_COMPONENT_NUM_TOO_LARGE,
-                    params = arrayOf(c.name, KEY_TASK, jobCommonSettingConfig.maxTaskNum.toString())
+                    params = arrayOf(container.name, KEY_TASK, jobCommonSettingConfig.maxTaskNum.toString())
                 )
             }
-            val cCnt = containerCnt.computeIfPresent(c.getClassType()) { _, oldValue -> oldValue + 1 }
-                ?: containerCnt.computeIfAbsent(c.getClassType()) { 1 } // 第一次时出现1次
-            ContainerBizRegistrar.getPlugin(c)?.check(c, cCnt)
+            val cCnt = containerCnt.computeIfPresent(container.getClassType()) { _, oldValue -> oldValue + 1 }
+                ?: containerCnt.computeIfAbsent(container.getClassType()) { 1 } // 第一次时出现1次
+            ContainerBizRegistrar.getPlugin(container)?.check(container, cCnt)
             Preconditions.checkTrue(
-                c.elements.isNotEmpty(), ErrorCodeException(
-                    defaultMessage = "流水线: Model信息不完整，Stage[{0}] Job[{1}]下没有插件",
-                    errorCode = ProcessMessageCode.ERROR_EMPTY_JOB, params = arrayOf(stage.name!!, c.name)
+                condition = container.elements.isNotEmpty(),
+                exception = ErrorCodeException(
+                    errorCode = ProcessMessageCode.ERROR_EMPTY_JOB, params = arrayOf(name!!, container.name)
                 )
             )
-            c.elements.forEach { e ->
-                val eCnt = elementCnt.computeIfPresent(e.getAtomCode()) { _, oldValue -> oldValue + 1 }
-                    ?: elementCnt.computeIfAbsent(e.getAtomCode()) { 1 } // 第一次时出现1次
-                ElementBizRegistrar.getPlugin(e)?.check(e, eCnt)
-                addAtomInputDataInfo(e, atomVersions, atomInputParamList)
+
+            // 检查 jobId 不超过 128 位，以及使用了包含jobId功能的不能为空
+            if (!container.jobId.isNullOrBlank() && container.jobId!!.length > 128) {
+                throw ErrorCodeException(
+                    errorCode = ProcessMessageCode.ERROR_PIPELINE_JOB_ID_FORMAT,
+                    params = arrayOf((container.id ?: ""), "128")
+                )
+            }
+            if (container is VMBuildContainer) {
+                checkJobControlNodeConcurrency(container)
+            }
+
+            container.elements.forEachIndexed { elementIndex, element ->
+                container.checkElement(
+                    stage = this,
+                    element = element,
+                    elementCnt = elementCnt,
+                    atomVersions = atomVersions,
+                    atomCheckParams = atomCheckParams,
+                    contextMap = contextMap,
+                    elementHolders = elementHolders,
+                    stageIndex = stageIndex,
+                    containerIndex = containerIndex,
+                    elementIndex = elementIndex
+                )
+            }
+        }
+        return metaSize + containers.size
+    }
+
+    private fun Container.checkElement(
+        stage: Stage,
+        element: Element,
+        elementCnt: MutableMap<String, Int>,
+        atomVersions: MutableSet<StoreVersion>,
+        atomCheckParams: MutableList<AtomUtils.AtomCheckParam>,
+        contextMap: Map<String, String>,
+        elementHolders: MutableMap<String, MutableList<ElementHolder>>,
+        stageIndex: Int,
+        containerIndex: Int,
+        elementIndex: Int
+    ) {
+        // 触发器Container的插件只做服务范围(创作流/流水线)校验
+        if (this is TriggerContainer) {
+            addAtomInputDataInfo(
+                e = element,
+                atomVersions = atomVersions,
+                atomCheckParams = atomCheckParams,
+                containerEnvType = AtomUtils.AtomContainerEnvType.UNKNOWN,
+                stageName = stage.name ?: stage.id ?: "",
+                jobName = this.name,
+                jobRunEnvOs = null
+            )
+            return
+        }
+        val eCnt = elementCnt.computeIfPresent(element.getAtomCode()) { _, oldValue -> oldValue + 1 }
+            ?: elementCnt.computeIfAbsent(element.getAtomCode()) { 1 } // 第一次时出现1次
+        elementHolders.getOrPut(element.getAtomCode()) { mutableListOf() }.add(
+            ElementHolder(
+                stage = stage,
+                container = this,
+                element = element,
+                stageIndex = stageIndex,
+                containerIndex = containerIndex,
+                elementIndex = elementIndex
+            )
+        )
+        ElementBizRegistrar.getPlugin(element)?.check(element = element, appearedCnt = eCnt)
+        // 被禁用的 Stage / Job 运行时不会被调度，故保存时跳过其构建环境匹配校验(置为 UNKNOWN)，
+        // 保证保存校验不严于运行时，避免禁用节点中的历史插件阻断保存；服务范围/参数校验仍照常执行。
+        val containerEnvType = if (stage.stageEnabled() && containerEnabled()) {
+            AtomUtils.resolveContainerEnvType(this)
+        } else {
+            AtomUtils.AtomContainerEnvType.UNKNOWN
+        }
+        addAtomInputDataInfo(
+            e = element,
+            atomVersions = atomVersions,
+            atomCheckParams = atomCheckParams,
+            containerEnvType = containerEnvType,
+            stageName = stage.name ?: stage.id ?: "",
+            jobName = this.name,
+            // 该 Job 声明的构建环境操作系统，用于校验其中的插件是否适用；无从确定唯一系统时为空
+            jobRunEnvOs = AtomUtils.resolveJobRunEnvOs(this)
+        )
+
+        checkElementTimeoutVar(container = this, element = element, contextMap = contextMap)
+
+        val elementControlOption = element.additionalOptions
+        if (elementControlOption?.runCondition == RunCondition.CUSTOM_CONDITION_MATCH) {
+            val length = elementControlOption.customCondition?.length ?: 0
+            if (length > PIPELINE_CONDITION_EXPRESSION_LENGTH_MAX) throw ErrorCodeException(
+                errorCode = ProcessMessageCode.ERROR_PIPELINE_CONDITION_EXPRESSION_TOO_LONG,
+                params = arrayOf(element.name, PIPELINE_CONDITION_EXPRESSION_LENGTH_MAX.toString())
+            )
+        }
+    }
+
+    /**
+     * 批量校验插件合法性
+     *
+     * 当需要把同一类插件的合法性校验结果都抛出，如校验是否有子流水线的执行权限时
+     */
+    private fun batchCheckElement(
+        param: ElementBatchCheckParam,
+        elementHolders: MutableMap<String, MutableList<ElementHolder>>
+    ) {
+        elementHolders.forEach { (atomCode, elements) ->
+            elementBizPluginServices.filter { it.supportAtomCode(atomCode) }.forEach {
+                it.batchCheck(elements = elements, param = param)
+            }
+        }
+    }
+
+    override fun checkElementTimeoutVar(container: Container, element: Element, contextMap: Map<String, String>) {
+        // 保存时将旧customEnv赋值给新的上一级customEnv
+        val oldCustomEnv = element.additionalOptions?.customEnv?.filter {
+            !(it.key == "param1" && it.value == "")
+        }
+        if (!oldCustomEnv.isNullOrEmpty()) {
+            element.customEnv = (element.customEnv ?: emptyList()).plus(oldCustomEnv)
+        }
+        element.additionalOptions?.customEnv = null
+        if (!element.additionalOptions?.timeoutVar.isNullOrBlank()) {
+            val obj = Timeout.decTimeout(timeoutVar = element.additionalOptions?.timeoutVar, contextMap = contextMap)
+            if (obj.change && obj.replaceByVar) {
+                throw ErrorCodeException(
+                    errorCode = ProcessMessageCode.ERROR_TASK_TIME_OUT_PARAM_VAR,
+                    params = arrayOf(
+                        container.name, // Job名称
+                        element.name, // 插件名称
+                        element.additionalOptions!!.timeoutVar!!, // 互斥组超时配置项的变量字符串
+                        obj.beforeChangeStr!!, // 变量替换后的值
+                        Timeout.MAX_MINUTES.toString() // 合理的最大值
+                    )
+                )
+            }
+            element.additionalOptions?.timeout = obj.minutes.toLong()
+        } else { // 历史0值兼容
+            element.additionalOptions?.timeoutVar = element.additionalOptions?.timeout.toString()
+            val obj = Timeout.decTimeout(timeoutVar = element.additionalOptions?.timeoutVar, contextMap = contextMap)
+
+            if (obj.change) {
+                element.additionalOptions?.timeoutVar = obj.minutes.toString()
+                element.additionalOptions?.timeout = obj.minutes.toLong()
+                logger.info(
+                    "BKSystemMonitor|[${contextMap[PROJECT_NAME]}]|[${contextMap[PIPELINE_ID]}]" +
+                            "|bad timeout: ${obj.beforeChangeStr}"
+                )
             }
         }
     }
@@ -234,7 +455,11 @@ open class DefaultModelCheckPlugin constructor(
     private fun addAtomInputDataInfo(
         e: Element,
         atomVersions: MutableSet<StoreVersion>,
-        atomInputParamList: MutableList<StoreParam>
+        atomCheckParams: MutableList<AtomUtils.AtomCheckParam>,
+        containerEnvType: AtomUtils.AtomContainerEnvType,
+        stageName: String,
+        jobName: String,
+        jobRunEnvOs: OS?
     ) {
         var version = e.version
         if (version.isBlank()) {
@@ -254,9 +479,15 @@ open class DefaultModelCheckPlugin constructor(
             is MarketBuildAtomElement -> {
                 e.data[KEY_INPUT]
             }
+
             is MarketBuildLessAtomElement -> {
                 e.data[KEY_INPUT]
             }
+
+            is MarketEventAtomElement -> {
+                e.data[KEY_INPUT]
+            }
+
             else -> {
                 // 获取老插件的输入参数
                 val baseFields = Element::class.java.declaredFields.filter { it.name != "Companion" }
@@ -274,42 +505,46 @@ open class DefaultModelCheckPlugin constructor(
             }
         } as? Map<String, Any?>
         if (atomInputDataMap != null) {
-            atomInputParamList.add(
-                StoreParam(
-                    storeCode = atomCode,
-                    storeName = e.name,
-                    version = version,
-                    inputParam = atomInputDataMap
+            atomCheckParams.add(
+                AtomUtils.AtomCheckParam(
+                    storeParam = StoreParam(
+                        storeCode = atomCode,
+                        storeName = e.name,
+                        version = version,
+                        inputParam = atomInputDataMap
+                    ),
+                    containerEnvType = containerEnvType,
+                    stageName = stageName,
+                    jobName = jobName,
+                    jobRunEnvOs = jobRunEnvOs
                 )
             )
         }
     }
 
-    open fun checkTriggerContainer(stage: Stage) {
-        val triggerContainer = (stage.containers.getOrNull(0) ?: throw ErrorCodeException(
-            defaultMessage = "流水线Stage为空",
+    open fun checkTriggerContainer(
+        trigger: Stage,
+        supportChineseVarName: Boolean?,
+        isTemplate: Boolean = false
+    ): Map<String /* 流水线变量名 */, BuildFormProperty> {
+        if (trigger.containers.size != 1) {
+            logger.warn("The trigger stage contain more than one container (${trigger.containers.size})")
+            throw ErrorCodeException(
+                errorCode = ProcessMessageCode.ONLY_ONE_TRIGGER_JOB_IN_PIPELINE
+            )
+        }
+        val triggerContainer = (trigger.containers.getOrNull(0) ?: throw ErrorCodeException(
             errorCode = ProcessMessageCode.ERROR_PIPELINE_MODEL_NEED_JOB
         )) as TriggerContainer
-        PipelineUtils.checkPipelineParams(triggerContainer.params)
+        return PipelineUtils.checkPipelineParams(
+            params = triggerContainer.params,
+            supportChineseVarName = supportChineseVarName,
+            isTemplate = isTemplate
+        )
     }
 
     companion object {
         private val logger = LoggerFactory.getLogger(DefaultModelCheckPlugin::class.java)
-
-        private fun isThirdPartyAgentEmpty(vmBuildContainer: VMBuildContainer): Boolean {
-            // Old logic
-            if (vmBuildContainer.thirdPartyAgentId.isNullOrBlank() &&
-                vmBuildContainer.thirdPartyAgentEnvId.isNullOrBlank()) {
-                // New logic
-                val dispatchType = vmBuildContainer.dispatchType ?: return true
-                return when (dispatchType.buildType()) {
-                    BuildType.THIRD_PARTY_AGENT_ID, BuildType.THIRD_PARTY_AGENT_ENV -> dispatchType.value.isBlank()
-                    else -> true
-                }
-            }
-
-            return false
-        }
     }
 
     /**
@@ -368,30 +603,37 @@ open class DefaultModelCheckPlugin constructor(
         }
     }
 
-    override fun checkJob(
-        jobContainer: Container,
-        projectId: String,
-        pipelineId: String,
-        userId: String,
-        finallyStage: Boolean
-    ) {
-        if (jobContainer is VMBuildContainer && jobContainer.baseOS == VMBaseOS.WINDOWS) {
-            if (isThirdPartyAgentEmpty(jobContainer)) {
-                throw ErrorCodeException(
-                    errorCode = ProcessMessageCode.ERROR_NO_PUBLIC_WINDOWS_BUILDER,
-                    defaultMessage = "请设置Windows构建机"
-                )
-            }
+    override fun checkMutexGroup(container: Container, contextMap: Map<String, String>) {
+
+        val mutexGroup = when (container) {
+            is VMBuildContainer -> container.mutexGroup
+            is NormalContainer -> container.mutexGroup
+            else -> return
         }
 
-        checkJobCondition(finallyStage = finallyStage, jobContainer = jobContainer)
+        if (mutexGroup != null) {
+            val obj = Timeout.decTimeout(timeoutVar = mutexGroup.timeoutVar, contextMap = contextMap)
+            if (obj.change && obj.replaceByVar) {
+                throw ErrorCodeException(
+                    errorCode = ProcessMessageCode.ERROR_JOB_MUTEX_TIME_OUT_PARAM_VAR,
+                    params = arrayOf(
+                        container.name, // job名称
+                        mutexGroup.mutexGroupName!!, // 互斥组名称
+                        mutexGroup.timeoutVar!!, // 互斥组超时配置项的变量字符串
+                        obj.beforeChangeStr!!, // 变量替换后的值
+                        Timeout.MAX_MINUTES.toString() // 合理的最大值
+                    )
+                )
+            }
+            mutexGroup.timeout = obj.minutes
+        }
     }
 
-    private fun checkJobCondition(finallyStage: Boolean, jobContainer: Container) {
+    override fun checkJobCondition(container: Container, finallyStage: Boolean, contextMap: Map<String, String>) {
 
-        val jobControlOption = when (jobContainer) {
-            is VMBuildContainer -> jobContainer.jobControlOption
-            is NormalContainer -> jobContainer.jobControlOption
+        val jobControlOption = when (container) {
+            is VMBuildContainer -> container.jobControlOption
+            is NormalContainer -> container.jobControlOption
             else -> null
         }
 
@@ -399,35 +641,78 @@ open class DefaultModelCheckPlugin constructor(
             return
         }
 
+        if (jobControlOption.runCondition == JobRunCondition.CUSTOM_CONDITION_MATCH) {
+            val length = jobControlOption.customCondition?.length ?: 0
+            if (length > PIPELINE_CONDITION_EXPRESSION_LENGTH_MAX) throw ErrorCodeException(
+                errorCode = ProcessMessageCode.ERROR_PIPELINE_CONDITION_EXPRESSION_TOO_LONG,
+                params = arrayOf(container.name, PIPELINE_CONDITION_EXPRESSION_LENGTH_MAX.toString())
+            )
+        }
+
         // 非finallyStage下不允许有finallyStageJobRunConditionSet下的条件
         if (finallyStage) {
             if (!finallyStageJobRunConditionSet.contains(jobControlOption.runCondition)) {
                 throw ErrorCodeException(
                     errorCode = ProcessMessageCode.ERROR_FINALLY_STAGE_JOB_CONDITION,
-                    defaultMessage = "流水线: [{0}]下的Job运行条件配置错误: {1}",
-                    params = arrayOf(jobContainer.name, jobControlOption.runCondition.name)
+                    params = arrayOf(container.name, jobControlOption.runCondition.name)
                 )
             }
-            return
-        } else {
-            if (!normalStageJobRunConditionSet.contains(jobControlOption.runCondition)) {
-                throw ErrorCodeException(
-                    errorCode = ProcessMessageCode.ERROR_NORMAL_STAGE_JOB_CONDITION,
-                    defaultMessage = "流水线: [{0}]下的Job运行条件配置错误: {1}",
-                    params = arrayOf(jobContainer.name, jobControlOption.runCondition.name)
-                )
+        } else if (!normalStageJobRunConditionSet.contains(jobControlOption.runCondition)) {
+            throw ErrorCodeException(
+                errorCode = ProcessMessageCode.ERROR_NORMAL_STAGE_JOB_CONDITION,
+                params = arrayOf(container.name, jobControlOption.runCondition.name)
+            )
+        } else if (customVarJobRunConditionSet.contains(jobControlOption.runCondition)) {
+            if (jobControlOption.customVariables.isNullOrEmpty()) {
+                throw ErrorCodeException(errorCode = ProcessMessageCode.ERROR_NO_PARAM_IN_JOB_CONDITION)
             }
         }
 
-        if (jobControlOption.runCondition == JobRunCondition.CUSTOM_VARIABLE_MATCH_NOT_RUN ||
-            jobControlOption.runCondition == JobRunCondition.CUSTOM_VARIABLE_MATCH
-        ) {
-            if (jobControlOption.customVariables == null ||
-                jobControlOption.customVariables!!.isEmpty()
+        if (!jobControlOption.timeoutVar.isNullOrBlank()) {
+            val obj = Timeout.decTimeout(timeoutVar = jobControlOption.timeoutVar, contextMap = contextMap)
+            if (obj.change && obj.replaceByVar) {
+                throw ErrorCodeException(
+                    errorCode = ProcessMessageCode.ERROR_JOB_TIME_OUT_PARAM_VAR,
+                    params = arrayOf(
+                        container.name, // Job名称
+                        jobControlOption.timeoutVar!!, // 超时配置项的变量字符串
+                        obj.beforeChangeStr!!, // 变量替换后的值
+                        Timeout.MAX_MINUTES.toString() // 合理的最大值
+                    )
+                )
+            }
+            jobControlOption.timeout = obj.minutes
+        } else { // 历史0值兼容
+            jobControlOption.timeoutVar = jobControlOption.timeout.toString()
+            val obj = Timeout.decTimeout(timeoutVar = jobControlOption.timeoutVar, contextMap = contextMap)
+            if (obj.change) {
+                jobControlOption.timeoutVar = obj.minutes.toString()
+                jobControlOption.timeout = obj.minutes
+                logger.info(
+                    "BKSystemMonitor|[${contextMap[PROJECT_NAME]}]|[${contextMap[PIPELINE_ID]}]" +
+                            "|bad timeout: ${obj.beforeChangeStr}"
+                )
+            }
+        }
+    }
+
+    private fun checkJobControlNodeConcurrency(container: VMBuildContainer) {
+        val c = container.jobControlOption ?: return
+        if (c.allNodeConcurrency != null || c.singleNodeConcurrency != null) {
+            if (container.jobId.isNullOrBlank()) {
+                throw ErrorCodeException(
+                    errorCode = ProcessMessageCode.ERROR_PIPELINE_JOB_ID_FORMAT,
+                    params = arrayOf((container.id ?: ""), "128")
+                )
+            }
+            if ((c.allNodeConcurrency != null &&
+                        (c.allNodeConcurrency!! <= 0 || c.allNodeConcurrency!! > 1000)) ||
+                (c.singleNodeConcurrency != null &&
+                        (c.singleNodeConcurrency!! <= 0 || c.singleNodeConcurrency!! > 1000))
             ) {
                 throw ErrorCodeException(
-                    errorCode = ProcessMessageCode.ERROR_NO_PARAM_IN_JOB_CONDITION,
-                    defaultMessage = "请设置Job运行条件时的自定义变量"
+                    errorCode = ProcessMessageCode.ERROR_PIPELINE_JOB_CONTROL_NODECURR,
+                    params = arrayOf(container.id ?: "")
                 )
             }
         }
@@ -445,5 +730,10 @@ open class DefaultModelCheckPlugin constructor(
         JobRunCondition.CUSTOM_VARIABLE_MATCH,
         JobRunCondition.CUSTOM_VARIABLE_MATCH_NOT_RUN,
         JobRunCondition.STAGE_RUNNING
+    )
+
+    private val customVarJobRunConditionSet = setOf(
+        JobRunCondition.CUSTOM_VARIABLE_MATCH,
+        JobRunCondition.CUSTOM_VARIABLE_MATCH_NOT_RUN
     )
 }

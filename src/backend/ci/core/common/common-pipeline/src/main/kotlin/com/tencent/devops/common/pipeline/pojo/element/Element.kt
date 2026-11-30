@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -30,6 +30,7 @@ package com.tencent.devops.common.pipeline.pojo.element
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.tencent.devops.common.api.util.JsonUtil
+import com.tencent.devops.common.pipeline.NameAndValue
 import com.tencent.devops.common.pipeline.enums.BuildStatus
 import com.tencent.devops.common.pipeline.enums.StartType
 import com.tencent.devops.common.pipeline.pojo.element.agent.CodeGitElement
@@ -42,21 +43,28 @@ import com.tencent.devops.common.pipeline.pojo.element.agent.WindowsScriptElemen
 import com.tencent.devops.common.pipeline.pojo.element.market.MarketBuildAtomElement
 import com.tencent.devops.common.pipeline.pojo.element.market.MarketBuildLessAtomElement
 import com.tencent.devops.common.pipeline.pojo.element.market.MarketCheckImageElement
+import com.tencent.devops.common.pipeline.pojo.element.market.MarketEventAtomElement
 import com.tencent.devops.common.pipeline.pojo.element.matrix.MatrixStatusElement
 import com.tencent.devops.common.pipeline.pojo.element.quality.QualityGateInElement
 import com.tencent.devops.common.pipeline.pojo.element.quality.QualityGateOutElement
-import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeGitGenericWebHookTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeGitWebHookTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeGithubWebHookTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeGitlabWebHookTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeP4WebHookTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeSVNWebHookTriggerElement
+import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeScmGitWebHookTriggerElement
+import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeScmSvnWebHookTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeTGitWebHookTriggerElement
+import com.tencent.devops.common.pipeline.pojo.element.trigger.TapdWebHookTriggerElement
+import com.tencent.devops.common.pipeline.pojo.element.trigger.ArtifactTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.ManualTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.RemoteTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.TimerTriggerElement
-import com.tencent.devops.common.pipeline.utils.SkipElementUtils
-import io.swagger.annotations.ApiModelProperty
+import com.tencent.devops.common.pipeline.pojo.time.BuildRecordTimeCost
+import com.tencent.devops.common.pipeline.pojo.transfer.PreStep
+import com.tencent.devops.common.pipeline.utils.ElementUtils
+import io.swagger.v3.oas.annotations.media.Schema
+import org.json.JSONObject
 
 @JsonTypeInfo(
     use = JsonTypeInfo.Id.NAME,
@@ -87,44 +95,95 @@ import io.swagger.annotations.ApiModelProperty
     JsonSubTypes.Type(value = QualityGateInElement::class, name = QualityGateInElement.classType),
     JsonSubTypes.Type(value = QualityGateOutElement::class, name = QualityGateOutElement.classType),
     JsonSubTypes.Type(value = CodeTGitWebHookTriggerElement::class, name = CodeTGitWebHookTriggerElement.classType),
-    JsonSubTypes.Type(
-        value = CodeGitGenericWebHookTriggerElement::class,
-        name = CodeGitGenericWebHookTriggerElement.classType
-    ),
-    JsonSubTypes.Type(value = CodeP4WebHookTriggerElement::class, name = CodeP4WebHookTriggerElement.classType)
+    JsonSubTypes.Type(value = TapdWebHookTriggerElement::class, name = TapdWebHookTriggerElement.classType),
+    JsonSubTypes.Type(value = ArtifactTriggerElement::class, name = ArtifactTriggerElement.classType),
+    JsonSubTypes.Type(value = CodeP4WebHookTriggerElement::class, name = CodeP4WebHookTriggerElement.classType),
+    JsonSubTypes.Type(value = CodeScmGitWebHookTriggerElement::class, name = CodeScmGitWebHookTriggerElement.classType),
+    JsonSubTypes.Type(value = CodeScmSvnWebHookTriggerElement::class, name = CodeScmSvnWebHookTriggerElement.classType),
+    JsonSubTypes.Type(value = StepTemplateElement::class, name = StepTemplateElement.classType),
+    JsonSubTypes.Type(value = MarketEventAtomElement::class, name = MarketEventAtomElement.classType),
 )
 @Suppress("ALL")
+@Schema(title = "Element 基类")
 abstract class Element(
-    @ApiModelProperty("任务名称", required = false)
+    @get:Schema(title = "任务名称", required = false)
     open val name: String,
-    @ApiModelProperty("id", required = false)
+    @get:Schema(title = "id", required = false)
     open var id: String? = null,
-    @ApiModelProperty("状态", required = false)
+    @get:Schema(title = "状态(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）", required = false)
     open var status: String? = null,
-    @ApiModelProperty("执行次数", required = false)
+    @get:Schema(title = "执行次数(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）", required = false)
     open var executeCount: Int = 1,
-    @ApiModelProperty("是否重试", required = false)
+    @get:Schema(title = "是否重试(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）", required = false)
     open var canRetry: Boolean? = null,
-    @ApiModelProperty("是否跳过", required = false)
+    @get:Schema(title = "总重试次数(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）", required = false)
+    open var retryCount: Int? = null,
+    @get:Schema(title = "手动重试次数(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）", required = false)
+    open var retryCountManual: Int? = null,
+    @get:Schema(title = "自动重试次数(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）", required = false)
+    open var retryCountAuto: Int? = null,
+    @get:Schema(title = "是否跳过(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）", required = false)
     open var canSkip: Boolean? = null,
-    @ApiModelProperty("执行时间", required = false)
+    @get:Schema(title = "执行时间(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）", required = false)
+    @Deprecated("即将被timeCost代替")
     open var elapsed: Long? = null,
-    @ApiModelProperty("启动时间", required = false)
+    @get:Schema(title = "启动时间(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）", required = false)
+    @Deprecated("即将被timeCost代替")
     open var startEpoch: Long? = null,
-    @ApiModelProperty("插件版本", required = false)
+    @get:Schema(title = "插件原始版本(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）", required = false)
+    open var originVersion: String? = null,
+    @get:Schema(title = "插件版本", required = true)
     open var version: String = "1.*",
-    @ApiModelProperty("模板对比的时候是不是有变更", required = false)
+    @get:Schema(title = "模板对比的时候是不是有变更(temporary field)", required = false)
     open var templateModify: Boolean? = null, // 模板对比的时候是不是又变更
-    @ApiModelProperty("附加参数", required = false)
+    @get:Schema(title = "附加参数", required = false)
     open var additionalOptions: ElementAdditionalOptions? = null,
-    @ApiModelProperty("用户自定义ID，用于上下文键值设置", required = false)
+    @get:Schema(title = "用户自定义ID，用于上下文键值设置", required = false)
     open var stepId: String? = null, // 用于上下文键值设置
-    @ApiModelProperty("错误类型", required = false)
+    @get:Schema(title = "各项耗时", required = true)
+    open var timeCost: BuildRecordTimeCost? = null,
+    @get:Schema(title = "用户自定义环境变量（插件运行时写入环境）", required = false)
+    open var customEnv: List<NameAndValue>? = null,
+    @get:Schema(title = "错误类型(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）", required = false)
     open var errorType: String? = null,
-    @ApiModelProperty("错误代码", required = false)
+    @get:Schema(title = "错误代码(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）", required = false)
     open var errorCode: Int? = null,
-    @ApiModelProperty("错误信息", required = false)
-    open var errorMsg: String? = null
+    @get:Schema(title = "错误信息(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）", required = false)
+    open var errorMsg: String? = null,
+    @get:Schema(
+        title = "插件名称,构建结束后的快照名称(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）",
+        required = false
+    )
+    open var atomName: String? = null,
+    @get:Schema(title = "所属插件分类代码(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）", required = false)
+    open var classifyCode: String? = null,
+    @get:Schema(
+        title = "所属插件分类名称(仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）", required = false
+    )
+    open var classifyName: String? = null,
+    @get:Schema(title = "任务运行进度", required = false)
+    open var progressRate: Double? = null,
+    var asyncStatus: String? = null,
+    @get:Schema(
+        title = "子流水线构建信息（仅运行构建时有用的中间参数，不要在编排保存阶段设置值）",
+        required = false
+    )
+    open var subPipelineBuildInfo: SubPipelineBuildInfo? = null,
+    @get:Schema(
+        title = "插件上报的外部链接（仅运行构建时有用的中间参数，不要在编排保存阶段设置值）",
+        required = false
+    )
+    open var externalLink: String? = null,
+    @get:Schema(
+        title = "步骤开始时间（毫秒时间戳，仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）",
+        required = false
+    )
+    open var startTime: Long? = null,
+    @get:Schema(
+        title = "步骤结束时间（毫秒时间戳，仅在运行构建时有用的中间参数，不要在编排保存阶段设置值）",
+        required = false
+    )
+    open var endTime: Long? = null
 ) {
 
     open fun getAtomCode() = getClassType()
@@ -139,12 +198,19 @@ abstract class Element(
 
     open fun cleanUp() {}
 
-    open fun isElementEnable(): Boolean {
-        if (additionalOptions == null) {
-            return true
-        }
+    open fun transferYaml(defaultValue: JSONObject?): PreStep? = null
 
-        return additionalOptions!!.enable
+    open fun elementEnabled(): Boolean {
+        return additionalOptions?.enable ?: true
+    }
+
+    /**
+     * 兼容性初始化等处理
+     */
+    fun transformCompatibility() {
+        if (additionalOptions != null && additionalOptions!!.timeoutVar.isNullOrBlank()) {
+            additionalOptions!!.timeoutVar = additionalOptions!!.timeout.toString()
+        }
     }
 
     /**
@@ -153,11 +219,11 @@ abstract class Element(
     open fun findFirstTaskIdByStartType(startType: StartType): String = ""
 
     /**
-     * 除非是本身的[isElementEnable]设置为未启用插件会返回SKIP，或者是设置了失败手动跳过
+     * 除非是本身的[elementEnabled]设置为未启用插件会返回SKIP，或者是设置了失败手动跳过
      * [rerun]允许对状态进行重置为QUEUE
      */
     fun initStatus(rerun: Boolean = false): BuildStatus {
-        return if (!isElementEnable()) { // 插件未启用
+        return if (!elementEnabled()) { // 插件未启用
             BuildStatus.SKIP // 跳过
         } else if (rerun) { // 除以上指定跳过或不启用的以外，在final Stage 下的插件都需要重置状态
             BuildStatus.QUEUE
@@ -173,11 +239,20 @@ abstract class Element(
         val postFlag = elementPostInfo != null
         // post插件的父插件如果跳过执行，则其自身也需要跳过执行
         val elementId = if (postFlag) elementPostInfo?.parentElementId else id
-        if (variables[SkipElementUtils.getSkipElementVariableName(elementId)] == "true") { // 参数中指明要求跳过
+        if (variables[ElementUtils.getSkipElementVariableName(elementId)] == "true") { // 参数中指明要求跳过
             if (additionalOptions == null) {
                 additionalOptions = ElementAdditionalOptions(runCondition = RunCondition.PRE_TASK_SUCCESS)
             }
             additionalOptions!!.enable = false
         }
     }
+
+    open fun initTaskVar(): MutableMap<String, Any> = mutableMapOf<String, Any>().apply {
+        put(::name.name, name)
+        retryCount?.let { put(::retryCount.name, it) }
+        retryCountManual?.let { put(::retryCountManual.name, it) }
+        retryCountAuto?.let { put(::retryCountAuto.name, it) }
+    }
+
+    open fun transferSensitiveParam(params: List<String>) {}
 }

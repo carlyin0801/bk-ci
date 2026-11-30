@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -49,7 +49,14 @@ class CommandShellImpl : ICommand {
         charsetType: String?,
         taskId: String?
     ) {
-        val realCommand = parseTemplate(buildId, script, taskParam.plus(runtimeVariables), dir, taskId)
+        // 采集顺序由 worker CommandLineExecutor.redirectErrorStream 保证，见 CommandLineUtils
+        val realCommand = parseTemplate(
+            buildId = buildId,
+            command = script,
+            variables = taskParam.plus(runtimeVariables),
+            dir = dir,
+            taskId = taskId
+        )
         ShellUtil.execute(
             buildId = buildId,
             script = realCommand,
@@ -59,7 +66,8 @@ class CommandShellImpl : ICommand {
             continueNoneZero = continueNoneZero,
             errorMessage = errorMessage,
             jobId = jobId,
-            stepId = stepId
+            stepId = stepId,
+            taskId = taskId
         )
     }
 }

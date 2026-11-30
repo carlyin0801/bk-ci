@@ -4,7 +4,12 @@ spring:
     # 数据源配置（勿随便变更配置项的顺序）
     dataSourceConfigs:
       - index: 0
-        url: jdbc:mysql://__BK_CI_MYSQL_ADDR__/devops_ci_process?useSSL=false&autoReconnect=true&serverTimezone=GMT%2B8&useUnicode=true&characterEncoding=utf8&allowMultiQueries=true&sessionVariables=sql_mode=%27STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION%27
+        url: jdbc:mysql://__BK_CI_MYSQL_ADDR__/devops_ci_process?useSSL=false&autoReconnect=true&serverTimezone=GMT%2B8&useUnicode=true&characterEncoding=utf8&allowMultiQueries=true&sessionVariables=sql_mode=%27STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION%27
+        username: __BK_CI_MYSQL_USER__
+        password: __BK_CI_MYSQL_PASSWORD__
+    archiveDataSourceConfigs:
+      - index: 0
+        url: jdbc:mysql://__BK_CI_MYSQL_ADDR__/devops_ci_archive_process?useSSL=false&autoReconnect=true&serverTimezone=GMT%2B8&useUnicode=true&characterEncoding=utf8&allowMultiQueries=true&sessionVariables=sql_mode=%27STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION%27
         username: __BK_CI_MYSQL_USER__
         password: __BK_CI_MYSQL_PASSWORD__
 
@@ -27,12 +32,13 @@ template:
   maxSaveVersionNum: 300
   maxSaveVersionRecordNum: 2
   maxUpdateInstanceNum: 100
+  maxErrorReasonLength: 200
   
 
 build:
   atomMonitorData:
     report:
-      switch: false
+      switch: true
       maxMonitorDataSize: 1677216
  
 # 流水线相关配置 
@@ -75,17 +81,71 @@ pipeline:
   version:
     max_keep_num: 50
     spec_channels: "AM,CODECC,GCLOUD,GIT,GONGFENGSCAN,CODECC_EE"
-    spec_channel_max_keep_num: 2    
+    spec_channel_max_keep_num: 2
+
 scm:
   external:
     tGit:
       hookSecret: 
       enableHookSecret: false
+  svn:
+    enabled: true # enable auto pull svn repo commit webhook
+    interval: 60  # auto pull interval seconds
+
+# 外部系统集成配置
+external:
+  webhook:
+    tapd:
+      # 与 TAPD webhook 配置中一致的密钥；留空时不做合法性校验
+      secret: __BK_CI_TAPD_WEBHOOK_SECRET__
+      # TAPD 站点访问地址（scheme://host[:port]），用于组装工单详情页链接（ci.event_url）
+      webUrl: __BK_CI_TAPD_WEBHOOK_WEB_URL__
+    artifact:
+      # 制品库回调地址，注册 webhook 时下发给制品库
+      callbackUrl: __BK_CI_PUBLIC_URL__/ms/process/api/external/webhook/artifact
+      # 回调密钥，注册时下发、回调时校验；留空时拒绝所有回调，且无法保存带制品到达触发器的流水线
+      secret: __BK_CI_ARTIFACT_WEBHOOK_SECRET__
+      rate-limit:
+        # 同一制品仓库在窗口内最多处理的回调事件数，超出直接丢弃，<=0 表示不限制
+        window-seconds: 60
+        max-count: 100
 
 sharding:
   databaseShardingStrategy:
     algorithmClassName: "com.tencent.devops.process.sharding.BkProcessDatabaseShardingAlgorithm"
+    archiveAlgorithmClassName: "com.tencent.devops.process.sharding.BkProcessArchiveDatabaseShardingAlgorithm"
     shardingField: PROJECT_ID
+  tableShardingStrategy:
+    archiveAlgorithmClassName: "com.tencent.devops.process.sharding.BkProcessArchiveTableShardingAlgorithm"
+    shardingField: PROJECT_ID
+  archiveFlag: Y
 
 stream:
   scmType: __BK_CI_STREAM_SCM_TYPE__
+
+api:
+  project:
+    permission:
+      switch: true
+
+project:
+  callback:
+    black-ports: 21,22,23,25,69,135,137,138,139,161,162,389,465,514,587,636,873,1099,2181,2375,2376,3306,3389,4848,5432,5900,5901,6379,7001,7002,9200,9300,10050,10051,10250,10255,11211,27017,36000,50070,50075,56000
+    # 是否允许回调URL指向 RFC1918 站点本地地址（10.x / 172.16-31.x / 192.168.x）。
+    # - false（默认）：拒绝所有内网回调，适合公网 / SaaS 部署。
+    # - true：私有云 / IDC 部署可放开，让 callback 继续指向内网服务。
+    # 无论该开关如何设置，下列目标始终被拒绝（防御 SSRF / 元数据窃取，不可关闭）：
+    #   * 回环 127.0.0.1 / ::1 / localhost
+    #   * 链路本地 169.254.0.0/16（涵盖 AWS / GCP / 阿里云元数据服务）
+    #   * 元数据 host：metadata.google.internal、kubernetes.default、metadata.tencentyun.com 等
+    #   * 任意本地 0.0.0.0、组播
+    allow-internal-url: false
+    aes-key: __BK_CI_PROCESS_CALLBACK_AES_KEY__
+    used-aes-keys: __BK_CI_PROCESS_CALLBACK_USED_AES_KEYS__
+
+
+publicVarGroup:
+  urlTemplates:
+    base: "/console/pipeline"  # 基础路径
+    pipeline: "/history/pipeline/%s"   # 用于流水线
+    template: "/template/%s/%s/pipeline" # 用于模板

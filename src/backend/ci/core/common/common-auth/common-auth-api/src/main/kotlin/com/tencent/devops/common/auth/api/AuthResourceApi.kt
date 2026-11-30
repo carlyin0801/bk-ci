@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -95,6 +95,36 @@ interface AuthResourceApi {
      * @param resourceCode 资源Code唯一标识
      */
     fun deleteResource(
+        serviceCode: AuthServiceCode,
+        resourceType: AuthResourceType,
+        projectCode: String,
+        resourceCode: String
+    )
+
+    /**
+     * 取消创建资源
+     * @param serviceCode 服务模块
+     * @param resourceType 资源类型
+     * @param projectCode 项目英文id
+     * @param resourceCode 资源Code唯一标识
+     */
+    fun cancelCreateResource(
+        userId: String,
+        serviceCode: AuthServiceCode,
+        resourceType: AuthResourceType,
+        projectCode: String,
+        resourceCode: String
+    )
+
+    /**
+     * 取消更新资源
+     * @param serviceCode 服务模块
+     * @param resourceType 资源类型
+     * @param projectCode 项目英文id
+     * @param resourceCode 资源Code唯一标识
+     */
+    fun cancelUpdateResource(
+        userId: String,
         serviceCode: AuthServiceCode,
         resourceType: AuthResourceType,
         projectCode: String,

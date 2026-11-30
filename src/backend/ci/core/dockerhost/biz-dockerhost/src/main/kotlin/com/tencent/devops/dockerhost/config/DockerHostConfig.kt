@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -50,6 +50,9 @@ class DockerHostConfig {
 
     @Value("\${dockerCli.volumeWorkspace:/data/devops/workspace}")
     var volumeWorkspace: String? = null
+
+    @Value("\${dockerCli.volumeCommonEnv:/data/devops/common_env}")
+    var volumeCommonEnv: String? = null
 
     @Value("\${dockerCli.volumeProjectShare:/data/devops/share}")
     var volumeProjectShare: String? = null
@@ -101,6 +104,9 @@ class DockerHostConfig {
 
     @Value("\${dockerCli.hostPathWorkspace:#{null}}")
     var hostPathWorkspace: String? = null
+
+    @Value("\${dockerCli.hostPathCommonEnv:#{null}}")
+    var hostPathCommonEnv: String? = null
 
     @Value("\${dockerCli.hostPathProjectShare:#{null}}")
     var hostPathProjectShare: String? = null

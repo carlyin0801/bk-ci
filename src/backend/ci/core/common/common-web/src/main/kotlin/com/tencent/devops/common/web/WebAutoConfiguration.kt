@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,7 +28,15 @@
 package com.tencent.devops.common.web
 
 import com.tencent.devops.common.api.util.JsonUtil
+import com.tencent.devops.common.client.Client
+import com.tencent.devops.common.redis.RedisOperation
+import com.tencent.devops.common.service.BkTag
+import com.tencent.devops.common.service.config.CommonConfig
+import com.tencent.devops.common.web.interceptor.BkWriterInterceptor
 import com.tencent.devops.common.web.jasypt.DefaultEncryptor
+import com.tencent.devops.common.web.runner.BkServiceInstanceApplicationRunner
+import com.tencent.devops.common.web.task.AccessLogCleanupTask
+import io.micrometer.core.instrument.binder.jersey.server.JerseyTagsProvider
 import io.undertow.UndertowOptions
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -37,10 +45,10 @@ import org.springframework.boot.autoconfigure.AutoConfigureOrder
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication
 import org.springframework.boot.autoconfigure.jersey.JerseyAutoConfiguration
-import org.springframework.boot.autoconfigure.jmx.JmxAutoConfiguration
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.web.embedded.undertow.UndertowBuilderCustomizer
 import org.springframework.boot.web.embedded.undertow.UndertowServletWebServerFactory
+import org.springframework.cloud.client.discovery.composite.CompositeDiscoveryClient
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.DependsOn
@@ -48,7 +56,6 @@ import org.springframework.context.annotation.Primary
 import org.springframework.context.annotation.Profile
 import org.springframework.context.annotation.PropertySource
 import org.springframework.core.Ordered
-import org.springframework.core.env.Environment
 
 /**
  *
@@ -64,6 +71,9 @@ import org.springframework.core.env.Environment
 @DependsOn("globalProxyConfiguration")
 class WebAutoConfiguration {
 
+    @Value("\${server.undertow.accesslog.dir}")
+    private val undertowAccessLogDir: String = ""
+
     @Bean
     @Profile("prod")
     fun jerseyConfig() = JerseyConfig()
@@ -74,7 +84,13 @@ class WebAutoConfiguration {
 
     @Bean
     @Primary
-    fun objectMapper() = JsonUtil.getObjectMapper()
+    fun jerseyTagsProvider(): JerseyTagsProvider {
+        return BkJerseyTagProvider()
+    }
+
+    @Bean
+    @Primary
+    fun objectMapper() = JsonUtil.getObjectMapper(formatted = false)
 
     @Bean("jasyptStringEncryptor")
     @Primary
@@ -84,7 +100,21 @@ class WebAutoConfiguration {
     fun versionInfoResource() = VersionInfoResource()
 
     @Bean
-    fun jmxAutoConfiguration(environment: Environment) = JmxAutoConfiguration(environment)
+    fun bkWriterInterceptor(commonConfig: CommonConfig, client: Client) = BkWriterInterceptor(
+        commonConfig = commonConfig,
+        client = client
+    )
+
+    @Bean
+    fun bkServiceInstanceApplicationRunner(
+        compositeDiscoveryClient: CompositeDiscoveryClient,
+        bkTag: BkTag,
+        redisOperation: RedisOperation
+    ) = BkServiceInstanceApplicationRunner(
+        compositeDiscoveryClient = compositeDiscoveryClient,
+        bkTag = bkTag,
+        redisOperation = redisOperation
+    )
 
     @Bean
     @ConditionalOnProperty(
@@ -105,6 +135,9 @@ class WebAutoConfiguration {
         }
         return factory
     }
+
+    @Bean
+    fun accessLogCleanUpTask() = AccessLogCleanupTask(undertowAccessLogDir)
 
     private val logger = LoggerFactory.getLogger(WebAutoConfiguration::class.java)
 }

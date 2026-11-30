@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -38,11 +38,13 @@ data class PipelineBuildStage(
     val stageId: String,
     val seq: Int,
     var status: BuildStatus,
-    val startTime: LocalDateTime? = null,
-    val endTime: LocalDateTime? = null,
+    var startTime: LocalDateTime? = null,
+    var endTime: LocalDateTime? = null,
     val cost: Int = 0,
-    val executeCount: Int = 1,
+    var executeCount: Int = 1,
     val controlOption: PipelineBuildStageControlOption?,
     var checkIn: StagePauseCheck? = null,
-    var checkOut: StagePauseCheck? = null
+    var checkOut: StagePauseCheck? = null,
+    val stageIdForUser: String? = null,
+    var name: String? = ""
 )

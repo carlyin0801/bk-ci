@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -35,6 +35,7 @@ import com.tencent.devops.artifactory.constant.REALM_LOCAL
 import com.tencent.devops.artifactory.pojo.enums.FileTypeEnum
 import com.tencent.devops.common.api.exception.RemoteServiceException
 import com.tencent.devops.common.api.pojo.Result
+import com.tencent.devops.common.api.util.MessageUtil
 import com.tencent.devops.common.api.util.ShaUtils
 import com.tencent.devops.process.pojo.BuildVariables
 import com.tencent.devops.process.utils.PIPELINE_BUILD_NUM
@@ -42,7 +43,9 @@ import com.tencent.devops.process.utils.PIPELINE_START_USER_ID
 import com.tencent.devops.store.pojo.atom.AtomDevLanguageEnvVar
 import com.tencent.devops.store.pojo.atom.AtomEnv
 import com.tencent.devops.store.pojo.atom.AtomEnvRequest
-import com.tencent.devops.store.pojo.common.SensitiveConfResp
+import com.tencent.devops.store.pojo.common.StorePackageInfoReq
+import com.tencent.devops.store.pojo.common.env.StorePkgRunEnvInfo
+import com.tencent.devops.store.pojo.common.sensitive.SensitiveConfResp
 import com.tencent.devops.worker.common.api.AbstractBuildResourceApi
 import com.tencent.devops.worker.common.api.archive.ARCHIVE_PROPS_BUILD_ID
 import com.tencent.devops.worker.common.api.archive.ARCHIVE_PROPS_BUILD_NO
@@ -51,12 +54,21 @@ import com.tencent.devops.worker.common.api.archive.ARCHIVE_PROPS_PROJECT_ID
 import com.tencent.devops.worker.common.api.archive.ARCHIVE_PROPS_SOURCE
 import com.tencent.devops.worker.common.api.archive.ARCHIVE_PROPS_USER_ID
 import com.tencent.devops.worker.common.api.archive.ArtifactoryBuildResourceApi
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.ADD_PLUGIN_PLATFORM_INFO_FAILED
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.ARCHIVE_ATOM_FILE_FAIL
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.ARCHIVE_PLUGIN_FILE_FAILED
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.GET_PLUGIN_ENV_INFO_FAILED
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.GET_PLUGIN_LANGUAGE_ENV_INFO_FAILED
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.GET_PLUGIN_SENSITIVE_INFO_FAILED
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.UPDATE_PLUGIN_ENV_INFO_FAILED
+import com.tencent.devops.worker.common.env.AgentEnv
 import com.tencent.devops.worker.common.logger.LoggerService
-import okhttp3.MediaType
-import okhttp3.MultipartBody
-import okhttp3.RequestBody
 import java.io.File
 import java.net.URLEncoder
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 
 class AtomArchiveResourceApi : AbstractBuildResourceApi(), AtomArchiveSDKApi {
 
@@ -69,14 +81,30 @@ class AtomArchiveResourceApi : AbstractBuildResourceApi(), AtomArchiveSDKApi {
         projectCode: String,
         atomCode: String,
         atomVersion: String,
-        atomStatus: Byte?
+        atomStatus: Byte?,
+        osName: String?,
+        osArch: String?,
+        convertOsFlag: Boolean?,
+        channelCode: String?
     ): Result<AtomEnv> {
         var path = "/ms/store/api/build/market/atom/env/$projectCode/$atomCode/$atomVersion"
-        if (atomStatus != null) {
-            path = "$path?atomStatus=$atomStatus"
+        val queryParamSb = StringBuilder()
+        atomStatus?.let { queryParamSb.append("atomStatus=$atomStatus&") }
+        osName?.let { queryParamSb.append("osName=$osName&") }
+        osArch?.let { queryParamSb.append("osArch=$osArch&") }
+        convertOsFlag?.let { queryParamSb.append("convertOsFlag=$convertOsFlag&") }
+        channelCode?.let { queryParamSb.append("channelCode=$channelCode&") }
+        if (queryParamSb.isNotBlank()) {
+            path = "$path?${queryParamSb.removeSuffix("&")}"
         }
         val request = buildGet(path)
-        val responseContent = request(request, "获取插件执行环境信息失败")
+        val responseContent = request(
+            request,
+            MessageUtil.getMessageByLocale(
+                GET_PLUGIN_ENV_INFO_FAILED,
+                AgentEnv.getLocaleLanguage()
+            )
+        )
         return objectMapper.readValue(responseContent)
     }
 
@@ -91,11 +119,17 @@ class AtomArchiveResourceApi : AbstractBuildResourceApi(), AtomArchiveSDKApi {
     ): Result<Boolean> {
         val path = "/ms/store/api/build/market/atom/env/$projectCode/$atomCode/$atomVersion"
         val body = RequestBody.create(
-            MediaType.parse("application/json; charset=utf-8"),
+            "application/json; charset=utf-8".toMediaTypeOrNull(),
             objectMapper.writeValueAsString(atomEnvRequest)
         )
         val request = buildPut(path, body)
-        val responseContent = request(request, "更新插件执行环境信息失败")
+            val responseContent = request(
+                request,
+                MessageUtil.getMessageByLocale(
+                    UPDATE_PLUGIN_ENV_INFO_FAILED,
+                    AgentEnv.getLocaleLanguage()
+                )
+            )
         return objectMapper.readValue(responseContent)
     }
 
@@ -105,7 +139,13 @@ class AtomArchiveResourceApi : AbstractBuildResourceApi(), AtomArchiveSDKApi {
     override fun getAtomSensitiveConf(atomCode: String): Result<List<SensitiveConfResp>?> {
         val path = "/ms/store/api/build/store/sensitiveConf/types/ATOM/codes/$atomCode"
         val request = buildGet(path)
-        val responseContent = request(request, "获取插件敏感信息失败")
+        val responseContent = request(
+            request,
+            MessageUtil.getMessageByLocale(
+                GET_PLUGIN_SENSITIVE_INFO_FAILED,
+                AgentEnv.getLocaleLanguage()
+            )
+        )
         return objectMapper.readValue(responseContent)
     }
 
@@ -123,7 +163,7 @@ class AtomArchiveResourceApi : AbstractBuildResourceApi(), AtomArchiveSDKApi {
             destPath = destPath,
             buildVariables = buildVariables
         )
-        return file.inputStream().use { ShaUtils.sha1InputStream(it) }
+        return file.inputStream().use { ShaUtils.sha256InputStream(it) }
     }
 
     override fun uploadAtomPkgFile(
@@ -139,7 +179,12 @@ class AtomArchiveResourceApi : AbstractBuildResourceApi(), AtomArchiveSDKApi {
             destPath.trim().removePrefix("/") + "/" + file.name
         }
 
-        LoggerService.addNormalLine("归档插件文件 >>> ${file.name}")
+        LoggerService.addNormalLine("${
+            MessageUtil.getMessageByLocale(
+                ARCHIVE_PLUGIN_FILE_FAILED,
+                AgentEnv.getLocaleLanguage()
+            )
+        }>>> ${file.name}")
 
         val url = StringBuilder("/ms/artifactory/build/atom/result/$path")
         with(buildVariables) {
@@ -151,8 +196,11 @@ class AtomArchiveResourceApi : AbstractBuildResourceApi(), AtomArchiveSDKApi {
             url.append(";$ARCHIVE_PROPS_SOURCE=pipeline")
         }
 
-        val request = buildPut(url.toString(), RequestBody.create(MediaType.parse("application/octet-stream"), file))
-        val responseContent = request(request, "归档插件文件失败")
+        val request = buildPut(url.toString(), RequestBody.create("application/octet-stream".toMediaTypeOrNull(), file))
+        val responseContent = request(
+            request,
+            MessageUtil.getMessageByLocale(ARCHIVE_ATOM_FILE_FAIL, language = AgentEnv.getLocaleLanguage())
+        )
         try {
             val obj = JsonParser().parse(responseContent).asJsonObject
             if (obj.has("code") && obj["code"].asString != "200") throw RemoteServiceException("${obj["code"]}")
@@ -199,21 +247,31 @@ class AtomArchiveResourceApi : AbstractBuildResourceApi(), AtomArchiveSDKApi {
     override fun downloadAtom(
         projectId: String,
         atomFilePath: String,
-        atomCreateTime: Long,
         file: File,
-        isVmBuildEnv: Boolean
+        authFlag: Boolean,
+        queryCacheFlag: Boolean,
+        containerType: String?
     ) {
         val filePath = when (realm) {
             REALM_LOCAL -> "$BK_CI_ATOM_DIR/$atomFilePath"
             REALM_BK_REPO -> "/bk-store/plugin/$atomFilePath"
             else -> throw IllegalArgumentException("unknown artifactory realm")
         }
+        if (realm == REALM_BK_REPO) {
+            try {
+                val path = "/generic$filePath"
+                val request = buildGet(path, useFileDevnetGateway = true)
+                return download(request, file)
+            } catch (e: Exception) {
+                logger.info("download with fileGateway error: ${e.message}")
+            }
+        }
         val path = "/ms/artifactory/api/build/artifactories/file/download?filePath=${
             URLEncoder.encode(
                 filePath,
                 "UTF-8"
             )
-        }"
+        }&authFlag=$authFlag&queryCacheFlag=$queryCacheFlag"
         val request = buildGet(path)
         download(request, file)
     }
@@ -229,7 +287,13 @@ class AtomArchiveResourceApi : AbstractBuildResourceApi(), AtomArchiveSDKApi {
         val path = "/store/api/build/market/atom/dev/language/env/var/languages/$language/" +
             "types/$buildHostType/oss/$buildHostOs"
         val request = buildGet(path)
-        val responseContent = request(request, "获取插件开发语言相关的环境变量信息失败")
+        val responseContent = request(
+            request,
+            MessageUtil.getMessageByLocale(
+                GET_PLUGIN_LANGUAGE_ENV_INFO_FAILED,
+                AgentEnv.getLocaleLanguage()
+            )
+        )
         return objectMapper.readValue(responseContent)
     }
 
@@ -239,11 +303,68 @@ class AtomArchiveResourceApi : AbstractBuildResourceApi(), AtomArchiveSDKApi {
     ): Result<Boolean> {
         val path = "/ms/store/api/build/store/docking/platforms/types/ATOM/codes/$atomCode/add"
         val body = RequestBody.create(
-            MediaType.parse("application/json; charset=utf-8"),
+            "application/json; charset=utf-8".toMediaTypeOrNull(),
             objectMapper.writeValueAsString(platformCodes)
         )
         val request = buildPost(path, body)
-        val responseContent = request(request, "添加插件对接平台信息失败")
+        val responseContent = request(
+            request,
+            MessageUtil.getMessageByLocale(
+                ADD_PLUGIN_PLATFORM_INFO_FAILED,
+                AgentEnv.getLocaleLanguage()
+            )
+        )
+        return objectMapper.readValue(responseContent)
+    }
+
+    override fun getStorePkgRunEnvInfo(
+        language: String,
+        osName: String,
+        osArch: String,
+        runtimeVersion: String
+    ): Result<StorePkgRunEnvInfo?> {
+        val path = "/ms/store/api/build/store/pkg/envs/types/ATOM/languages/$language/versions/$runtimeVersion/get?" +
+            "osName=$osName&osArch=$osArch"
+        val request = buildGet(path)
+        val responseContent = request(request, "get pkgRunEnvInfo fail")
+        return objectMapper.readValue(responseContent)
+    }
+
+    /**
+     * 检查插件是否在指定类型的白名单中
+     * HTTP 异常时返回 Result(false) fail-close 不放行
+     */
+    override fun isAtomInWhitelist(
+        atomCode: String,
+        whitelistType: String
+    ): Result<Boolean> {
+        return try {
+            val path = "/ms/store/api/build/market/atom/env/whitelist/types/$whitelistType/codes/$atomCode/check"
+            val request = buildGet(path)
+            val responseContent = request(request, "atom whitelist check fail")
+            objectMapper.readValue(responseContent)
+        } catch (e: Throwable) {
+            logger.warn("isAtomInWhitelist fail|atomCode=$atomCode|type=$whitelistType", e)
+            Result(false)
+        }
+    }
+
+    override fun updateAtomVersionPkgSize(
+        atomId: String,
+        storePackageInfoReqs: List<StorePackageInfoReq>
+    ): Result<Boolean> {
+        if (storePackageInfoReqs.isEmpty()) {
+            logger.info("updateAtomVersionPkgSize|storePackageInfoReqs is empty, skip")
+            return Result(true)
+        }
+        val path = "/ms/store/api/build/store/storeIds/$atomId/version/info/update"
+        val jsonBody = objectMapper.writeValueAsString(storePackageInfoReqs)
+        val body = jsonBody.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
+        val request = buildPut(path, body)
+        val responseContent = request(
+            request,
+            "updateAtomVersionPkgSize fail"
+        )
         return objectMapper.readValue(responseContent)
     }
 }

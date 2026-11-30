@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,17 +28,24 @@
 package com.tencent.devops.common.pipeline.pojo
 
 import com.tencent.devops.common.pipeline.enums.BuildFormPropertyType
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import io.swagger.v3.oas.annotations.media.Schema
 
-@ApiModel("构建模型-构建参数")
+@Schema(title = "构建模型-构建参数")
 data class BuildParameters(
-    @ApiModelProperty("元素值ID-标识符", required = true)
+    @get:Schema(title = "元素值ID-标识符", required = true)
     var key: String,
-    @ApiModelProperty("元素值名称-显示用", required = true)
+    @get:Schema(title = "元素值名称-显示用", required = true)
     var value: Any,
-    @ApiModelProperty("元素值类型", required = false)
+    @get:Schema(title = "元素值类型", required = false)
     val valueType: BuildFormPropertyType? = null,
-    @ApiModelProperty("是否只读", required = false)
-    val readOnly: Boolean? = false
+    @get:Schema(title = "是否只读", required = false)
+    val readOnly: Boolean? = false,
+    @get:Schema(title = "描述", required = false)
+    var desc: String? = null,
+    @get:Schema(title = "默认值", required = false)
+    var defaultValue: Any? = null,
+    @get:Schema(title = "目录随机字符串（仅供CUSTOM_FILE类型）", required = false)
+    var latestRandomStringInPath: String? = null,
+    @get:Schema(title = "是否敏感字段", required = false)
+    var sensitive: Boolean? = null
 )

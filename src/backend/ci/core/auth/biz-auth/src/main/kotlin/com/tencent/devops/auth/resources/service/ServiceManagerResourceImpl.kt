@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,14 +28,14 @@
 package com.tencent.devops.auth.resources.service
 
 import com.tencent.devops.auth.api.service.ServiceManagerResource
-import com.tencent.devops.auth.service.LocalManagerService
+import com.tencent.devops.auth.service.SuperManagerService
 import com.tencent.devops.common.api.pojo.Result
 import com.tencent.devops.common.web.RestResource
 import org.springframework.beans.factory.annotation.Autowired
 
 @RestResource
 class ServiceManagerResourceImpl @Autowired constructor(
-    val localManagerService: LocalManagerService
+    val superManagerService: SuperManagerService
 ) : ServiceManagerResource {
     override fun validateManagerPermission(
         userId: String,
@@ -44,7 +44,7 @@ class ServiceManagerResourceImpl @Autowired constructor(
         action: String,
         resourceCode: String
     ): Result<Boolean> {
-        return Result(localManagerService.projectManagerCheck(
+        return Result(superManagerService.projectManagerCheck(
             userId = userId,
             projectCode = projectCode,
             action = action,

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -31,9 +31,13 @@ import com.tencent.devops.common.api.exception.ErrorCodeException
 import com.tencent.devops.common.api.exception.OperationException
 import com.tencent.devops.common.pipeline.enums.BuildFormPropertyType
 import com.tencent.devops.common.pipeline.pojo.BuildFormProperty
+import com.tencent.devops.common.service.config.CommonConfig
+import com.tencent.devops.common.service.utils.SpringContextUtil
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
+import org.springframework.boot.test.context.SpringBootTest
 
+@SpringBootTest(classes = [SpringContextUtil::class, CommonConfig::class])
 class PipelineUtilsTest {
 
     @Test
@@ -71,6 +75,79 @@ class PipelineUtilsTest {
     }
 
     @Test
+    fun checkPipelineParamsChineseNameWhenSupport() {
+        val params = mutableListOf<BuildFormProperty>()
+        params.add(make(id = "中文变量"))
+        params.add(make(id = "abc-123"))
+        val result = PipelineUtils.checkPipelineParams(params, supportChineseVarName = true)
+        Assertions.assertEquals(2, result.size)
+        Assertions.assertNotNull(result["中文变量"])
+        Assertions.assertNotNull(result["abc-123"])
+    }
+
+    @Test
+    fun checkPipelineParamsChineseNameWhenSupportIsNull() {
+        val params = mutableListOf<BuildFormProperty>()
+        params.add(make(id = "中文变量"))
+        val result = PipelineUtils.checkPipelineParams(params, supportChineseVarName = null)
+        Assertions.assertNotNull(result["中文变量"])
+    }
+
+    @Test
+    fun checkPipelineParamsChineseNameWhenNotSupport() {
+        val params = mutableListOf<BuildFormProperty>()
+        params.add(make(id = "中文变量"))
+        Assertions.assertThrows(OperationException::class.java) {
+            PipelineUtils.checkPipelineParams(params, supportChineseVarName = false)
+        }
+    }
+
+    @Test
+    fun checkPipelineParamsConstantNormalizeFlags() {
+        val params = mutableListOf<BuildFormProperty>()
+        params.add(make(id = "myConst", constant = true, required = true, defaultValue = "value"))
+        val result = PipelineUtils.checkPipelineParams(params)
+        val ret = result["myConst"]!!
+        Assertions.assertFalse(ret.required)
+        Assertions.assertEquals(true, ret.readOnly)
+        Assertions.assertEquals(null, ret.asInstanceInput)
+    }
+
+    @Test
+    fun checkPipelineParamsConstantBlankValue() {
+        val params = mutableListOf<BuildFormProperty>()
+        params.add(make(id = "myConst", constant = true, defaultValue = ""))
+        Assertions.assertThrows(OperationException::class.java) { PipelineUtils.checkPipelineParams(params) }
+    }
+
+    @Test
+    fun checkPipelineParamsConstantWhitespaceValue() {
+        val params = mutableListOf<BuildFormProperty>()
+        params.add(make(id = "myConst", constant = true, defaultValue = "   "))
+        Assertions.assertThrows(OperationException::class.java) { PipelineUtils.checkPipelineParams(params) }
+    }
+
+    @Test
+    fun checkPipelineParamsNonRequiredAsInstanceInput() {
+        val params = mutableListOf<BuildFormProperty>()
+        params.add(make(id = "myVar", required = false))
+        val result = PipelineUtils.checkPipelineParams(params)
+        Assertions.assertEquals(null, result["myVar"]!!.asInstanceInput)
+    }
+
+    @Test
+    fun checkPipelineParamsReturnMapKeyedById() {
+        val params = mutableListOf(
+            make(id = "param1"),
+            make(id = "param2")
+        )
+        val result = PipelineUtils.checkPipelineParams(params)
+        Assertions.assertEquals(2, result.size)
+        Assertions.assertEquals("param1", result["param1"]!!.id)
+        Assertions.assertEquals("param2", result["param2"]!!.id)
+    }
+
+    @Test
     fun checkPipelineDescLength() {
         var desc: String? = null
         PipelineUtils.checkPipelineDescLength(desc, 100)
@@ -85,12 +162,18 @@ class PipelineUtilsTest {
         Assertions.assertThrows(ErrorCodeException::class.java) { PipelineUtils.checkPipelineDescLength(desc, 100) }
     }
 
-    private fun make(id: String): BuildFormProperty {
+    private fun make(
+        id: String,
+        required: Boolean = true,
+        constant: Boolean? = false,
+        defaultValue: Any = "123"
+    ): BuildFormProperty {
         return BuildFormProperty(
             id = id,
-            required = true,
+            required = required,
+            constant = constant,
             type = BuildFormPropertyType.STRING,
-            defaultValue = "123",
+            defaultValue = defaultValue,
             options = null,
             desc = "hello",
             repoHashId = null,

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -98,4 +98,19 @@ class BuildLessConfig {
 
     @Value("\${containerPool.baseImage:blueking/bk-ci}")
     var containerPoolBaseImage: String = "blueking/bk-ci" // 容器池默认镜像
+
+    @Value("\${gatewayHeaderTag:#{null}}")
+    var gatewayHeaderTag: String? = null
+
+    /**
+     * 蓝盾网关配置
+     */
+    @Value("\${devopsGateway.idc:#{null}}")
+    var idcGateway: String? = null
+
+    /**
+     * bkrepo网关配置
+     */
+    @Value("\${devopsGateway.fileIdcGateway:#{null}}")
+    var fileIdcGateway: String? = null
 }

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -32,10 +32,17 @@ import com.tencent.devops.common.pipeline.enums.BuildStatus
 import com.tencent.devops.common.pipeline.enums.JobRunCondition
 import com.tencent.devops.common.pipeline.enums.StageRunCondition
 import com.tencent.devops.common.pipeline.pojo.element.RunCondition
+import com.tencent.devops.common.redis.RedisOperation
+import com.tencent.devops.common.service.config.CommonConfig
+import com.tencent.devops.common.service.utils.SpringContextUtil
 import com.tencent.devops.process.TestBase
 import com.tencent.devops.process.utils.TASK_FAIL_RETRY_MAX_COUNT
 import com.tencent.devops.process.utils.TASK_FAIL_RETRY_MIN_COUNT
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkObject
 import org.junit.jupiter.api.Assertions
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 /**
@@ -43,6 +50,25 @@ import org.junit.jupiter.api.Test
  */
 @Suppress("ALL")
 class ControlUtilsTest : TestBase() {
+
+    @BeforeEach
+    fun setup() {
+        val commonConfig: CommonConfig = mockk()
+        val redisOperation: RedisOperation = mockk()
+        every {
+            commonConfig.devopsDefaultLocaleLanguage
+        } returns "zh_CN"
+        every {
+            redisOperation.get(any())
+        } returns "zh_CN"
+        mockkObject(SpringContextUtil)
+        every {
+            SpringContextUtil.getBean(CommonConfig::class.java)
+        } returns commonConfig
+        every {
+            SpringContextUtil.getBean(RedisOperation::class.java)
+        } returns redisOperation
+    }
 
     @Test
     fun isEnable() {
@@ -127,6 +153,33 @@ class ControlUtilsTest : TestBase() {
                 variables = variables,
                 buildId = buildId,
                 runCondition = JobRunCondition.CUSTOM_CONDITION_MATCH,
+                customCondition = "key3=='un'"
+            )
+        )
+        Assertions.assertFalse(
+            ControlUtils.checkJobSkipCondition(
+                conditions = conditions,
+                variables = variables,
+                buildId = buildId,
+                runCondition = JobRunCondition.CUSTOM_CONDITION_MATCH,
+                customCondition = "key3==key3"
+            )
+        )
+        Assertions.assertFalse(
+            ControlUtils.checkJobSkipCondition(
+                conditions = conditions,
+                variables = variables,
+                buildId = buildId,
+                runCondition = JobRunCondition.CUSTOM_CONDITION_MATCH,
+                customCondition = "true==true"
+            )
+        )
+        Assertions.assertTrue(
+            ControlUtils.checkJobSkipCondition(
+                conditions = conditions,
+                variables = variables,
+                buildId = buildId,
+                runCondition = JobRunCondition.CUSTOM_CONDITION_MATCH,
                 customCondition = "a==a"
             )
         )
@@ -134,7 +187,7 @@ class ControlUtilsTest : TestBase() {
 
     @Test
     fun pauseBeforeExec() {
-        var pauseFlag: String? = null
+        var pauseFlag = false
         Assertions.assertFalse(ControlUtils.pauseBeforeExec(null, pauseFlag))
         Assertions.assertTrue(
             ControlUtils.pauseBeforeExec(
@@ -143,7 +196,7 @@ class ControlUtilsTest : TestBase() {
                 alreadyPauseFlag = pauseFlag
             )
         )
-        pauseFlag = ""
+        pauseFlag = false
         Assertions.assertTrue(
             ControlUtils.pauseBeforeExec(
                 additionalOptions = elementAdditionalOptions(runCondition = RunCondition.PRE_TASK_FAILED_ONLY)
@@ -151,7 +204,7 @@ class ControlUtilsTest : TestBase() {
                 alreadyPauseFlag = pauseFlag
             )
         )
-        pauseFlag = "true"
+        pauseFlag = true
         Assertions.assertFalse(
             ControlUtils.pauseBeforeExec(
                 additionalOptions = elementAdditionalOptions(runCondition = RunCondition.PRE_TASK_FAILED_ONLY)
@@ -628,6 +681,52 @@ class ControlUtilsTest : TestBase() {
                 containerFinalStatus = BuildStatus.SUCCEED,
                 variables = variables,
                 hasFailedTaskInSuccessContainer = false
+            )
+        )
+
+        // 取消不是失败。即使前面有失败继续，也不再领取「失败才运行」的插件
+        Assertions.assertTrue(
+            ControlUtils.checkTaskSkip(
+                buildId = buildId,
+                additionalOptions = elementAdditionalOptions(
+                    enable = true, runCondition = RunCondition.PRE_TASK_FAILED_ONLY
+                ),
+                containerFinalStatus = BuildStatus.CANCELED,
+                variables = variables,
+                hasFailedTaskInSuccessContainer = true
+            )
+        )
+        Assertions.assertTrue(
+            ControlUtils.checkTaskSkip(
+                buildId = buildId,
+                additionalOptions = elementAdditionalOptions(
+                    enable = true, runCondition = RunCondition.PRE_TASK_FAILED_ONLY_EXCEPT_SKIP
+                ),
+                containerFinalStatus = BuildStatus.CANCELED,
+                variables = variables,
+                hasFailedTaskInSuccessContainer = false
+            )
+        )
+        Assertions.assertFalse(
+            ControlUtils.checkTaskSkip(
+                buildId = buildId,
+                additionalOptions = elementAdditionalOptions(
+                    enable = true, runCondition = RunCondition.PRE_TASK_FAILED_ONLY_EXCEPT_SKIP
+                ),
+                containerFinalStatus = BuildStatus.FAILED,
+                variables = variables,
+                hasFailedTaskInSuccessContainer = false
+            )
+        )
+        Assertions.assertFalse(
+            ControlUtils.checkTaskSkip(
+                buildId = buildId,
+                additionalOptions = elementAdditionalOptions(
+                    enable = true, runCondition = RunCondition.PRE_TASK_FAILED_EVEN_CANCEL
+                ),
+                containerFinalStatus = BuildStatus.CANCELED,
+                variables = variables,
+                hasFailedTaskInSuccessContainer = true
             )
         )
     }

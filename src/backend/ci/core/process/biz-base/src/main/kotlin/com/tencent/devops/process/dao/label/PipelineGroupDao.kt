@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,11 +29,11 @@ package com.tencent.devops.process.dao.label
 
 import com.tencent.devops.model.process.tables.TPipelineGroup
 import com.tencent.devops.model.process.tables.records.TPipelineGroupRecord
+import java.time.LocalDateTime
 import org.jooq.DSLContext
 import org.jooq.Result
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Repository
-import java.time.LocalDateTime
 
 /**
  * 用户分组管理
@@ -129,11 +129,16 @@ class PipelineGroupDao {
         }
     }
 
-    fun get(dslContext: DSLContext, id: Long): TPipelineGroupRecord? {
+    fun countByName(
+        dslContext: DSLContext,
+        projectId: String,
+        name: String
+    ): Long {
         with(TPipelineGroup.T_PIPELINE_GROUP) {
-            return dslContext.selectFrom(this)
-                .where(ID.eq(id))
-                .fetchOne()
+            return dslContext.selectCount().from(this)
+                .where(PROJECT_ID.eq(projectId))
+                .and(NAME.eq(name))
+                .fetchOne(0, Long::class.java)!!
         }
     }
 
@@ -155,6 +160,19 @@ class PipelineGroupDao {
             return dslContext.selectFrom(this)
                 .where(ID.eq(groupId).and(PROJECT_ID.eq(projectId)))
                 .fetchOne()
+        }
+    }
+
+    fun getByName(
+        dslContext: DSLContext,
+        projectId: String,
+        name: String
+    ): TPipelineGroupRecord? {
+        with(TPipelineGroup.T_PIPELINE_GROUP) {
+            return dslContext.selectFrom(this)
+                .where(PROJECT_ID.eq(projectId))
+                .and(NAME.eq(name))
+                .fetchAny()
         }
     }
 

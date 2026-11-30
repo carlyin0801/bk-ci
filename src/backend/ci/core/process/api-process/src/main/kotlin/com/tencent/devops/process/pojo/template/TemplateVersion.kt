@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,21 +27,29 @@
 
 package com.tencent.devops.process.pojo.template
 
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import com.tencent.devops.common.pipeline.enums.VersionStatus
+import io.swagger.v3.oas.annotations.media.Schema
 
 /**
  * deng
  * 2019-01-09
  */
-@ApiModel("模板版本信息")
+@Schema(title = "模板版本信息")
 data class TemplateVersion(
-    @ApiModelProperty("版本号", required = false)
+    @get:Schema(title = "版本号", required = false)
     val version: Long,
-    @ApiModelProperty("版本名称", required = false)
+    @get:Schema(title = "版本名称", required = false)
     val versionName: String,
-    @ApiModelProperty("更新时间", required = false)
+    @get:Schema(title = "更新时间", required = false)
     val updateTime: Long,
-    @ApiModelProperty("构建者", required = false)
-    val creator: String
+    @get:Schema(title = "创建时间", required = false)
+    val createTime: Long,
+    @get:Schema(title = "创建人", required = false)
+    val creator: String,
+    @get:Schema(title = "描述", required = false)
+    val desc: String? = null,
+    @get:Schema(title = "版本名称是否重复", required = false)
+    val nameDuplicated: Boolean = false,
+    @get:Schema(title = "版本状态，正式版本为RELEASED，分支版本为BRANCH", required = false)
+    val status: VersionStatus? = null
 )

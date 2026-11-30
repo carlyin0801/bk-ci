@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,12 +27,14 @@
 
 package com.tencent.devops.common.webhook.service.code.matcher
 
-import com.nhaarman.mockito_kotlin.mock
 import com.tencent.devops.common.api.enums.RepositoryConfig
 import com.tencent.devops.common.api.enums.RepositoryType
 import com.tencent.devops.common.api.util.JsonUtil
+import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeGitWebHookTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.enums.CodeEventType
 import com.tencent.devops.common.pipeline.pojo.element.trigger.enums.CodeType
+import com.tencent.devops.common.test.BkCiAbstractTest
+import com.tencent.devops.common.webhook.enums.code.tgit.TGitPushOperationKind
 import com.tencent.devops.common.webhook.pojo.code.WebHookParams
 import com.tencent.devops.common.webhook.pojo.code.git.GitIssueEvent
 import com.tencent.devops.common.webhook.pojo.code.git.GitMergeRequestEvent
@@ -40,6 +42,7 @@ import com.tencent.devops.common.webhook.pojo.code.git.GitNoteEvent
 import com.tencent.devops.common.webhook.pojo.code.git.GitPushEvent
 import com.tencent.devops.common.webhook.pojo.code.git.GitReviewEvent
 import com.tencent.devops.common.webhook.pojo.code.git.GitTagPushEvent
+import com.tencent.devops.common.webhook.service.code.EventCacheService
 import com.tencent.devops.common.webhook.service.code.GitScmService
 import com.tencent.devops.common.webhook.service.code.handler.tgit.TGitIssueTriggerHandler
 import com.tencent.devops.common.webhook.service.code.handler.tgit.TGitMrTriggerHandler
@@ -50,13 +53,15 @@ import com.tencent.devops.common.webhook.service.code.handler.tgit.TGitTagPushTr
 import com.tencent.devops.common.webhook.service.code.loader.CodeWebhookHandlerRegistrar
 import com.tencent.devops.repository.pojo.CodeGitRepository
 import com.tencent.devops.repository.pojo.enums.RepoAuthType
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.jupiter.api.Assertions
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.core.io.ClassPathResource
 import java.nio.charset.Charset
-import org.junit.jupiter.api.BeforeEach
 
-class GitWebHookMatcherTest {
+class GitWebHookMatcherTest : BkCiAbstractTest() {
 
     private val repository = CodeGitRepository(
         aliasName = "mingshewhe/webhook_test3",
@@ -66,7 +71,8 @@ class GitWebHookMatcherTest {
         userName = "mingshewhe",
         authType = RepoAuthType.HTTP,
         projectId = "mht",
-        repoHashId = "eraf"
+        repoHashId = "eraf",
+        gitProjectId = 0L
     )
 
     private val repositoryDyy = CodeGitRepository(
@@ -77,18 +83,28 @@ class GitWebHookMatcherTest {
         userName = "yongyiduan",
         authType = RepoAuthType.HTTP,
         projectId = "mht",
-        repoHashId = "eraf"
+        repoHashId = "eraf",
+        gitProjectId = 0L
     )
 
     @BeforeEach
     fun setUp() {
-        val gitScmService: GitScmService = mock()
-        CodeWebhookHandlerRegistrar.register(TGitPushTriggerHandler(gitScmService))
-        CodeWebhookHandlerRegistrar.register(TGitTagPushTriggerHandler())
-        CodeWebhookHandlerRegistrar.register(TGitMrTriggerHandler(gitScmService))
-        CodeWebhookHandlerRegistrar.register(TGitReviewTriggerHandler(gitScmService))
-        CodeWebhookHandlerRegistrar.register(TGitIssueTriggerHandler(gitScmService))
-        CodeWebhookHandlerRegistrar.register(TGitNoteTriggerHandler(gitScmService))
+        val gitScmService: GitScmService = mockk()
+        val eventCacheService: EventCacheService = mockk()
+        every { gitScmService.getCredential(any(), null) } returns null
+        CodeWebhookHandlerRegistrar.register(TGitPushTriggerHandler(eventCacheService, gitScmService))
+        CodeWebhookHandlerRegistrar.register(TGitTagPushTriggerHandler(eventCacheService))
+        CodeWebhookHandlerRegistrar.register(
+            TGitMrTriggerHandler(
+                gitScmService = gitScmService,
+                eventCacheService = eventCacheService
+            )
+        )
+        CodeWebhookHandlerRegistrar.register(
+            TGitReviewTriggerHandler(eventCacheService = eventCacheService)
+        )
+        CodeWebhookHandlerRegistrar.register(TGitIssueTriggerHandler(eventCacheService))
+        CodeWebhookHandlerRegistrar.register(TGitNoteTriggerHandler(eventCacheService))
     }
 
     @Test
@@ -148,7 +164,8 @@ class GitWebHookMatcherTest {
                 repositoryName = null
             ),
             eventType = CodeEventType.TAG_PUSH,
-            branchName = "v1.0.1"
+            branchName = "v1.0.1",
+            includeTagAction = listOf(TGitPushOperationKind.CREAT.value).joinToString(",")
         )
         val matcher = GitWebHookMatcher(event = event)
 
@@ -171,7 +188,7 @@ class GitWebHookMatcherTest {
         Assertions.assertEquals(null, matcher.getHookTargetUrl())
         Assertions.assertEquals(null, matcher.getMergeRequestId())
         Assertions.assertEquals(
-            "Merge branch 'mr_test' into 'master' (merge request !6)\n\nmr 6",
+            "v1.0.1",
             matcher.getMessage()
         )
     }
@@ -192,7 +209,21 @@ class GitWebHookMatcherTest {
                 repositoryName = null
             ),
             eventType = CodeEventType.MERGE_REQUEST,
-            branchName = "master"
+            branchName = "master",
+            includeMrAction = listOf(
+                CodeGitWebHookTriggerElement.MERGE_ACTION_OPEN,
+                CodeGitWebHookTriggerElement.MERGE_ACTION_REOPEN,
+                CodeGitWebHookTriggerElement.MERGE_ACTION_PUSH_UPDATE
+            ).joinToString(","),
+            includeLabels = listOf(
+                "devops_label#1",
+                "devops_label#2",
+                "devops_label#3",
+            ).joinToString(","),
+            excludeLabels = listOf(
+                "devops_label#4",
+                "devops_label#5"
+            ).joinToString(",")
         )
         val matcher = GitWebHookMatcher(event = event)
 
@@ -220,7 +251,7 @@ class GitWebHookMatcherTest {
             matcher.getHookTargetUrl()
         )
         Assertions.assertEquals(290966L, matcher.getMergeRequestId())
-        Assertions.assertEquals("mr 19", matcher.getMessage())
+        Assertions.assertEquals("mr_test", matcher.getMessage())
     }
 
     @Test

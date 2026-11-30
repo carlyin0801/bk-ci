@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -32,10 +32,11 @@ import com.tencent.devops.common.api.pojo.Result
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.process.api.user.UserPipelineAtomResource
 import com.tencent.devops.process.pojo.PipelineAtomRel
+import com.tencent.devops.process.pojo.PipelineAtomRelCount
 import com.tencent.devops.process.service.PipelineAtomService
 import com.tencent.devops.store.pojo.atom.AtomProp
 import org.springframework.beans.factory.annotation.Autowired
-import javax.servlet.http.HttpServletResponse
+import jakarta.servlet.http.HttpServletResponse
 
 @RestResource
 class UserPipelineAtomResourceImpl @Autowired constructor(
@@ -83,8 +84,23 @@ class UserPipelineAtomResourceImpl @Autowired constructor(
     override fun getPipelineAtomPropList(
         userId: String,
         projectId: String,
-        pipelineId: String
+        pipelineId: String,
+        version: Int?,
+        archiveFlag: Boolean?
     ): Result<Map<String, AtomProp>?> {
-        return pipelineAtomService.getPipelineAtomPropList(userId, projectId, pipelineId)
+        return pipelineAtomService.getPipelineAtomPropList(
+            userId = userId,
+            projectId = projectId,
+            pipelineId = pipelineId,
+            version = version,
+            archiveFlag = archiveFlag
+        )
+    }
+
+    override fun getAtomRelCount(
+        storeCode: String,
+        projectCode: String?
+    ): Result<PipelineAtomRelCount> {
+        return pipelineAtomService.getAtomRelCount(storeCode, projectCode)
     }
 }

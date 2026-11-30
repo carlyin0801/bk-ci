@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -34,5 +34,10 @@ class ContainerIdLock(redisOperation: RedisOperation, buildId: String, container
     RedisLock(
         redisOperation = redisOperation,
         lockKey = "lock:build:$buildId:container:$containerId",
-        expiredTimeInSeconds = 60
-    )
+        expiredTimeInSeconds = 60L
+    ) {
+    override fun decorateKey(key: String): String {
+        // buildId在各集群唯一，key无需加上集群信息前缀来区分
+        return key
+    }
+}

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -32,11 +32,14 @@ import com.tencent.devops.process.pojo.BuildVariables
 import com.tencent.devops.store.pojo.atom.AtomDevLanguageEnvVar
 import com.tencent.devops.store.pojo.atom.AtomEnv
 import com.tencent.devops.store.pojo.atom.AtomEnvRequest
-import com.tencent.devops.store.pojo.common.SensitiveConfResp
+import com.tencent.devops.store.pojo.common.StorePackageInfoReq
+import com.tencent.devops.store.pojo.common.env.StorePkgRunEnvInfo
+import com.tencent.devops.store.pojo.common.sensitive.SensitiveConfResp
 import com.tencent.devops.worker.common.api.WorkerRestApiSDK
 import java.io.File
 
 interface AtomArchiveSDKApi : WorkerRestApiSDK {
+
     /**
      * 获取插件信息
      */
@@ -44,7 +47,11 @@ interface AtomArchiveSDKApi : WorkerRestApiSDK {
         projectCode: String,
         atomCode: String,
         atomVersion: String,
-        atomStatus: Byte? = null
+        atomStatus: Byte? = null,
+        osName: String? = null,
+        osArch: String? = null,
+        convertOsFlag: Boolean? = true,
+        channelCode: String? = null
     ): Result<AtomEnv>
 
     /**
@@ -89,9 +96,10 @@ interface AtomArchiveSDKApi : WorkerRestApiSDK {
     fun downloadAtom(
         projectId: String,
         atomFilePath: String,
-        atomCreateTime: Long,
         file: File,
-        isVmBuildEnv: Boolean
+        authFlag: Boolean,
+        queryCacheFlag: Boolean,
+        containerType: String? = null
     )
 
     fun getAtomDevLanguageEnvVars(
@@ -103,5 +111,31 @@ interface AtomArchiveSDKApi : WorkerRestApiSDK {
     fun addAtomDockingPlatforms(
         atomCode: String,
         platformCodes: Set<String>
+    ): Result<Boolean>
+
+    fun getStorePkgRunEnvInfo(
+        language: String,
+        osName: String,
+        osArch: String,
+        runtimeVersion: String
+    ): Result<StorePkgRunEnvInfo?>
+
+    /**
+     * 检查插件是否在指定类型的白名单中
+     * @param atomCode 插件代码
+     * @param whitelistType 白名单类型
+     * @return Result<Boolean> true-在白名单中且启用, false-不在白名单中或未启用
+     */
+    fun isAtomInWhitelist(
+        atomCode: String,
+        whitelistType: String
+    ): Result<Boolean>
+
+    /**
+     * 更新插件版本日志文件大小
+     */
+    fun updateAtomVersionPkgSize(
+        atomId: String,
+        storePackageInfoReqs: List<StorePackageInfoReq>
     ): Result<Boolean>
 }

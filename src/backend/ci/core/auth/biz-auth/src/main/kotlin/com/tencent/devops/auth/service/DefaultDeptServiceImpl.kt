@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,6 +28,10 @@
 package com.tencent.devops.auth.service
 
 import com.tencent.bk.sdk.iam.constants.ManagerScopesEnum
+import com.tencent.devops.auth.entity.SearchUserAndDeptEntity
+import com.tencent.devops.auth.pojo.BkUserInfo
+import com.tencent.devops.auth.pojo.vo.BkDeptDetailsVo
+import com.tencent.devops.auth.pojo.vo.BkUserInfoVo
 import com.tencent.devops.auth.pojo.vo.DeptInfoVo
 import com.tencent.devops.auth.pojo.vo.UserAndDeptInfoVo
 
@@ -45,7 +49,8 @@ class DefaultDeptServiceImpl : DeptService {
         name: String,
         accessToken: String?,
         userId: String,
-        type: ManagerScopesEnum
+        type: ManagerScopesEnum,
+        exactLookups: Boolean?
     ): List<UserAndDeptInfoVo?> {
         return emptyList()
     }
@@ -64,5 +69,62 @@ class DefaultDeptServiceImpl : DeptService {
 
     override fun getUserDeptInfo(userId: String): Set<String> {
         return emptySet()
+    }
+
+    override fun getUserInfo(userId: String, name: String): UserAndDeptInfoVo? =
+        UserAndDeptInfoVo(
+            id = 0,
+            name = name,
+            displayName = name,
+            type = ManagerScopesEnum.USER
+        )
+
+    override fun listUserInfos(searchUserEntity: SearchUserAndDeptEntity): BkUserInfoVo {
+        return BkUserInfoVo(
+            count = 0,
+            results = emptyList()
+        )
+    }
+
+    override fun getUserDeptDetails(userId: String): BkDeptDetailsVo? {
+        return null
+    }
+
+    override fun getUserInfo(userId: String): UserAndDeptInfoVo? {
+        return null
+    }
+
+    override fun getUserInfoFromExternal(userId: String): UserAndDeptInfoVo? {
+        return null
+    }
+
+    override fun getLeader(userId: String): BkUserInfo? {
+        return null
+    }
+
+    override fun getMemberInfo(
+        memberId: String,
+        memberType: ManagerScopesEnum
+    ): UserAndDeptInfoVo = UserAndDeptInfoVo(
+        id = 0,
+        name = memberId,
+        displayName = memberId,
+        type = memberType
+    )
+
+    override fun listMemberInfos(
+        memberIds: List<String>,
+        memberType: ManagerScopesEnum
+    ): List<UserAndDeptInfoVo> = emptyList()
+
+    override fun listDepartedMembers(memberIds: List<String>): List<String> = emptyList()
+
+    override fun isUserDeparted(userId: String): Boolean = false
+
+    override fun listDeptInfos(searchDeptEnity: SearchUserAndDeptEntity): DeptInfoVo {
+        return DeptInfoVo(
+            count = 0,
+            results = emptyList()
+        )
     }
 }

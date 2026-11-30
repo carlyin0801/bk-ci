@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -34,5 +34,11 @@ data class PipelineTimer(
     val pipelineId: String,
     val startUser: String,
     val crontabExpressions: List<String>,
-    val channelCode: ChannelCode
+    val channelCode: ChannelCode,
+    val repoHashId: String?,
+    val branchs: List<String>?,
+    val noScm: Boolean?,
+    val taskId: String,
+    val startParam: Map<String, String>?,
+    val yamlBranch: String? = null
 )

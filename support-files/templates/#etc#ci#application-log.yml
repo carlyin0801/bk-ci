@@ -1,64 +1,9 @@
 # 服务配置文件模板
 spring:
   datasource:
-    url: jdbc:mysql://__BK_CI_MYSQL_ADDR__/devops_ci_log?useSSL=false&autoReconnect=true&serverTimezone=GMT%2B8&useUnicode=true&characterEncoding=utf8&allowMultiQueries=true&sessionVariables=sql_mode=%27STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION%27
+    url: jdbc:mysql://__BK_CI_MYSQL_ADDR__/devops_ci_log?useSSL=false&autoReconnect=true&serverTimezone=GMT%2B8&useUnicode=true&characterEncoding=utf8&allowMultiQueries=true&sessionVariables=sql_mode=%27STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION%27
     username: __BK_CI_MYSQL_USER__
     password: __BK_CI_MYSQL_PASSWORD__
-  cloud:
-    stream:
-      function:
-        definition: logOriginEventIn;logOriginEventOut;logStorageEventIn;logStorageEventOut;logStatusEventIn;logStatusEventOut
-      bindings:
-        # 配置MQ的绑定关系：destination为目标Exchange，group为该单例所在订阅组，binder为使用的组件类型
-        # 参数值：<单例名称>-<消费者in或生产者out，默认in>-<编号，默认0>
-        ## 预处理队列
-        logOriginEventIn-in-0:                      # 消费者Bean声明，in-0表示该作为0号消费者，可以配置多个（不建议）
-          destination: e.build.log.origin.event     # 消费者绑定的topic，同RabbitMQ中的Exchange
-          group: log-serivce                        # 消费者所在订阅组，对于同个destination，共享队列填相同group，广播则填不同group
-          binder: extend-rabbit                     # 对应的binder，在上面全局yaml配置的组件别名
-          consumer:                                 # 生产者Bean声明，类似上述消费者，out-0可缺省
-            concurrency: 10                         # 生产者绑定的topic
-        logOriginEventOut:                          # 对应的binder，在上面全局yaml配置的组件别名
-          destination: e.build.log.origin.event
-          binder: extend-rabbit
-        ## 入库队列
-        logStorageEventIn-in-0:
-          destination: e.build.log.storage.event
-          group: log-serivce
-          binder: extend-rabbit
-          consumer:
-            concurrency: 10
-        logStorageEventOut:
-          destination: e.build.log.storage.event
-          binder: extend-rabbit
-        ## 状态队列
-        logStatusEventIn-in-0:
-          destination: e.build.log.status.event
-          group: log-serivce
-          binder: extend-rabbit
-          consumer:
-            concurrency: 10
-        logStatusEventOut:
-          destination: e.build.log.status.event
-          binder: extend-rabbit
-      # spring-cloud-starter-stream-rabbit框架中的配置项，用于定义每个bindings的rabbitmq连接参数
-      rabbit:
-        bindings:
-          logOriginEventIn-in-0:
-            consumer:
-              prefetch: 1
-              x-delayed-type: true
-              max-concurrency: 100
-          logStorageEventIn-in-0:
-            consumer:
-              prefetch: 1
-              x-delayed-type: true
-              max-concurrency: 100
-          logStatusEventOut-in-0:
-            consumer:
-              prefetch: 1
-              x-delayed-type: true
-              max-concurrency: 10
 
 # 服务器端口配置，在同一台机器上部署多个微服务，端口号要不同 21914
 server:
@@ -69,7 +14,8 @@ log:
     type: __BK_CI_LOG_STORAGE_TYPE__                # 日志存储方式 lucene/elasticsearch
     coldInDay: __BK_CI_LOG_COLD_DAY__             # 索引转为冷索引，留空则为永不转冷
     deleteInDay: __BK_CI_LOG_DELETE_DAY__           # 索引自动删除时间，留空则为永不删除
-  # 通过本地文件系统进行存储的必要配置
+  # 社区版本地文件存储。仅当 type=lucene 时生效，不影响 elasticsearch 存量部署。
+  # 数据在 log 进程本机磁盘，单副本或共享 dataDirectory；多副本各自落盘会查不到日志。
   lucene:
     dataDirectory: __BK_CI_LUCENE_DATA_DIR__        # 建立lucene索引的根目录
     indexMaxSize: __BK_CI_LUCENE_INDEX_MAX_SIZE__   # 单个构建的最大日志行数，建议设在100万内
@@ -83,10 +29,40 @@ log:
     username: __BK_CI_ES_USER__
     password: __BK_CI_ES_PASSWORD__
     #  ES集群如果要求HTTPS协议请求，则需要需要打开以下5个配置项， 设置keystore文件和truststore文件以及密码
-#    https: true
+    https: __BK_CI_ES_HTTPS__
 #    keystore:
 #      filePath:
 #      password:
 #    truststore:
 #      filePath:
 #      password:
+  # origin 直写 ES 的 bulk 聚合；enabled=false 回退为只投 storage 队列
+  bulk:
+    enabled: true
+    maxDocs: 3000                 # 单集群缓冲文档数达到后 flush
+    maxBytes: 5242880             # 单集群缓冲字节数达到后 flush（默认 5MB）
+    maxWaitMs: 80                 # 最长等待毫秒，超时强制 flush
+    maxBuildsPerBulk: 64          # 单次 bulk 最多混入的 buildId 数
+    writeTimeoutMs: 300           # 单次 bulk 写 ES 超时；失败/超时可触发 degrade 熔断
+    maxPendingBatches: 2000       # 待写出 batch 上限，达到后背压拒绝新 offer
+  # origin 直写失败/过慢时 per-project 熔断，降级到 storage 队列
+  degrade:
+    enabled: true
+    forceStorage: false           # 紧急开关：true 时 origin 全部走 storage，不直写 ES
+    circuitFailRate: 0.2          # 滑动窗口内失败（含过慢）占比达到后打开熔断
+    circuitWindowMs: 10000        # 熔断统计窗口（毫秒）
+    circuitOpenMs: 30000          # 熔断打开持续时间（毫秒）
+    circuitMinSamples: 20         # 打开熔断前最少样本数，避免冷启动误伤
+    slowMs: 300                   # 直写耗时超过该值计为过慢样本
+    maxTrackedProjects: 1024      # per-project 熔断最多跟踪的 key（projectId 或 b:buildId）数量
+  # 本地窗口吞吐统计与热点 project 分流（各 Pod 独立统计）
+  # key 优先使用 projectId，回退到 b:buildId（兼容旧 worker）
+  traffic:
+    enabled: true
+    topN: 10                      # 定时日志打印的 topN（仅观测）
+    windowMs: 30000               # 行数累计窗口；到期清零，热点粘性由 heavyStickyMs 独立维持
+    heavyThreshold: 20000         # 窗口内累计行数达到后视为热点
+    heavyStickyMs: 60000          # 热点粘性时长，跨计数窗口持续可走 heavy 队列
+    routeHeavyEnabled: false      # 是否投独立 heavy origin 队列；开启前需创建对应 MQ topic
+    maxTrackedBuilds: 8192        # 窗口跟踪槽位数（key = projectId 或 b:buildId）
+    maxHeavyBuilds: 512           # 同时处于热点粘性的 key 上限（不是全量并发数）

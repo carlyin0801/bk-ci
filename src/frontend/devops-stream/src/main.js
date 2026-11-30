@@ -3,30 +3,30 @@
  * @author <%- author %>
  */
 
-import '../build/public-path'
 import Vue from 'vue'
+import '../build/public-path'
 
 import App from '@/App'
-import router from '@/router'
-import store from '@/store'
-import '@/css/index.css'
 import '@/common/bkmagic'
 import icon from '@/components/icon'
+import '@/css/index.css'
+import router from '@/router'
+import store from '@/store'
 import log from '@blueking/log'
-import VeeValidate from 'vee-validate'
-import VueCompositionAPI from '@vue/composition-api'
 import { bkMessage } from 'bk-magic-vue'
-import bkPipeline from 'bkui-pipeline'
+import bkPipeline from 'bkui-pipeline/vue2'
+import 'bkui-pipeline/dist/bk-pipeline.css'
+import VeeValidate from 'vee-validate'
 
 import {
-    getCookie
+    getCookie, getLanguageMap
 } from '@/utils'
 import VueI18n from 'vue-i18n'
 Vue.use(VueI18n)
-const DEFAULT_LANG = 'en-US'
-const COOKIE_KEY = 'stream_language'
+const DEFAULT_LANG = 'zh-CN'
+const COOKIE_KEY = 'blueking_language'
 
-const lang = getCookie(COOKIE_KEY) || DEFAULT_LANG
+const lang = getLanguageMap(getCookie(COOKIE_KEY) || '') || DEFAULT_LANG
 const i18n = new VueI18n({
     locale: lang,
     messages: {
@@ -38,7 +38,6 @@ const i18n = new VueI18n({
 Vue.component('Icon', icon)
 Vue.use(log)
 Vue.use(VeeValidate)
-Vue.use(VueCompositionAPI)
 
 Vue.use(bkPipeline, {
     i18n
@@ -49,6 +48,7 @@ Vue.prototype.$bkMessage = function (config) {
     bkMessage(config)
 }
 
+window.changeFlag = false
 window.mainComponent = new Vue({
     el: '#app',
     router,

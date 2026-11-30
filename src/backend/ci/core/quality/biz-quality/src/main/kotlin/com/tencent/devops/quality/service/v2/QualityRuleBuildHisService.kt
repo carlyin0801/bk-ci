@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,17 +28,17 @@
 package com.tencent.devops.quality.service.v2
 
 import com.fasterxml.jackson.core.type.TypeReference
-import com.tencent.devops.common.api.exception.OperationException
 import com.tencent.devops.common.api.exception.ErrorCodeException
+import com.tencent.devops.common.api.exception.OperationException
 import com.tencent.devops.common.api.util.EnvUtils
 import com.tencent.devops.common.api.util.HashUtil
 import com.tencent.devops.common.api.util.JsonUtil
 import com.tencent.devops.common.client.Client
 import com.tencent.devops.common.quality.pojo.enums.QualityOperation
 import com.tencent.devops.common.quality.pojo.enums.RuleInterceptResult
+import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.model.quality.tables.records.TQualityRuleBuildHisRecord
 import com.tencent.devops.process.api.service.ServiceBuildResource
-import com.tencent.devops.process.constant.ProcessMessageCode
 import com.tencent.devops.process.pojo.StageQualityRequest
 import com.tencent.devops.quality.api.v2.pojo.ControlPointPosition
 import com.tencent.devops.quality.api.v2.pojo.QualityIndicator
@@ -51,6 +51,8 @@ import com.tencent.devops.quality.api.v2.pojo.request.RuleCreateRequest
 import com.tencent.devops.quality.api.v3.pojo.request.BuildCheckParamsV3
 import com.tencent.devops.quality.api.v3.pojo.request.RuleCreateRequestV3
 import com.tencent.devops.quality.api.v3.pojo.response.RuleCreateResponseV3
+import com.tencent.devops.quality.constant.QualityMessageCode.CHANGE_QUALITY_GATE_VALUE
+import com.tencent.devops.quality.constant.QualityMessageCode.USER_NEED_PIPELINE_X_PERMISSION
 import com.tencent.devops.quality.dao.HistoryDao
 import com.tencent.devops.quality.dao.v2.QualityIndicatorDao
 import com.tencent.devops.quality.dao.v2.QualityRuleBuildHisDao
@@ -58,11 +60,11 @@ import com.tencent.devops.quality.dao.v2.QualityRuleBuildHisOperationDao
 import com.tencent.devops.quality.exception.QualityOpConfigException
 import com.tencent.devops.quality.pojo.enum.RuleOperation
 import com.tencent.devops.quality.pojo.enum.RunElementType
+import jakarta.ws.rs.core.Response
 import org.apache.commons.lang3.math.NumberUtils
 import org.jooq.DSLContext
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
-import javax.ws.rs.core.Response
 
 @Service
 @Suppress("NestedBlockDepth")
@@ -102,7 +104,7 @@ class QualityRuleBuildHisService constructor(
                         threshold = it.threshold,
                         elementType = it.atomCode
                     )
-            }
+                }
             qualityIndicatorService.upsertIndicators(
                 userId = userId,
                 projectId = projectId,
@@ -117,23 +119,26 @@ class QualityRuleBuildHisService constructor(
                 indicatorService.serviceList(atomCode, indicators.map { it.enName }, projectId)
                     .filterNot { it.elementType == RunElementType.RUN.elementType && it.range != projectId }
                     .filter { it.enable ?: false }.forEach {
-                    val requestIndicator = indicatorsCopy.find { indicator -> indicator.enName == it.enName }
-                        ?: throw OperationException("${ruleRequest.name} indicator ${it.enName} is not exist")
-                    logger.info("QUALITY|requestIndicator is: $requestIndicator")
+                        val requestIndicator = indicatorsCopy.find { indicator -> indicator.enName == it.enName }
+                            ?: throw OperationException("${ruleRequest.name} indicator ${it.enName} is not exist")
+                        logger.info("QUALITY|requestIndicator is: ${requestIndicator.enName}")
 
                         // 使用上下文变量表示阈值时不检查类型
-                    if (!Regex("\\$\\{\\{.*\\}\\}").matches(requestIndicator.threshold) &&
-                            requestIndicator.atomCode != RunElementType.RUN.elementType) {
-                        checkThresholdType(requestIndicator, it)
-                    }
+                        if (!Regex("\\$\\{\\{.*\\}\\}").matches(requestIndicator.threshold) &&
+                            requestIndicator.atomCode != RunElementType.RUN.elementType
+                        ) {
+                            checkThresholdType(requestIndicator, it)
+                        }
 
-                    indicatorIds.add(RuleCreateRequest.CreateRequestIndicator(
-                        it.hashId,
-                        requestIndicator.operation,
-                        requestIndicator.threshold
-                    ))
-                    indicatorsCopy.remove(requestIndicator)
-                }
+                        indicatorIds.add(
+                            RuleCreateRequest.CreateRequestIndicator(
+                                it.hashId,
+                                requestIndicator.operation,
+                                requestIndicator.threshold
+                            )
+                        )
+                        indicatorsCopy.remove(requestIndicator)
+                    }
             }
 
             if (indicatorIds.isEmpty()) {
@@ -159,24 +164,31 @@ class QualityRuleBuildHisService constructor(
                     return
                 }
             }
+
             QualityDataType.FLOAT -> {
                 if (NumberUtils.isCreatable(requestIndicator.threshold)) {
                     return
                 }
             }
+
             QualityDataType.BOOLEAN -> {
                 if (requestIndicator.threshold == "true" || requestIndicator.threshold == "false") {
                     return
                 }
             }
+
             else -> {
                 if (NumberUtils.isDigits(requestIndicator.threshold)) {
                     return
                 }
             }
         }
-        throw OperationException("指标[${requestIndicator.enName}]值类型为[${indicator.thresholdType}]，" +
-            "请修改红线阈值[${requestIndicator.threshold}]")
+        throw OperationException(
+            I18nUtil.getCodeLanMessage(
+                messageCode = CHANGE_QUALITY_GATE_VALUE,
+                params = arrayOf(requestIndicator.enName, "${indicator.thresholdType}", requestIndicator.threshold)
+            )
+        )
     }
 
     fun list(ruleBuildIds: Collection<Long>): List<QualityRule> {
@@ -202,7 +214,8 @@ class QualityRuleBuildHisService constructor(
                     indicator
                 },
                 controlPoint = QualityRule.RuleControlPoint(
-                    "", "", "", ControlPointPosition(ControlPointPosition.AFTER_POSITION), listOf()
+                    "", "", "",
+                    ControlPointPosition.create(ControlPointPosition.AFTER_POSITION), listOf()
                 ),
                 range = if (it.pipelineRange.isNullOrBlank()) {
                     listOf()
@@ -315,15 +328,19 @@ class QualityRuleBuildHisService constructor(
                 }
                 indicator.threshold = realThreshold
             }
-            val indicatorCount = qualityRuleBuildHisDao.updateIndicatorThreshold(HashUtil.decodeIdToLong(it.hashId),
-                it.indicators.map { indicator -> indicator.threshold }.joinToString(","))
+            val indicatorCount = qualityRuleBuildHisDao.updateIndicatorThreshold(
+                HashUtil.decodeIdToLong(it.hashId),
+                it.indicators.map { indicator -> indicator.threshold }.joinToString(",")
+            )
             logger.info("QUALITY|convert_indicatorThreshold|${it.indicators}|COUNT|$indicatorCount")
 
             val gateKeepers = (it.gateKeepers ?: listOf()).map { user ->
                 EnvUtils.parseEnv(user, buildCheckParamsV3.runtimeVariable ?: mapOf())
             }
-            val gateKeeperCount = qualityRuleBuildHisDao.updateGateKeepers(HashUtil.decodeIdToLong(it.hashId),
-                gateKeepers?.joinToString(","))
+            val gateKeeperCount = qualityRuleBuildHisDao.updateGateKeepers(
+                HashUtil.decodeIdToLong(it.hashId),
+                gateKeepers.joinToString(",")
+            )
 
             logger.info("QUALITY|convert_gateKeepers|$gateKeepers|COUNT|$gateKeeperCount")
         }
@@ -339,13 +356,11 @@ class QualityRuleBuildHisService constructor(
                 if (it.gateKeepers!!.isEmpty() || !(it.gateKeepers!!.contains(userId))) {
                     throw ErrorCodeException(
                         statusCode = Response.Status.FORBIDDEN.statusCode,
-                        errorCode = ProcessMessageCode.USER_NEED_PIPELINE_X_PERMISSION,
-                        defaultMessage = "用户($userId)不在当前把关人名单中",
-                        params = null
+                        errorCode = USER_NEED_PIPELINE_X_PERMISSION
                     )
                 }
                 val ruleResult = if (pass) RuleInterceptResult.INTERCEPT_PASS.name
-                            else RuleInterceptResult.INTERCEPT.name
+                else RuleInterceptResult.INTERCEPT.name
                 logger.info("rule $ruleBuildId update status: $ruleResult, $pass")
 
                 if (checkReview(userId, it, pass)) {
@@ -376,20 +391,22 @@ class QualityRuleBuildHisService constructor(
             }
         }
 
-        logger.info("stageFinish is $stageFinish")
         if (stageFinish) {
             stageRules.filter { it.id != record.id }.map {
                 if (it?.status == RuleInterceptResult.INTERCEPT_PASS.name ||
-                    it?.status == RuleInterceptResult.PASS.name) {
+                    it?.status == RuleInterceptResult.PASS.name
+                ) {
                     passFlag = true
                 } else {
                     passFlag = false
                     return@map
                 }
             }
-            logger.info("passFlag is $passFlag. start to send stageRequest")
-            val ruleHistory = historyDao.list(dslContext, record.projectId, record.pipelineId, null, null,
-                null, null, null, null)
+            logger.info("QUALITY|checkReview|${record.buildId}|passFlag is $passFlag. start to send stageRequest.")
+            val ruleHistory = historyDao.list(
+                dslContext, record.projectId, record.pipelineId, null, null,
+                null, null, null, null
+            )
             return client.get(ServiceBuildResource::class).qualityTriggerStage(
                 userId = userId,
                 projectId = record.projectId,
@@ -415,7 +432,8 @@ class QualityRuleBuildHisService constructor(
                 desc = it.ruleDesc,
                 indicators = listOf(),
                 controlPoint = QualityRule.RuleControlPoint(
-                    "", "", "", ControlPointPosition(ControlPointPosition.AFTER_POSITION), listOf()
+                    "", "", "",
+                    ControlPointPosition.create(ControlPointPosition.AFTER_POSITION), listOf()
                 ),
                 range = if (it.pipelineRange.isNullOrBlank()) {
                     listOf()

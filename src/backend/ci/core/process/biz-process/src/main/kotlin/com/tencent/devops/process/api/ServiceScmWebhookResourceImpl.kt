@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,38 +27,45 @@
 
 package com.tencent.devops.process.api
 
-import com.tencent.devops.common.api.model.SQLPage
+import com.tencent.devops.common.api.exception.ErrorCodeException
 import com.tencent.devops.common.api.pojo.Result
+import com.tencent.devops.common.auth.api.AuthPermission
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.common.webhook.pojo.code.github.GithubWebhook
 import com.tencent.devops.process.api.service.ServiceScmWebhookResource
-import com.tencent.devops.process.engine.service.PipelineWebhookBuildLogService
-import com.tencent.devops.process.engine.service.PipelineWebhookService
+import com.tencent.devops.process.constant.ProcessMessageCode
+import com.tencent.devops.process.permission.PipelinePermissionService
 import com.tencent.devops.process.pojo.code.WebhookCommit
 import com.tencent.devops.process.pojo.webhook.PipelineWebhook
-import com.tencent.devops.process.pojo.webhook.PipelineWebhookBuildLogDetail
 import com.tencent.devops.process.service.webhook.PipelineBuildWebhookService
-import com.tencent.devops.process.webhook.CodeWebhookEventDispatcher
-import com.tencent.devops.process.webhook.pojo.event.commit.GithubWebhookEvent
-import org.springframework.amqp.rabbit.core.RabbitTemplate
+import com.tencent.devops.process.trigger.event.GithubWebhookEvent
+import com.tencent.devops.process.trigger.scm.CodeWebhookEventDispatcher
+import com.tencent.devops.process.trigger.scm.PipelineWebhookService
+import com.tencent.devops.process.trigger.scm.WebhookGrayService
+import org.springframework.cloud.stream.function.StreamBridge
 import org.springframework.beans.factory.annotation.Autowired
 
 @RestResource
 class ServiceScmWebhookResourceImpl @Autowired constructor(
-    private val pipelineBuildService: PipelineBuildWebhookService,
-    private val rabbitTemplate: RabbitTemplate,
+    private val pipelineBuildWebhookService: PipelineBuildWebhookService,
+    private val streamBridge: StreamBridge,
     private val pipelineWebhookService: PipelineWebhookService,
-    private val pipelineWebhookBuildLogService: PipelineWebhookBuildLogService
+    private val webhookGrayService: WebhookGrayService,
+    private val pipelinePermissionService: PipelinePermissionService
 ) : ServiceScmWebhookResource {
     override fun webHookCodeGithubCommit(webhook: GithubWebhook): Result<Boolean> {
-        return Result(CodeWebhookEventDispatcher.dispatchGithubEvent(
-            rabbitTemplate = rabbitTemplate,
-            event = GithubWebhookEvent(githubWebhook = webhook)
-        ))
+        return Result(
+            CodeWebhookEventDispatcher.dispatchGithubEvent(
+                streamBridge = streamBridge,
+                event = GithubWebhookEvent(githubWebhook = webhook)
+            )
+        )
     }
 
     override fun webhookCommit(projectId: String, webhookCommit: WebhookCommit): Result<String> {
-        return Result(pipelineBuildService.webhookCommitTriggerPipelineBuild(projectId, webhookCommit))
+        return Result(
+            pipelineBuildWebhookService.webhookCommitTriggerPipelineBuild(projectId, webhookCommit)?.id ?: ""
+        )
     }
 
     override fun listScmWebhook(
@@ -68,6 +75,18 @@ class ServiceScmWebhookResourceImpl @Autowired constructor(
         page: Int?,
         pageSize: Int?
     ): Result<List<PipelineWebhook>> {
+        if (!pipelinePermissionService.checkPipelinePermission(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                permission = AuthPermission.VIEW
+            )
+        ) {
+            throw ErrorCodeException(
+                errorCode = ProcessMessageCode.USER_NEED_PROJECT_X_PERMISSION,
+                params = arrayOf(userId, projectId)
+            )
+        }
         return Result(
             pipelineWebhookService.listWebhook(
                 userId = userId,
@@ -79,26 +98,12 @@ class ServiceScmWebhookResourceImpl @Autowired constructor(
         )
     }
 
-    override fun listPipelineWebhookBuildLog(
-        userId: String,
-        projectId: String,
-        pipelineId: String,
-        repoName: String?,
-        commitId: String?,
-        page: Int?,
-        pageSize: Int?
-    ): Result<SQLPage<PipelineWebhookBuildLogDetail>?> {
-        return Result(
-            pipelineWebhookBuildLogService.listWebhookBuildLogDetail(
-                userId = userId,
-                projectId = projectId,
-                pipelineId = pipelineId,
-                repoName = repoName,
-                commitId = commitId,
-                page = page,
-                pageSize = pageSize
-
-            )
+    override fun addGrayRepoWhite(scmCode: String, pac: Boolean, serverRepoNames: List<String>): Result<Boolean> {
+        webhookGrayService.addGrayRepoWhite(
+            scmCode = scmCode,
+            pac = pac,
+            serverRepoNames = serverRepoNames
         )
+        return Result(true)
     }
 }

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,6 +29,7 @@ package com.tencent.devops.repository.service.github
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
+import com.tencent.devops.common.api.constant.CommonMessageCode
 import com.tencent.devops.common.api.constant.HTTP_200
 import com.tencent.devops.common.api.constant.HTTP_400
 import com.tencent.devops.common.api.constant.HTTP_401
@@ -39,20 +40,38 @@ import com.tencent.devops.common.api.util.OkhttpUtils
 import com.tencent.devops.common.api.util.ShaUtils
 import com.tencent.devops.common.client.Client
 import com.tencent.devops.common.service.utils.RetryUtils
+import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.common.webhook.pojo.code.github.GithubWebhook
 import com.tencent.devops.process.api.service.ServiceScmWebhookResource
+import com.tencent.devops.repository.constant.RepositoryMessageCode.OPERATION_ADD_CHECK_RUNS
+import com.tencent.devops.repository.constant.RepositoryMessageCode.OPERATION_GET_BRANCH
+import com.tencent.devops.repository.constant.RepositoryMessageCode.OPERATION_GET_REPOS
+import com.tencent.devops.repository.constant.RepositoryMessageCode.OPERATION_GET_TAG
+import com.tencent.devops.repository.constant.RepositoryMessageCode.OPERATION_LIST_BRANCHS
+import com.tencent.devops.repository.constant.RepositoryMessageCode.OPERATION_LIST_TAGS
+import com.tencent.devops.repository.constant.RepositoryMessageCode.OPERATION_UPDATE_CHECK_RUNS
 import com.tencent.devops.repository.pojo.AuthorizeResult
 import com.tencent.devops.repository.pojo.GithubCheckRuns
 import com.tencent.devops.repository.pojo.GithubCheckRunsResponse
+import com.tencent.devops.repository.pojo.enums.RedirectUrlTypeEnum
 import com.tencent.devops.repository.pojo.github.GithubBranch
 import com.tencent.devops.repository.pojo.github.GithubRepo
 import com.tencent.devops.repository.pojo.github.GithubRepoBranch
 import com.tencent.devops.repository.pojo.github.GithubRepoTag
 import com.tencent.devops.repository.pojo.github.GithubTag
+import com.tencent.devops.repository.pojo.github.GithubToken
+import com.tencent.devops.repository.sdk.github.pojo.RepositoryPermissions
+import com.tencent.devops.repository.sdk.github.request.GetRepositoryContentRequest
+import com.tencent.devops.repository.sdk.github.request.GetRepositoryPermissionsRequest
+import com.tencent.devops.repository.sdk.github.response.GetUserResponse
+import com.tencent.devops.repository.sdk.github.service.GithubRepositoryService
+import com.tencent.devops.repository.sdk.github.service.GithubUserService
+import com.tencent.devops.repository.utils.scm.QualityUtils
 import com.tencent.devops.scm.config.GitConfig
 import com.tencent.devops.scm.exception.GithubApiException
 import com.tencent.devops.scm.pojo.Project
-import okhttp3.MediaType
+import jakarta.ws.rs.core.Response
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
 import okhttp3.RequestBody
 import org.slf4j.LoggerFactory
@@ -62,16 +81,18 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
-import javax.ws.rs.core.Response
 
 @Service
 @Suppress("ALL")
 class GithubService @Autowired constructor(
     private val githubTokenService: GithubTokenService,
     private val githubOAuthService: GithubOAuthService,
+    private val githubRepositoryService: GithubRepositoryService,
+    private val githubUserService: GithubUserService,
     private val objectMapper: ObjectMapper,
     private val gitConfig: GitConfig,
-    private val client: Client
+    private val client: Client,
+    private val githubExtService: IGithubExtService
 ) : IGithubService {
 
     override fun webhookCommit(event: String, guid: String, signature: String, body: String) {
@@ -86,6 +107,7 @@ class GithubService @Autowired constructor(
 
             client.get(ServiceScmWebhookResource::class)
                 .webHookCodeGithubCommit(GithubWebhook(event, guid, removePrefixSignature, body))
+            githubExtService.webhookCommit(event = event, guid = guid, signature = signature, body = body)
         } catch (t: Throwable) {
             logger.info("Github webhook exception", t)
         }
@@ -106,8 +128,8 @@ class GithubService @Autowired constructor(
 
         val body = objectMapper.writeValueAsString(checkRuns)
         val request = buildPost(token, "repos/$projectName/check-runs", body)
-
-        return callMethod(OPERATION_ADD_CHECK_RUNS, request, GithubCheckRunsResponse::class.java)
+        val operation = getMessageByLocale(OPERATION_ADD_CHECK_RUNS)
+        return callMethod(operation, request, GithubCheckRunsResponse::class.java)
     }
 
     override fun updateCheckRuns(
@@ -123,15 +145,33 @@ class GithubService @Autowired constructor(
         ) {
             logger.warn("conclusion and completedAt must be null or not null together")
         }
-
+        checkRuns.output?.let {
+            if (it.reportData?.second?.isNotEmpty() == true) {
+                it.text = QualityUtils.getQualityReport(
+                    titleData = it.reportData!!.first,
+                    resultData = it.reportData!!.second
+                )
+            }
+        }
         val body = objectMapper.writeValueAsString(checkRuns)
         val request = buildPatch(token, "repos/$projectName/check-runs/$checkRunId", body)
-
-        callMethod(OPERATION_UPDATE_CHECK_RUNS, request, GithubCheckRunsResponse::class.java)
+        val operation = getMessageByLocale(OPERATION_UPDATE_CHECK_RUNS)
+        callMethod(operation, request, GithubCheckRunsResponse::class.java)
     }
 
-    override fun getProject(projectId: String, userId: String, repoHashId: String?): AuthorizeResult {
-        val accessToken = githubTokenService.getAccessToken(userId)
+    override fun getProject(
+        projectId: String,
+        userId: String,
+        repoHashId: String?,
+        oauthUserId: String?
+    ): AuthorizeResult {
+        val accessToken = if (oauthUserId.isNullOrBlank()) {
+            // 没有指定授权用户，则以当前userId匹配token(旧数据：userId为rtx名)
+            // 匹配不到以operator进行匹配（新数据：userId为服务端用户名，operator为rtx名，获取最新授权的token）
+            githubTokenService.getAccessToken(userId) ?: githubTokenService.getAccessTokenByOperator(userId)
+        } else {
+            githubTokenService.getAccessToken(oauthUserId)
+        }
         if (accessToken == null) {
             val url = githubOAuthService.getGithubOauth(projectId, userId, repoHashId).redirectUrl
             return AuthorizeResult(HTTP_403, url)
@@ -162,11 +202,12 @@ class GithubService @Autowired constructor(
     fun getRepositories(token: String): List<GithubRepo> {
         val githubRepos = mutableListOf<GithubRepo>()
         var page = 0
+        val operation = getMessageByLocale(OPERATION_GET_REPOS)
         run outside@{
             while (page < PAGE_SIZE) {
                 page++
                 val request = buildGet(token, "user/repos?page=$page&per_page=$PAGE_SIZE")
-                val body = getBody(OPERATION_GET_REPOS, request)
+                val body = getBody(operation, request)
                 val repos = objectMapper.readValue<List<GithubRepo>>(body)
                 githubRepos.addAll(repos)
 
@@ -183,97 +224,128 @@ class GithubService @Autowired constructor(
     override fun getBranch(token: String, projectName: String, branch: String?): GithubBranch? {
         logger.info("getBranch| $projectName - $branch")
 
-        return RetryUtils.execute(object : RetryUtils.Action<GithubBranch?> {
-            override fun fail(e: Throwable): GithubBranch? {
-                logger.error("getBranch fail| e=${e.message}", e)
-                throw e
-            }
+        return RetryUtils.execute(
+            object : RetryUtils.Action<GithubBranch?> {
+                override fun fail(e: Throwable): GithubBranch? {
+                    logger.warn("BKSystemMonitor|getBranch fail| e=${e.message}", e)
+                    throw e
+                }
 
-            override fun execute(): GithubBranch? {
-                val sBranch = branch ?: "master"
-                val path = "repos/$projectName/branches/$sBranch"
-                val request = buildGet(token, path)
-                val body = getBody(OPERATION_GET_BRANCH, request)
-                return objectMapper.readValue(body)
-            }
-        }, 1, SLEEP_MILLS_FOR_RETRY_500)
+                override fun execute(): GithubBranch? {
+                    val sBranch = branch ?: "master"
+                    val path = "repos/$projectName/branches/$sBranch"
+                    val request = buildGet(token, path)
+                    val operation = getMessageByLocale(OPERATION_GET_BRANCH)
+                    val body = getBody(operation, request)
+                    return objectMapper.readValue(body)
+                }
+            },
+            1, SLEEP_MILLS_FOR_RETRY_500
+        )
     }
 
     override fun getTag(token: String, projectName: String, tag: String): GithubTag? {
         logger.info("getTag| $projectName - $tag")
-        return RetryUtils.execute(object : RetryUtils.Action<GithubTag?> {
-            override fun fail(e: Throwable): GithubTag? {
-                logger.error("getTag fail| e=${e.message}", e)
-                throw e
-            }
+        return RetryUtils.execute(
+            object : RetryUtils.Action<GithubTag?> {
+                override fun fail(e: Throwable): GithubTag? {
+                    logger.warn("BKSystemMonitor|getTag fail| e=${e.message}", e)
+                    throw e
+                }
 
-            override fun execute(): GithubTag? {
-                val path = "repos/$projectName/git/refs/tags/$tag"
-                val request = buildGet(token, path)
-                val body = getBody(OPERATION_GET_TAG, request)
-                return objectMapper.readValue(body)
-            }
-        }, 1, SLEEP_MILLS_FOR_RETRY_500)
+                override fun execute(): GithubTag? {
+                    val path = "repos/$projectName/git/refs/tags/$tag"
+                    val request = buildGet(token, path)
+                    val operation = getMessageByLocale(OPERATION_GET_TAG)
+                    val body = getBody(operation, request)
+                    return objectMapper.readValue(body)
+                }
+            },
+            1, SLEEP_MILLS_FOR_RETRY_500
+        )
     }
 
-    // TODO:脱敏
-    override fun getFileContent(projectName: String, ref: String, filePath: String): String {
-        val url = "https://raw.githubusercontent.com/$projectName/$ref/$filePath"
-        OkhttpUtils.doGet(url).use {
-            logger.info("github content url: $url")
-            if (!it.isSuccessful) {
-                throw CustomException(
-                    status = Response.Status.fromStatusCode(it.code()) ?: Response.Status.BAD_REQUEST,
-                    message = it.body()!!.toString()
-                )
+    override fun getFileContent(
+        projectName: String,
+        ref: String,
+        filePath: String,
+        token: String
+    ): String {
+        return if (token.isBlank()) {
+            val url = "https://raw.githubusercontent.com/$projectName/$ref/$filePath"
+            OkhttpUtils.doGet(url).use {
+                logger.info("github content url: $url")
+                if (!it.isSuccessful) {
+                    throw CustomException(
+                        status = Response.Status.fromStatusCode(it.code) ?: Response.Status.BAD_REQUEST,
+                        message = it.body!!.toString()
+                    )
+                }
+                return it.body!!.string()
             }
-            return it.body()!!.string()
+        } else {
+            githubRepositoryService.getRepositoryContent(
+                request = GetRepositoryContentRequest(
+                    repoName = projectName,
+                    ref = ref,
+                    path = filePath
+                ),
+                token = token
+            )?.getDecodedContentAsString() ?: ""
         }
     }
 
     override fun listBranches(token: String, projectName: String): List<String> {
         logger.info("listBranches| $projectName")
-        return RetryUtils.execute(object : RetryUtils.Action<List<String>> {
-            override fun fail(e: Throwable): List<String> {
-                logger.error("listBranches fail| e=${e.message}", e)
-                throw e
-            }
+        return RetryUtils.execute(
+            object : RetryUtils.Action<List<String>> {
+                override fun fail(e: Throwable): List<String> {
+                    logger.warn("BKSystemMonitor|listBranches fail| e=${e.message}", e)
+                    throw e
+                }
 
-            override fun execute(): List<String> {
-                val path = "repos/$projectName/branches?page=1&per_page=100"
-                val request = buildGet(token, path)
-                val body = getBody(OPERATION_LIST_BRANCHS, request)
-                return objectMapper.readValue<List<GithubRepoBranch>>(body).map { it.name }
-            }
-        }, 3, SLEEP_MILLS_FOR_RETRY_500)
+                override fun execute(): List<String> {
+                    val path = "repos/$projectName/branches?page=1&per_page=100"
+                    val request = buildGet(token, path)
+                    val operation = getMessageByLocale(OPERATION_LIST_BRANCHS)
+                    val body = getBody(operation, request)
+                    return objectMapper.readValue<List<GithubRepoBranch>>(body).map { it.name }
+                }
+            },
+            3, SLEEP_MILLS_FOR_RETRY_500
+        )
     }
 
     override fun listTags(token: String, projectName: String): List<String> {
         logger.info("listTags| $projectName")
-        return RetryUtils.execute(object : RetryUtils.Action<List<String>> {
-            override fun fail(e: Throwable): List<String> {
-                logger.error("listTags fail| e=${e.message}", e)
-                throw e
-            }
+        return RetryUtils.execute(
+            object : RetryUtils.Action<List<String>> {
+                override fun fail(e: Throwable): List<String> {
+                    logger.warn("BKSystemMonitor|listTags fail| e=${e.message}", e)
+                    throw e
+                }
 
-            override fun execute(): List<String> {
-                val path = "repos/$projectName/tags?page=1&per_page=100"
-                val request = buildGet(token, path)
-                val body = getBody(OPERATION_LIST_TAGS, request)
-                return objectMapper.readValue<List<GithubRepoTag>>(body).map { it.name }
-            }
-        }, 3, SLEEP_MILLS_FOR_RETRY_500)
+                override fun execute(): List<String> {
+                    val path = "repos/$projectName/tags?page=1&per_page=100"
+                    val request = buildGet(token, path)
+                    val operation = getMessageByLocale(OPERATION_LIST_TAGS)
+                    val body = getBody(operation, request)
+                    return objectMapper.readValue<List<GithubRepoTag>>(body).map { it.name }
+                }
+            },
+            3, SLEEP_MILLS_FOR_RETRY_500
+        )
     }
 
     private fun buildPost(token: String, path: String, body: String): Request {
         return request(token, path)
-            .post(RequestBody.create(MediaType.parse("application/json; charset=utf-8"), body))
+            .post(RequestBody.create("application/json; charset=utf-8".toMediaTypeOrNull(), body))
             .build()
     }
 
     private fun buildPatch(token: String, path: String, body: String): Request {
         return request(token, path)
-            .patch(RequestBody.create(MediaType.parse("application/json; charset=utf-8"), body))
+            .patch(RequestBody.create("application/json; charset=utf-8".toMediaTypeOrNull(), body))
             .build()
     }
 
@@ -292,11 +364,12 @@ class GithubService @Autowired constructor(
 
     private fun getBody(operation: String, request: Request): String {
         OkhttpUtils.doHttp(request).use { response ->
-            val code = response.code()
-            val message = response.message()
-            val body = response.body()?.string() ?: ""
-
-            logger.info("getBody operation($operation). response code($code) message($message) body($body)")
+            val code = response.code
+            val message = response.message
+            val body = response.body?.string() ?: ""
+            if (logger.isDebugEnabled) {
+                logger.debug("getBody operation($operation). response code($code) message($message) body($body)")
+            }
             if (!response.isSuccessful) {
                 handException(operation, code)
             }
@@ -306,11 +379,12 @@ class GithubService @Autowired constructor(
 
     private fun <T> callMethod(operation: String, request: Request, classOfT: Class<T>): T {
         OkhttpUtils.doHttp(request).use { response ->
-            val code = response.code()
-            val message = response.message()
-            val body = response.body()?.string() ?: ""
-
-            logger.info("callMethod operation($operation). response code($code) message($message) body($body)")
+            val code = response.code
+            val message = response.message
+            val body = response.body?.string() ?: ""
+            if (logger.isDebugEnabled) {
+                logger.debug("callMethod operation($operation). response code($code) message($message) body($body)")
+            }
             if (!response.isSuccessful) {
                 handException(operation, code)
             }
@@ -320,27 +394,106 @@ class GithubService @Autowired constructor(
 
     private fun handException(operation: String, code: Int) {
         val msg = when (code) {
-            HTTP_400 -> "参数错误"
-            HTTP_401 -> "GitHub认证失败"
-            HTTP_403 -> "账户没有${operation}的权限"
-            HTTP_404 -> "GitHub仓库不存在或者是账户没有该项目${operation}的权限"
-            else -> "GitHub平台${operation}失败"
+            HTTP_400 -> getMessageByLocale(CommonMessageCode.PARAM_ERROR)
+            HTTP_401 -> getMessageByLocale(CommonMessageCode.AUTH_FAIL, arrayOf("GitHub token"))
+            HTTP_403 -> getMessageByLocale(CommonMessageCode.ACCOUNT_NO_OPERATION_PERMISSIONS, arrayOf(operation))
+            HTTP_404 -> getMessageByLocale(
+                CommonMessageCode.REPO_NOT_EXIST_OR_NO_OPERATION_PERMISSION,
+                arrayOf("GitHub", operation)
+            )
+            else -> "GitHub platform $operation fail"
         }
-        throw GithubApiException(code, msg)
+        throw GithubApiException(
+            code = code,
+            message = msg
+        )
     }
 
-    // TODO:脱敏
+    private fun getMessageByLocale(messageCode: String, params: Array<String>? = null): String {
+        return I18nUtil.getCodeLanMessage(
+            messageCode = messageCode,
+            params = params
+        )
+    }
+
+    override fun isOAuth(
+        userId: String,
+        projectId: String,
+        refreshToken: Boolean?,
+        resetType: String?,
+        redirectUrlType: RedirectUrlTypeEnum?,
+        redirectUrl: String?
+    ): AuthorizeResult {
+        logger.info("isOAuth userId is: $userId,refreshToken is: $refreshToken")
+        val accessToken = if (refreshToken == true) {
+            null
+        } else {
+            githubTokenService.getAccessToken(userId)
+        } ?: return AuthorizeResult(
+            status = HTTP_403,
+            url = githubOAuthService.getGithubOauth(
+                projectId = projectId,
+                userId = userId,
+                repoHashId = null,
+                popupTag = "",
+                resetType = resetType,
+                specRedirectUrl = redirectUrl,
+                redirectUrlTypeEnum = redirectUrlType
+            ).redirectUrl
+        )
+        // 校验token是否有效
+        try {
+            githubUserService.getUser(accessToken.accessToken)
+        } catch (e: Exception) {
+            return AuthorizeResult(
+                status = HTTP_403,
+                url = githubOAuthService.getGithubOauth(
+                    projectId = projectId,
+                    userId = userId,
+                    repoHashId = null,
+                    popupTag = "",
+                    resetType = resetType,
+                    specRedirectUrl = redirectUrl,
+                    redirectUrlTypeEnum = redirectUrlType
+                ).redirectUrl
+            )
+        }
+        logger.info("github isOAuth accessToken is: $accessToken")
+        return AuthorizeResult(200, "")
+    }
+
+    override fun getAccessToken(userId: String): GithubToken? {
+        return githubTokenService.getAccessToken(userId)
+    }
+
+    override fun getUser(token: String): GetUserResponse? {
+        return try {
+            githubUserService.getUser(token)
+        } catch (ignored: Exception) {
+            logger.warn("fail to get github user failed: $ignored")
+            null
+        }
+    }
+
+    override fun getRepositoryPermissions(projectName: String, userId: String, token: String): RepositoryPermissions? {
+        return try {
+            githubRepositoryService.getRepositoryPermissions(
+                request = GetRepositoryPermissionsRequest(
+                    repoName = projectName,
+                    username = userId
+                ),
+                token = token
+            )
+        } catch (ignored: Exception) {
+            logger.warn("get github repository permissions failed: $ignored")
+            null
+        }
+    }
+
     companion object {
         private val logger = LoggerFactory.getLogger(GithubService::class.java)
         private const val PAGE_SIZE = 100
         private const val SLEEP_MILLS_FOR_RETRY_500: Long = 500
         private const val GITHUB_API_URL = "https://api.github.com"
-        private const val OPERATION_ADD_CHECK_RUNS = "添加检测任务"
-        private const val OPERATION_UPDATE_CHECK_RUNS = "更新检测任务"
-        private const val OPERATION_GET_REPOS = "获取仓库列表"
-        private const val OPERATION_GET_BRANCH = "获取指定分支"
-        private const val OPERATION_GET_TAG = "获取指定Tag"
-        private const val OPERATION_LIST_BRANCHS = "获取分支列表"
-        private const val OPERATION_LIST_TAGS = "获取Tag列表"
     }
 }

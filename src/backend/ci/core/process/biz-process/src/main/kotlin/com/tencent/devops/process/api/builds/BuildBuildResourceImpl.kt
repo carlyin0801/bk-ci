@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -31,9 +31,15 @@ import com.tencent.devops.common.api.exception.ParamBlankException
 import com.tencent.devops.common.api.pojo.Result
 import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.common.web.RestResource
+import com.tencent.devops.common.web.annotation.BkApiPermission
+import com.tencent.devops.common.web.constant.BkApiHandleType
 import com.tencent.devops.process.bean.PipelineUrlBean
+import com.tencent.devops.process.engine.service.MutexGroupQueryService
+import com.tencent.devops.process.engine.service.vmbuild.EngineVMBuildService
 import com.tencent.devops.process.pojo.BuildHistory
+import com.tencent.devops.process.pojo.MutexGroupTaskInfo
 import com.tencent.devops.process.pojo.pipeline.ModelDetail
+import com.tencent.devops.process.pojo.task.PipelineFailTaskDetail
 import com.tencent.devops.process.service.SubPipelineStartUpService
 import com.tencent.devops.process.service.builds.PipelineBuildFacadeService
 import org.springframework.beans.factory.annotation.Autowired
@@ -42,44 +48,48 @@ import org.springframework.beans.factory.annotation.Autowired
 class BuildBuildResourceImpl @Autowired constructor(
     private val pipelineBuildFacadeService: PipelineBuildFacadeService,
     private val subPipelineStartUpService: SubPipelineStartUpService,
-    private val pipelineUrlBean: PipelineUrlBean
+    private val vMBuildService: EngineVMBuildService,
+    private val pipelineUrlBean: PipelineUrlBean,
+    private val mutexGroupQueryService: MutexGroupQueryService
 ) : BuildBuildResource {
 
+    @BkApiPermission([BkApiHandleType.BUILD_API_AUTH_CHECK])
     override fun getSingleHistoryBuild(
         projectId: String,
         pipelineId: String,
         buildNum: String,
-        channelCode: ChannelCode?
+        buildId: String?
     ): Result<BuildHistory?> {
         return Result(
             data = pipelineBuildFacadeService.getSingleHistoryBuild(
                 projectId = projectId,
                 pipelineId = pipelineId,
                 buildNum = buildNum.toInt(),
-                channelCode = channelCode ?: ChannelCode.BS
+                buildId = buildId
             )
         )
     }
 
+    @BkApiPermission([BkApiHandleType.BUILD_API_AUTH_CHECK])
     override fun getLatestSuccessBuild(
         projectId: String,
         pipelineId: String,
-        channelCode: ChannelCode?
+        buildId: String?
     ): Result<BuildHistory?> {
         return Result(
             data = pipelineBuildFacadeService.getLatestSuccessBuild(
                 projectId = projectId,
                 pipelineId = pipelineId,
-                channelCode = channelCode ?: ChannelCode.BS
+                buildId = buildId
             )
         )
     }
 
+    @BkApiPermission([BkApiHandleType.BUILD_API_AUTH_CHECK])
     override fun getBuildDetail(
         projectId: String,
         pipelineId: String,
-        buildId: String,
-        channelCode: ChannelCode
+        buildId: String
     ): Result<ModelDetail> {
         if (buildId.isBlank()) {
             throw ParamBlankException("Invalid buildId")
@@ -88,8 +98,36 @@ class BuildBuildResourceImpl @Autowired constructor(
             data = pipelineBuildFacadeService.getBuildDetail(
                 projectId = projectId,
                 pipelineId = pipelineId,
+                buildId = buildId
+            )
+        )
+    }
+
+    @BkApiPermission([BkApiHandleType.BUILD_API_AUTH_CHECK])
+    override fun getBuildStatus(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        channelCode: ChannelCode
+    ): Result<String> {
+        if (projectId.isBlank()) {
+            throw ParamBlankException("Invalid projectId")
+        }
+        if (pipelineId.isBlank()) {
+            throw ParamBlankException("Invalid pipelineId")
+        }
+        if (buildId.isBlank()) {
+            throw ParamBlankException("Invalid buildId")
+        }
+        return Result(
+            data = pipelineBuildFacadeService.getBuildDetailStatus(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
                 buildId = buildId,
-                channelCode = channelCode
+                channelCode = channelCode,
+                checkPermission = false
             )
         )
     }
@@ -100,5 +138,58 @@ class BuildBuildResourceImpl @Autowired constructor(
 
     override fun getBuildDetailUrl(projectId: String, pipelineId: String, buildId: String): Result<String> {
         return Result(pipelineUrlBean.genBuildDetailUrl(projectId, pipelineId, buildId, null, null, true))
+    }
+
+    override fun getBuildDispatchType(
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        vmSeqId: String
+    ): Result<String?> {
+        val container = vMBuildService.getBuildContainer(projectId, pipelineId, buildId, vmSeqId)
+        return Result(container?.dispatchType?.buildType()?.name)
+    }
+
+    override fun getBuildFailedTasks(
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        executeCount: Int?
+    ): Result<List<PipelineFailTaskDetail>> {
+        return Result(
+            pipelineBuildFacadeService.getBuildFailedTasks(
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildId = buildId,
+                executeCount = executeCount
+            )
+        )
+    }
+
+    override fun getTaskParams(
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        taskId: String
+    ): Result<Map<String, Any>?> {
+        val task = pipelineBuildFacadeService.getByTaskId(
+            projectId = projectId,
+            pipelineId = pipelineId,
+            buildId = buildId,
+            taskId = taskId
+        )
+        return Result(task?.taskParams ?: mapOf())
+    }
+
+    override fun getMutexGroupTasks(
+        projectId: String,
+        mutexGroupName: String
+    ): Result<List<MutexGroupTaskInfo>> {
+        return Result(
+            data = mutexGroupQueryService.queryMutexGroupTasks(
+                projectId = projectId,
+                mutexGroupName = mutexGroupName
+            )
+        )
     }
 }

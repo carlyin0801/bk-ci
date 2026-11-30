@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,6 +27,8 @@
 
 package com.tencent.devops.auth.service
 
+import com.tencent.devops.auth.constant.AuthI18nConstants.BK_AUTHORIZATION_SUCCEEDED
+import com.tencent.devops.auth.constant.AuthI18nConstants.BK_CANCELLED_AUTHORIZATION_SUCCEEDED
 import com.tencent.devops.auth.constant.AuthMessageCode
 import com.tencent.devops.auth.dao.ManagerUserDao
 import com.tencent.devops.auth.dao.ManagerUserHistoryDao
@@ -41,10 +43,11 @@ import com.tencent.devops.auth.refresh.event.ManagerUserChangeEvent
 import com.tencent.devops.common.api.exception.ErrorCodeException
 import com.tencent.devops.common.api.pojo.Page
 import com.tencent.devops.common.api.util.DateTimeUtil
+import com.tencent.devops.common.api.util.MessageUtil
 import com.tencent.devops.common.api.util.PageUtil
 import com.tencent.devops.common.api.util.Watcher
 import com.tencent.devops.common.service.utils.LogUtils
-import com.tencent.devops.common.service.utils.MessageCodeUtil
+import com.tencent.devops.common.web.utils.I18nUtil
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import org.slf4j.LoggerFactory
@@ -122,11 +125,7 @@ class ManagerUserService @Autowired constructor(
 
         if (record != null) {
             LOG.warn("createManagerUser user has this manager $userId $managerInfo $record")
-            throw ErrorCodeException(
-                defaultMessage = MessageCodeUtil.getCodeMessage(messageCode = AuthMessageCode.MANAGER_USER_EXIST,
-                    params = arrayOf(managerInfo.userId)),
-                errorCode = AuthMessageCode.MANAGER_USER_EXIST
-            )
+            return 0
         }
 
         val id = managerUserDao.create(dslContext, managerInfo)
@@ -270,10 +269,7 @@ class ManagerUserService @Autowired constructor(
         if (whiteRecord == null) {
             LOG.warn("createManagerUserByUrl user:$userId not in $managerId whiteList")
             throw ErrorCodeException(
-                errorCode = AuthMessageCode.MANAGER_GRANT_WHITELIST_USER_EXIST,
-                defaultMessage = MessageCodeUtil.getCodeMessage(
-                    messageCode = AuthMessageCode.MANAGER_GRANT_WHITELIST_USER_EXIST,
-                    params = arrayOf(userId))
+                errorCode = AuthMessageCode.MANAGER_GRANT_WHITELIST_USER_EXIST
             )
         }
         val managerUser = ManagerUserDTO(
@@ -282,7 +278,7 @@ class ManagerUserService @Autowired constructor(
             timeout = 120
         )
         createManagerUser("system", managerUser)
-        return "授权成功, 获取管理员权限120分钟"
+        return MessageUtil.getMessageByLocale(BK_AUTHORIZATION_SUCCEEDED, I18nUtil.getLanguage(userId))
     }
 
     fun grantCancelManagerUserByUrl(managerId: Int, userId: String): String {
@@ -290,14 +286,11 @@ class ManagerUserService @Autowired constructor(
         if (whiteRecord == null) {
             LOG.warn("grantCancelManagerUserByUrl user:$userId not in $managerId whiteList")
             throw ErrorCodeException(
-                errorCode = AuthMessageCode.MANAGER_GRANT_WHITELIST_USER_EXIST,
-                defaultMessage = MessageCodeUtil.getCodeMessage(
-                    messageCode = AuthMessageCode.MANAGER_GRANT_WHITELIST_USER_EXIST,
-                    params = arrayOf(userId))
+                errorCode = AuthMessageCode.MANAGER_GRANT_WHITELIST_USER_EXIST
             )
         }
         deleteManagerUser("system", managerId, userId)
-        return "取消授权成功, 缓存在5分钟后完全失效"
+        return MessageUtil.getMessageByLocale(BK_CANCELLED_AUTHORIZATION_SUCCEEDED, I18nUtil.getLanguage(userId))
     }
 
     fun createWhiteUser(managerId: Int, userIds: String): Boolean {
@@ -313,10 +306,7 @@ class ManagerUserService @Autowired constructor(
                 if (record != null) {
                     LOG.warn("createWhiteUser $managerId $it is exist")
                     throw ErrorCodeException(
-                        errorCode = AuthMessageCode.MANAGER_WHITE_USER_EXIST,
-                        defaultMessage = MessageCodeUtil.getCodeMessage(
-                            messageCode = AuthMessageCode.MANAGER_WHITE_USER_EXIST,
-                            params = arrayOf(it))
+                        errorCode = AuthMessageCode.MANAGER_WHITE_USER_EXIST
                     )
                 }
 
@@ -374,6 +364,10 @@ class ManagerUserService @Autowired constructor(
             UrlType.GRANT -> "$host/ms/auth/api/user/auth/manager/users/grant/$managerId"
             UrlType.CANCEL -> "$host/ms/auth/api/user/auth/manager/users/cancel/grant/$managerId"
         }
+    }
+
+    fun getAllManagerUsers(): List<String> {
+        return managerUserDao.getAllUsers(dslContext)
     }
 
     companion object {

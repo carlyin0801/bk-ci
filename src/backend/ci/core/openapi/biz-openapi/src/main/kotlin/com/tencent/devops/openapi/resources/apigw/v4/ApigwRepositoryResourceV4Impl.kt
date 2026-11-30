@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -26,12 +26,14 @@
  */
 package com.tencent.devops.openapi.resources.apigw.v4
 
+import com.tencent.devops.common.api.enums.RepositoryType
 import com.tencent.devops.common.api.enums.ScmType
 import com.tencent.devops.common.api.pojo.Page
 import com.tencent.devops.common.api.pojo.Result
 import com.tencent.devops.common.client.Client
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.openapi.api.apigw.v4.ApigwRepositoryResourceV4
+import com.tencent.devops.repository.api.ServiceRepositoryPacResource
 import com.tencent.devops.repository.api.ServiceRepositoryResource
 import com.tencent.devops.repository.pojo.Repository
 import com.tencent.devops.repository.pojo.RepositoryId
@@ -50,7 +52,7 @@ class ApigwRepositoryResourceV4Impl @Autowired constructor(private val client: C
         projectId: String,
         repository: Repository
     ): Result<RepositoryId> {
-        logger.info("create repostitories in project:userId=$userId,projectId=$projectId,repository:$repository")
+        logger.info("OPENAPI_REPOSITORY_V4|$userId|create|$projectId|$repository")
         return client.get(ServiceRepositoryResource::class).create(
             userId = userId,
             projectId = projectId,
@@ -63,16 +65,20 @@ class ApigwRepositoryResourceV4Impl @Autowired constructor(private val client: C
         apigwType: String?,
         userId: String,
         projectId: String,
-        repositoryType: ScmType?
+        repositoryType: ScmType?,
+        scmCode: String?
     ): Result<Page<RepositoryInfo>> {
         logger.info(
-            "get user's use repostitories in project:userId=$userId,projectId=$projectId,repositoryType:$repositoryType"
+            "OPENAPI_REPOSITORY_V4|$userId|get user's use repostitories in project|" +
+                    "$projectId|$repositoryType|$scmCode"
         )
         return client.get(ServiceRepositoryResource::class).hasPermissionList(
             userId = userId,
             projectId = projectId,
             repositoryType = repositoryType?.name,
-            permission = Permission.USE)
+            permission = Permission.USE,
+            scmCode = scmCode
+        )
     }
 
     override fun delete(
@@ -82,9 +88,7 @@ class ApigwRepositoryResourceV4Impl @Autowired constructor(private val client: C
         projectId: String,
         repositoryHashId: String
     ): Result<Boolean> {
-        logger.info(
-            "delete repostitories in project:userId=$userId,projectId=$projectId,repositoryHashId:$repositoryHashId"
-        )
+        logger.info("OPENAPI_REPOSITORY_V4|$userId|delete repostitories in project|$projectId|$repositoryHashId")
         return client.get(ServiceRepositoryResource::class).delete(
             userId = userId,
             projectId = projectId,
@@ -101,13 +105,78 @@ class ApigwRepositoryResourceV4Impl @Autowired constructor(private val client: C
         repository: Repository
     ): Result<Boolean> {
         logger.info(
-            "edit repostitories in project:userId=$userId,projectId=$projectId,repositoryHashId:$repositoryHashId"
+            "OPENAPI_REPOSITORY_V4|$userId|edit repostitories in project|$projectId|$repositoryHashId" +
+                "|$repository"
         )
         return client.get(ServiceRepositoryResource::class).edit(
             userId = userId,
             projectId = projectId,
             repositoryHashId = repositoryHashId,
             repository = repository
+        )
+    }
+
+    override fun getByName(
+        appCode: String?,
+        apigwType: String?,
+        userId: String,
+        projectId: String,
+        repositoryId: String,
+        repositoryType: RepositoryType?
+    ): Result<Repository> {
+        logger.info(
+            "OPENAPI_REPOSITORY_V4|$userId|getByName repo in project|$projectId|$repositoryId|$repositoryType"
+        )
+        return client.get(ServiceRepositoryResource::class).get(
+            projectId = projectId,
+            repositoryId = repositoryId,
+            repositoryType = repositoryType
+        )
+    }
+
+    override fun get(
+        appCode: String?,
+        apigwType: String?,
+        userId: String,
+        projectId: String,
+        repositoryId: String,
+        repositoryType: RepositoryType?
+    ): Result<Repository> {
+        logger.info("OPENAPI_REPOSITORY_V4|$userId|get repo in project|$projectId|$repositoryId|$repositoryType")
+        return client.get(ServiceRepositoryResource::class).get(
+            projectId = projectId,
+            repositoryId = repositoryId,
+            repositoryType = repositoryType
+        )
+    }
+
+    override fun enablePac(
+        appCode: String?,
+        apigwType: String?,
+        userId: String,
+        projectId: String,
+        repositoryHashId: String
+    ): Result<Boolean> {
+        logger.info("OPENAPI_REPOSITORY_V4|$userId|enable PAC of repo in project|$projectId|$repositoryHashId")
+        return client.get(ServiceRepositoryPacResource::class).enablePac(
+            userId = userId,
+            projectId = projectId,
+            repositoryHashId = repositoryHashId
+        )
+    }
+
+    override fun disablePac(
+        appCode: String?,
+        apigwType: String?,
+        userId: String,
+        projectId: String,
+        repositoryHashId: String
+    ): Result<Boolean> {
+        logger.info("OPENAPI_REPOSITORY_V4|$userId|disable PAC of repo in project|$projectId|$repositoryHashId")
+        return client.get(ServiceRepositoryPacResource::class).disablePac(
+            userId = userId,
+            projectId = projectId,
+            repositoryHashId = repositoryHashId
         )
     }
 

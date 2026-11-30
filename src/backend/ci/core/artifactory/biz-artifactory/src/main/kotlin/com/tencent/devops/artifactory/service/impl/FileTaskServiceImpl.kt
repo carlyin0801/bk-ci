@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -153,7 +153,7 @@ class FileTaskServiceImpl : FileTaskService {
                 archiveFileService.downloadFile(userId, destPath, FileOutputStream(tmpFile))
                 fileTaskDao.updateFileTaskStatus(dslContext, taskId, FileTaskStatusEnum.DONE.status)
             } catch (e: Exception) {
-                logger.error("fail to download file:taskId=$taskId", e)
+                logger.error("BKSystemErrorMonitor|downloadFile|$taskId|error=${e.message}", e)
                 // 清理文件
                 tmpFile.delete()
                 fileTaskDao.updateFileTaskStatus(dslContext, taskId, FileTaskStatusEnum.ERROR.status)

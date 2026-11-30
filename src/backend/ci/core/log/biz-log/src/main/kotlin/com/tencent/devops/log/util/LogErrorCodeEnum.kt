@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -31,6 +31,6 @@ enum class LogErrorCodeEnum(
     val errorCode: Int,
     val formatErrorMessage: String
 ) {
-    PRINT_QUEUE_LIMIT(errorCode = 2108001, formatErrorMessage = "log print queue exceeds the limit"),
-    PRINT_IS_DISABLED(errorCode = 2108002, formatErrorMessage = "log print config is disabled")
+    PRINT_QUEUE_LIMIT(errorCode = 2108005, formatErrorMessage = "log print queue exceeds the limit"),
+    PRINT_IS_DISABLED(errorCode = 2108006, formatErrorMessage = "log print config is disabled")
 }

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -45,24 +45,37 @@ class ServiceTicketAuthResourceImpl @Autowired constructor(
     override fun certInfo(callBackInfo: CallbackRequestDTO, token: String): CallbackBaseResponseDTO? {
         val method = callBackInfo.method
         val page = callBackInfo.page
-        val projectId = callBackInfo.filter.parent?.id ?: "" // FETCH_INSTANCE_INFO场景下iam不会传parentId
+        val projectId = callBackInfo.filter.parent?.id // FETCH_INSTANCE_INFO场景下iam不会传parentId
         when (method) {
             CallbackMethodEnum.LIST_INSTANCE -> {
-                return authCertService.getCert(projectId, page.offset.toInt(), page.limit.toInt(), token)
+                return authCertService.getCert(
+                    projectId = projectId ?: "",
+                    offset = page.offset.toInt(),
+                    limit = page.limit.toInt(),
+                    token = token
+                )
             }
+
             CallbackMethodEnum.FETCH_INSTANCE_INFO -> {
                 val ids = callBackInfo.filter.idList.map { it.toString() }
-                return authCertService.getCertInfo(ids, token)
+                return authCertService.getCertInfo(
+                    projectId = projectId,
+                    ids = ids,
+                    token = token
+                )
             }
+
             CallbackMethodEnum.SEARCH_INSTANCE -> {
                 return authCertService.searchCert(
-                    projectId = projectId,
+                    projectId = projectId ?: "",
                     keyword = callBackInfo.filter.keyword,
                     limit = page.limit.toInt(),
                     offset = page.offset.toInt(),
                     token = token
                 )
             }
+
+            else -> {}
         }
         return null
     }
@@ -70,29 +83,37 @@ class ServiceTicketAuthResourceImpl @Autowired constructor(
     override fun credentialInfo(callBackInfo: CallbackRequestDTO, token: String): CallbackBaseResponseDTO? {
         val method = callBackInfo.method
         val page = callBackInfo.page
-        val projectId = callBackInfo.filter.parent?.id ?: "" // FETCH_INSTANCE_INFO场景下iam不会传parentId
+        val projectId = callBackInfo.filter.parent?.id // FETCH_INSTANCE_INFO场景下iam不会传parentId
         when (method) {
             CallbackMethodEnum.LIST_INSTANCE -> {
                 return authCredentialService.getCredential(
-                    projectId,
-                    page.offset.toInt(),
-                    page.limit.toInt(),
-                    token
+                    projectId = projectId ?: "",
+                    offset = page.offset.toInt(),
+                    limit = page.limit.toInt(),
+                    token = token
                 )
             }
+
             CallbackMethodEnum.FETCH_INSTANCE_INFO -> {
                 val ids = callBackInfo.filter.idList.map { it.toString() }
-                return authCredentialService.getCredentialInfo(ids, token)
+                return authCredentialService.getCredentialInfo(
+                    projectId = projectId,
+                    ids = ids,
+                    token = token
+                )
             }
+
             CallbackMethodEnum.SEARCH_INSTANCE -> {
                 return authCredentialService.searchCredential(
-                    projectId = projectId,
+                    projectId = projectId ?: "",
                     keyword = callBackInfo.filter.keyword,
                     limit = page.limit.toInt(),
                     offset = page.offset.toInt(),
                     token = token
                 )
             }
+
+            else -> {}
         }
         return null
     }

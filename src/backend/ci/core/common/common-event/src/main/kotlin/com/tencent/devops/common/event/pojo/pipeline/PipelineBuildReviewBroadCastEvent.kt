@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,15 +29,15 @@ package com.tencent.devops.common.event.pojo.pipeline
 
 import com.tencent.devops.common.api.enums.BuildReviewType
 import com.tencent.devops.common.event.annotation.Event
-import com.tencent.devops.common.event.dispatcher.pipeline.mq.MQ
 import com.tencent.devops.common.event.enums.ActionType
+import com.tencent.devops.common.stream.constants.StreamBinding
 
 /**
  * 构建待审核的广播事件，用于通知等
  * @author royalhuang
  * @version 1.0
  */
-@Event(exchange = MQ.EXCHANGE_PIPELINE_BUILD_REVIEW_FANOUT)
+@Event(destination = StreamBinding.PIPELINE_BUILD_REVIEW_FANOUT)
 data class PipelineBuildReviewBroadCastEvent(
     override val source: String,
     override val projectId: String,
@@ -50,5 +50,10 @@ data class PipelineBuildReviewBroadCastEvent(
     val status: String,
     val stageId: String?,
     val taskId: String?,
-    val timeout: Boolean? = false
+    val timeout: Boolean? = false,
+    val reviewers: List<String>? = null,
+    // 审核是否需要填写审核参数
+    val hasReviewParams: Boolean? = null,
+    // stage 序号，用于生成审核跳转链接（reviewStageSeq）
+    val stageSeq: Int? = null
 ) : IPipelineEvent(actionType, source, projectId, pipelineId, userId, delayMills)

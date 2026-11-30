@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,6 +28,7 @@
 package com.tencent.devops.process.engine.pojo
 
 import com.tencent.devops.common.pipeline.enums.BuildStatus
+import java.time.LocalDateTime
 
 /**
  * 最后一次运行中的构建信息
@@ -40,6 +41,9 @@ data class LatestRunningBuild(
     val userId: String, // 最后一次运行中的构建信息
     val status: BuildStatus = BuildStatus.RUNNING,
     val taskCount: Int = 0,
+    val endTime: LocalDateTime? = null,
     val currentTaskId: String? = null,
-    val currentTaskName: String? = null
+    val currentTaskName: String? = null,
+    val executeCount: Int,
+    val debug: Boolean
 )

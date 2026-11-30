@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,19 +27,53 @@
 
 package com.tencent.devops.environment.dao
 
-import com.tencent.devops.environment.model.CreateNodeModel
+import com.tencent.devops.common.api.util.HashUtil
+import com.tencent.devops.environment.constant.T_NODE_NODE_ID
+import com.tencent.devops.environment.pojo.enums.NodeOperatorStatus
 import com.tencent.devops.environment.pojo.enums.NodeStatus
 import com.tencent.devops.environment.pojo.enums.NodeType
 import com.tencent.devops.model.environment.tables.TNode
+import com.tencent.devops.model.environment.tables.TNodeTags
 import com.tencent.devops.model.environment.tables.records.TNodeRecord
 import org.jooq.DSLContext
+import org.jooq.Field
+import org.jooq.OrderField
+import org.jooq.Record
+import org.jooq.Record1
 import org.jooq.Result
+import org.jooq.SelectConditionStep
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
+import java.sql.Timestamp
 import java.time.LocalDateTime
 
 @Suppress("ALL")
 @Repository
 class NodeDao {
+    fun updateDevopsAgentVersionByNodeId(dslContext: DSLContext, nodeId: Long, agentVersion: String) {
+        with(TNode.T_NODE) {
+            dslContext.update(this)
+                .set(AGENT_VERSION, agentVersion)
+                .where(NODE_ID.eq(nodeId))
+                .execute()
+        }
+    }
+
+    fun updateProjectId(
+        dslContext: DSLContext,
+        sourceProjectId: String,
+        targetProjectId: String,
+        nodeId: Long
+    ): Int {
+        return with(TNode.T_NODE) {
+            dslContext.update(this)
+                .set(PROJECT_ID, targetProjectId)
+                .where(PROJECT_ID.eq(sourceProjectId))
+                .and(NODE_ID.eq(nodeId))
+                .execute()
+        }
+    }
+
     fun get(dslContext: DSLContext, projectId: String, nodeId: Long): TNodeRecord? {
         with(TNode.T_NODE) {
             return dslContext.selectFrom(this)
@@ -49,20 +83,247 @@ class NodeDao {
         }
     }
 
-    fun listNodes(dslContext: DSLContext, projectId: String): List<TNodeRecord> {
+    fun listNodesWithPageLimitAndSearchCondition(
+        dslContext: DSLContext,
+        projectId: String,
+        limit: Int,
+        offset: Int,
+        nodeIp: String?,
+        displayName: String?,
+        createdUser: String?,
+        lastModifiedUser: String?,
+        keywords: String?,
+        nodeType: NodeType?,
+        nodeStatus: NodeStatus?,
+        agentVersion: String?,
+        osName: String?,
+        latestBuildPipelineId: String?,
+        latestBuildTimeStart: Long?,
+        latestBuildTimeEnd: Long?,
+        sortType: String?,
+        collation: String?,
+        tagValueIds: Set<Long>?,
+        operatorStatus: NodeOperatorStatus? = null,
+        nodeIpList: Set<String>? = null
+    ): List<TNodeRecord> {
+        return with(TNode.T_NODE) {
+            val dsl = dslContext.select(*TNode.T_NODE.fields()).from(this)
+            if (!tagValueIds.isNullOrEmpty()) {
+                dsl.leftJoin(TNodeTags.T_NODE_TAGS).on(NODE_ID.eq(TNodeTags.T_NODE_TAGS.NODE_ID))
+            }
+            val query = dsl.where(PROJECT_ID.eq(projectId))
+            conditions(
+                keywords = keywords,
+                query = query,
+                nodeIp = nodeIp,
+                displayName = displayName,
+                createdUser = createdUser,
+                lastModifiedUser = lastModifiedUser,
+                nodeType = nodeType,
+                nodeStatus = nodeStatus,
+                agentVersion = agentVersion,
+                osName = osName,
+                latestBuildPipelineId = latestBuildPipelineId,
+                latestBuildTimeStart = latestBuildTimeStart,
+                latestBuildTimeEnd = latestBuildTimeEnd,
+                sortType = sortType,
+                collation = collation,
+                tagValueIds = tagValueIds,
+                operatorStatus = operatorStatus,
+                nodeIpList = nodeIpList
+            )
+            query.limit(limit).offset(offset)
+                .fetchInto(this)
+        }
+    }
+
+    private fun <T : Record> TNode.conditions(
+        keywords: String?,
+        query: SelectConditionStep<T>,
+        nodeIp: String?,
+        displayName: String?,
+        createdUser: String?,
+        lastModifiedUser: String?,
+        nodeType: NodeType?,
+        nodeStatus: NodeStatus?,
+        agentVersion: String?,
+        osName: String?,
+        latestBuildPipelineId: String?,
+        latestBuildTimeStart: Long?,
+        latestBuildTimeEnd: Long?,
+        sortType: String?,
+        collation: String?,
+        tagValueIds: Set<Long>?,
+        nodeIds: List<Long>? = null,
+        operatorStatus: NodeOperatorStatus? = null,
+        nodeIpList: Set<String>? = null
+    ) {
+        if (!keywords.isNullOrEmpty()) {
+            query.and(NODE_IP.like("%$keywords%").or(DISPLAY_NAME.like("%$keywords%")))
+        }
+        if (!nodeIp.isNullOrEmpty()) {
+            // 支持多 IP 搜索：以英文逗号分隔多个 IP；单 IP 沿用模糊匹配以保持向后兼容，
+            // 多 IP 走精确 IN 匹配（更贴合"批量精确查找"的实际使用场景，性能也更好）
+            val nodeIps = nodeIp.split(",")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            when {
+                nodeIps.size == 1 -> query.and(NODE_IP.like("%${nodeIps[0]}%"))
+                nodeIps.size > 1 -> query.and(NODE_IP.`in`(nodeIps))
+            }
+        } else if (!nodeIpList.isNullOrEmpty()) {
+            query.and(NODE_IP.`in`(nodeIpList))
+        }
+        if (!displayName.isNullOrEmpty()) {
+            query.and(DISPLAY_NAME.like("%$displayName%"))
+        }
+        if (!createdUser.isNullOrEmpty()) {
+            query.and(CREATED_USER.like("%$createdUser%"))
+        }
+        if (!lastModifiedUser.isNullOrEmpty()) {
+            query.and(LAST_MODIFY_USER.like("%$lastModifiedUser%"))
+        }
+        if (nodeType != null) {
+            query.and(NODE_TYPE.eq(nodeType.name))
+        } else {
+            /*除非特别指定，暂不显示内部NodeType类型*/
+            query.and(NODE_TYPE.`in`(NodeType.coreTypesName()))
+        }
+        if (nodeStatus != null) {
+            query.and(NODE_STATUS.eq(nodeStatus.name))
+        }
+        // 操作人状态过滤：等值匹配 OPERATOR_STATUS 列；列由 CMDB / CC 同步任务每周期回写
+        if (operatorStatus != null) {
+            query.and(OPERATOR_STATUS.eq(operatorStatus.code))
+        }
+        if (!agentVersion.isNullOrEmpty()) {
+            query.and(AGENT_VERSION.like("%$agentVersion%"))
+        }
+        if (!osName.isNullOrEmpty()) {
+            query.and(OS_NAME.like("%$osName%"))
+        }
+        if (!latestBuildPipelineId.isNullOrEmpty()) {
+            query.and(LAST_BUILD_PIPELINE_ID.like("%$latestBuildPipelineId%"))
+        }
+
+        if (latestBuildTimeStart != null && latestBuildTimeStart > 0) {
+            query.and(LAST_BUILD_TIME.ge(Timestamp(latestBuildTimeStart).toLocalDateTime()))
+        }
+        if (latestBuildTimeEnd != null && latestBuildTimeEnd > 0) {
+            query.and(LAST_BUILD_TIME.le(Timestamp(latestBuildTimeEnd).toLocalDateTime()))
+        }
+        if (!tagValueIds.isNullOrEmpty()) {
+            query.and(TNodeTags.T_NODE_TAGS.TAG_VALUE_ID.`in`(tagValueIds))
+        }
+        if (!nodeIds.isNullOrEmpty()) {
+            query.and(NODE_ID.`in`(nodeIds))
+        }
+        when (sortType) {
+            /*别名*/"displayName" -> query.orderBy(DISPLAY_NAME.transferOrder(collation))
+            /*IP*/"nodeIp" -> query.orderBy(NODE_IP.transferOrder(collation))
+            /*操作系统*/"osName" -> query.orderBy(OS_NAME.transferOrder(collation))
+            /*Agent 状态*/"nodeStatus" -> query.orderBy(NODE_STATUS.transferOrder(collation))
+            /*导入人*/"createdUser" -> query.orderBy(CREATED_USER.transferOrder(collation))
+            /*最近修改人*/"lastModifiedUser" -> query.orderBy(LAST_MODIFY_USER.transferOrder(collation))
+            /*最近修改时间*/"lastModifiedTime" -> query.orderBy(LAST_MODIFY_TIME.transferOrder(collation))
+            /*用途*/"nodeType" -> query.orderBy(NODE_TYPE.transferOrder(collation))
+            /*最近执行流水线*/"latestBuildPipelineId" -> query.orderBy(
+            LAST_BUILD_PIPELINE_ID.transferOrder(
+                collation
+            )
+        )
+            /*最近执行时间*/"latestBuildTime" -> query.orderBy(LAST_BUILD_TIME.transferOrder(collation))
+            else -> query.orderBy(LAST_MODIFY_TIME.desc())
+        }
+    }
+
+    private fun <T> Field<T>.transferOrder(collation: String?): OrderField<T> {
+        return if (collation == "ASC") {
+            this.asc()
+        } else {
+            this.desc()
+        }
+    }
+
+    fun countForAuthWithSearchCondition(
+        dslContext: DSLContext,
+        projectId: String?,
+        nodeIp: String?,
+        displayName: String?,
+        createdUser: String?,
+        lastModifiedUser: String?,
+        keywords: String?,
+        nodeType: NodeType?,
+        nodeStatus: NodeStatus?,
+        agentVersion: String?,
+        osName: String?,
+        latestBuildPipelineId: String?,
+        latestBuildTimeStart: Long?,
+        latestBuildTimeEnd: Long?,
+        sortType: String?,
+        collation: String?,
+        tagValueIds: Set<Long>?,
+        nodeIds: List<Long>? = null,
+        operatorStatus: NodeOperatorStatus? = null,
+        nodeIpList: Set<String>? = null
+    ): Int {
         with(TNode.T_NODE) {
-            return dslContext.selectFrom(this)
+            val dsl = dslContext.selectCount().from(TNode.T_NODE)
+            if (!tagValueIds.isNullOrEmpty()) {
+                dsl.leftJoin(TNodeTags.T_NODE_TAGS).on(NODE_ID.eq(TNodeTags.T_NODE_TAGS.NODE_ID))
+            }
+            val query = dsl.where(PROJECT_ID.eq(projectId))
+            conditions(
+                keywords = keywords,
+                query = query,
+                nodeIp = nodeIp,
+                displayName = displayName,
+                createdUser = createdUser,
+                lastModifiedUser = lastModifiedUser,
+                nodeType = nodeType,
+                nodeStatus = nodeStatus,
+                agentVersion = agentVersion,
+                osName = osName,
+                latestBuildPipelineId = latestBuildPipelineId,
+                latestBuildTimeStart = latestBuildTimeStart,
+                latestBuildTimeEnd = latestBuildTimeEnd,
+                sortType = sortType,
+                collation = collation,
+                tagValueIds = tagValueIds,
+                nodeIds = nodeIds,
+                operatorStatus = operatorStatus,
+                nodeIpList = nodeIpList
+            )
+            return query.fetchOne(0, Int::class.java)!!
+        }
+    }
+
+    fun listNodes(dslContext: DSLContext, projectId: String, nodeType: NodeType? = null): List<TNodeRecord> {
+        with(TNode.T_NODE) {
+            val query = dslContext.selectFrom(this)
                 .where(PROJECT_ID.eq(projectId))
-                .orderBy(NODE_ID.desc())
+
+            if (nodeType != null) {
+                query.and(NODE_TYPE.eq(nodeType.name))
+            } else {
+                /*除非特别指定，暂不显示内部NodeType类型*/
+                query.and(NODE_TYPE.`in`(NodeType.coreTypesName()))
+            }
+            return query.orderBy(NODE_ID.desc())
                 .fetch()
         }
     }
 
-    fun listThirdpartyNodes(dslContext: DSLContext, projectId: String): List<TNodeRecord> {
+    fun listThirdpartyNodes(
+        dslContext: DSLContext,
+        projectId: String,
+        nodeIds: Collection<Long>? = null
+    ): List<TNodeRecord> {
         with(TNode.T_NODE) {
             return dslContext.selectFrom(this)
                 .where(PROJECT_ID.eq(projectId))
                 .and(NODE_TYPE.eq(NodeType.THIRDPARTY.name))
+                .let { if (nodeIds != null) it.and(NODE_ID.`in`(nodeIds)) else it }
                 .orderBy(NODE_ID.desc())
                 .fetch()
         }
@@ -78,39 +339,109 @@ class NodeDao {
         }
     }
 
-    fun listServerAndDevCloudNodes(dslContext: DSLContext, projectId: String): List<TNodeRecord> {
+    fun listByIds(
+        dslContext: DSLContext,
+        projectId: String,
+        nodeIds: Collection<Long>,
+        nodeIp: String? = null,
+        displayName: String? = null,
+        createdUser: String? = null,
+        nodeStatus: NodeStatus? = null,
+        nodeType: NodeType? = null
+    ): List<TNodeRecord> {
         with(TNode.T_NODE) {
-            return dslContext.selectFrom(this)
-                .where(PROJECT_ID.eq(projectId))
-                .and(
-                    NODE_TYPE.`in`(
-                        NodeType.CMDB.name,
-                        NodeType.OTHER.name,
-                        NodeType.DEVCLOUD.name
-                    )
-                )
-                .orderBy(NODE_ID.desc())
-                .fetch()
-        }
-    }
-
-    fun listByIds(dslContext: DSLContext, projectId: String, nodeIds: Collection<Long>): List<TNodeRecord> {
-        with(TNode.T_NODE) {
-            return dslContext.selectFrom(this)
+            val dsl = dslContext.selectFrom(this)
                 .where(PROJECT_ID.eq(projectId))
                 .and(NODE_ID.`in`(nodeIds))
-                .orderBy(NODE_ID.desc())
+            if (!nodeIp.isNullOrEmpty()) {
+                dsl.and(NODE_IP.like("%$nodeIp%"))
+            }
+            if (!displayName.isNullOrEmpty()) {
+                dsl.and(DISPLAY_NAME.like("%$displayName%"))
+            }
+            if (!createdUser.isNullOrEmpty()) {
+                dsl.and(CREATED_USER.like("%$createdUser%"))
+            }
+            if (nodeStatus != null) {
+                dsl.and(NODE_STATUS.eq(nodeStatus.name))
+            }
+            if (nodeType != null) {
+                dsl.and(NODE_TYPE.eq(nodeType.name))
+            }
+            return dsl.orderBy(NODE_ID.desc())
                 .fetch()
         }
     }
 
-    fun countImportNode(dslContext: DSLContext, projectId: String): Int {
+    /**
+     * 从候选节点中过滤出指定节点类型的节点，只返回 nodeId
+     */
+    fun listNodeIdsByType(
+        dslContext: DSLContext,
+        projectId: String,
+        nodeIds: Set<Long>,
+        nodeTypes: Set<String>
+    ): Set<Long> {
+        if (nodeIds.isEmpty() || nodeTypes.isEmpty()) {
+            return emptySet()
+        }
+        return with(TNode.T_NODE) {
+            dslContext.select(NODE_ID).from(this)
+                .where(PROJECT_ID.eq(projectId))
+                .and(NODE_ID.`in`(nodeIds))
+                .and(NODE_TYPE.`in`(nodeTypes))
+                .fetch()
+                .mapTo(mutableSetOf()) { it[NODE_ID] }
+        }
+    }
+
+    /**
+     * 查询节点的类型，返回 nodeId -> nodeType
+     */
+    fun fetchNodeWithType(dslContext: DSLContext, projectId: String, nodeIds: Set<Long>): Map<Long, String> {
+        if (nodeIds.isEmpty()) {
+            return emptyMap()
+        }
         with(TNode.T_NODE) {
-            return dslContext.selectCount()
+            return dslContext.select(NODE_ID, NODE_TYPE)
                 .from(this)
                 .where(PROJECT_ID.eq(projectId))
-                .and(NODE_TYPE.`in`(NodeType.CMDB.name, NodeType.OTHER.name))
-                .fetchOne(0, Int::class.java)!!
+                .and(NODE_ID.`in`(nodeIds))
+                .fetch()
+                .associate { it[NODE_ID] to it[NODE_TYPE] }
+        }
+    }
+
+    fun listNodesByIdListWithPageLimit(
+        dslContext: DSLContext,
+        projectId: String,
+        nodeIp: String?,
+        displayName: String?,
+        createdUser: String?,
+        nodeStatus: NodeStatus?,
+        limit: Int,
+        offset: Int,
+        nodeIds: Collection<Long>
+    ): List<TNodeRecord> {
+        with(TNode.T_NODE) {
+            val dsl = dslContext.selectFrom(this)
+                .where(PROJECT_ID.eq(projectId))
+                .and(NODE_ID.`in`(nodeIds))
+            if (!nodeIp.isNullOrEmpty()) {
+                dsl.and(NODE_IP.like("%$nodeIp%"))
+            }
+            if (!displayName.isNullOrEmpty()) {
+                dsl.and(DISPLAY_NAME.like("%$displayName%"))
+            }
+            if (!createdUser.isNullOrEmpty()) {
+                dsl.and(CREATED_USER.like("%$createdUser%"))
+            }
+            if (nodeStatus != null) {
+                dsl.and(NODE_STATUS.eq(nodeStatus.name))
+            }
+            return dsl.orderBy(NODE_ID.desc())
+                .limit(limit).offset(offset)
+                .fetch()
         }
     }
 
@@ -145,16 +476,6 @@ class NodeDao {
         }
     }
 
-    fun listServerNodesByIps(dslContext: DSLContext, projectId: String, ips: List<String>): List<TNodeRecord> {
-        with(TNode.T_NODE) {
-            return dslContext.selectFrom(this)
-                .where(PROJECT_ID.eq(projectId))
-                .and(NODE_IP.`in`(ips))
-                .and(NODE_TYPE.`in`(NodeType.CMDB.name, NodeType.OTHER.name))
-                .fetch()
-        }
-    }
-
     fun listAllByIds(dslContext: DSLContext, projectId: String, nodeIds: Collection<Long>): List<TNodeRecord> {
         with(TNode.T_NODE) {
             return dslContext.selectFrom(this)
@@ -162,6 +483,20 @@ class NodeDao {
                 .and(NODE_ID.`in`(nodeIds))
                 .orderBy(NODE_ID.desc())
                 .fetch()
+        }
+    }
+
+    fun countByNodeType(
+        dslContext: DSLContext,
+        projectId: String,
+        nodeType: NodeType
+    ): Long {
+        with(TNode.T_NODE) {
+            return dslContext.selectCount()
+                .from(this)
+                .where(PROJECT_ID.eq(projectId))
+                .and(NODE_TYPE.`in`(nodeType.name))
+                .fetchOne(0, Long::class.java)!!
         }
     }
 
@@ -173,7 +508,7 @@ class NodeDao {
     ): Result<TNodeRecord> {
         with(TNode.T_NODE) {
             val condition = mutableListOf(PROJECT_ID.eq(projectId), DISPLAY_NAME.eq(displayName))
-            if (nodeType != null && nodeType.isNotEmpty()) {
+            if (!nodeType.isNullOrEmpty()) {
                 condition.add(NODE_TYPE.`in`(nodeType))
             }
             return dslContext.selectFrom(this)
@@ -190,37 +525,52 @@ class NodeDao {
         osName: String,
         status: NodeStatus,
         type: NodeType,
-        userId: String
-    ): Long /** Node ID **/ {
+        userId: String,
+        agentVersion: String?
+    ): Long
+            /** Node ID **/
+    {
+        var nodeId = 0L
         with(TNode.T_NODE) {
-            return dslContext.insertInto(
-                this,
-                PROJECT_ID,
-                NODE_IP,
-                NODE_NAME,
-                OS_NAME,
-                NODE_STATUS,
-                NODE_TYPE,
-                CREATED_USER,
-                CREATED_TIME,
-                LAST_MODIFY_USER,
-                LAST_MODIFY_TIME
-            )
-                .values(
-                    projectId,
-                    ip,
-                    name,
-                    osName,
-                    status.name,
-                    type.name,
-                    userId,
-                    LocalDateTime.now(),
-                    userId,
-                    LocalDateTime.now()
+            dslContext.transaction { configuration ->
+                val transactionContext = DSL.using(configuration)
+                nodeId = transactionContext.insertInto(
+                    this,
+                    PROJECT_ID,
+                    NODE_IP,
+                    NODE_NAME,
+                    OS_NAME,
+                    NODE_STATUS,
+                    NODE_TYPE,
+                    CREATED_USER,
+                    CREATED_TIME,
+                    LAST_MODIFY_USER,
+                    LAST_MODIFY_TIME,
+                    AGENT_VERSION
                 )
-                .returning(NODE_ID)
-                .fetchOne()!!.nodeId
+                    .values(
+                        projectId,
+                        ip,
+                        name,
+                        osName,
+                        status.name,
+                        type.name,
+                        userId,
+                        LocalDateTime.now(),
+                        userId,
+                        LocalDateTime.now(),
+                        agentVersion
+                    )
+                    .returning(NODE_ID)
+                    .fetchOne()!!.nodeId
+                val hashId = HashUtil.encodeLongId(nodeId)
+                transactionContext.update(this)
+                    .set(NODE_HASH_ID, hashId)
+                    .where(NODE_ID.eq(nodeId))
+                    .execute()
+            }
         }
+        return nodeId
     }
 
     fun insertNodeStringIdAndDisplayName(
@@ -243,75 +593,14 @@ class NodeDao {
 
     fun updateNodeStatus(
         dslContext: DSLContext,
-        id: Long,
+        ids: Set<Long>,
         status: NodeStatus
     ) {
         with(TNode.T_NODE) {
             dslContext.update(this)
                 .set(NODE_STATUS, status.name)
-                .where(NODE_ID.eq(id))
+                .where(NODE_ID.`in`(ids))
                 .execute()
-        }
-    }
-
-    fun batchAddNode(dslContext: DSLContext, nodes: List<CreateNodeModel>) {
-        if (nodes.isEmpty()) {
-            return
-        }
-
-        val now = LocalDateTime.now()
-        with(TNode.T_NODE) {
-            val addStep = nodes.map {
-                dslContext.insertInto(
-                    this,
-                    NODE_STRING_ID,
-                    PROJECT_ID,
-                    NODE_IP,
-                    NODE_NAME,
-                    NODE_STATUS,
-                    NODE_TYPE,
-                    NODE_CLUSTER_ID,
-                    NODE_NAMESPACE,
-                    CREATED_USER,
-                    CREATED_TIME,
-                    EXPIRE_TIME,
-                    OS_NAME,
-                    OPERATOR,
-                    BAK_OPERATOR,
-                    AGENT_STATUS,
-                    DISPLAY_NAME,
-                    IMAGE,
-                    TASK_ID,
-                    LAST_MODIFY_TIME,
-                    LAST_MODIFY_USER,
-                    PIPELINE_REF_COUNT,
-                    LAST_BUILD_TIME
-                ).values(
-                    it.nodeStringId,
-                    it.projectId,
-                    it.nodeIp,
-                    it.nodeName,
-                    it.nodeStatus,
-                    it.nodeType,
-                    it.nodeClusterId,
-                    it.nodeNamespace,
-                    it.createdUser,
-                    now,
-                    it.expireTime,
-                    it.osName,
-                    it.operator,
-                    it.bakOperator,
-                    it.agentStatus,
-                    it.displayName,
-                    it.image,
-                    it.taskId,
-                    now,
-                    it.createdUser,
-                    it.pipelineRefCount,
-                    it.lastBuildTime
-                )
-            }
-            dslContext.batch(addStep).execute()
         }
     }
 
@@ -328,7 +617,13 @@ class NodeDao {
         }
     }
 
-    fun listNodesByType(dslContext: DSLContext, projectId: String, nodeType: String): List<TNodeRecord> {
+    fun listNodesByType(
+        dslContext: DSLContext,
+        projectId: String,
+        nodeType: String,
+        limit: Int? = null,
+        offset: Int? = null
+    ): List<TNodeRecord> {
         with(TNode.T_NODE) {
             return dslContext.selectFrom(this)
                 .where(NODE_TYPE.eq(nodeType))
@@ -336,33 +631,59 @@ class NodeDao {
                 .and(NODE_STATUS.ne(NodeStatus.CREATING.name))
                 .and(NODE_STATUS.ne(NodeStatus.DELETING.name))
                 .and(NODE_STATUS.ne(NodeStatus.DELETED.name))
+                .let { if (limit != null && offset != null) it.limit(limit).offset(offset) else it }
                 .fetch()
         }
     }
 
-    fun listAllNodes(dslContext: DSLContext): Result<TNodeRecord> {
+    fun updateCreatedUser(
+        dslContext: DSLContext,
+        nodeId: Long,
+        userId: String,
+        operatorStatus: NodeOperatorStatus? = null
+    ) {
         with(TNode.T_NODE) {
-            return dslContext.selectFrom(this)
-                .fetch()
-        }
-    }
-
-    fun updateCreatedUser(dslContext: DSLContext, nodeId: Long, userId: String) {
-        with(TNode.T_NODE) {
-            dslContext.update(this)
+            val update = dslContext.update(this)
                 .set(CREATED_USER, userId)
-                .where(NODE_ID.eq(nodeId))
+            if (operatorStatus != null) {
+                update.set(OPERATOR_STATUS, operatorStatus.code)
+            }
+            update.where(NODE_ID.eq(nodeId))
                 .execute()
         }
     }
 
-    fun updateDisplayName(dslContext: DSLContext, nodeId: Long, nodeName: String, userId: String): Int {
+    fun batchUpdateNodeCreatedUser(
+        dslContext: DSLContext,
+        nodeIdList: List<Long>,
+        userId: String,
+        operatorStatus: NodeOperatorStatus? = null
+    ) {
+        with(TNode.T_NODE) {
+            val update = dslContext.update(this)
+                .set(CREATED_USER, userId)
+            if (operatorStatus != null) {
+                update.set(OPERATOR_STATUS, operatorStatus.code)
+            }
+            update.where(NODE_ID.`in`(nodeIdList))
+                .execute()
+        }
+    }
+
+    fun updateDisplayName(
+        dslContext: DSLContext,
+        nodeId: Long,
+        nodeName: String,
+        userId: String,
+        projectId: String
+    ): Int {
         with(TNode.T_NODE) {
             return dslContext.update(this)
                 .set(DISPLAY_NAME, nodeName)
                 .set(LAST_MODIFY_USER, userId)
                 .set(LAST_MODIFY_TIME, LocalDateTime.now())
                 .where(NODE_ID.eq(nodeId))
+                .and(PROJECT_ID.eq(projectId))
                 .execute()
         }
     }
@@ -382,36 +703,6 @@ class NodeDao {
                     .where(PROJECT_ID.eq(projectId))
                     .and(DISPLAY_NAME.eq(displayName))
                     .fetchOne(0, Long::class.java)!! > 0
-            }
-        }
-    }
-
-    fun listPage(dslContext: DSLContext, page: Int, pageSize: Int, name: String?): List<TNodeRecord> {
-        with(TNode.T_NODE) {
-            return if (name.isNullOrBlank()) {
-                dslContext.selectFrom(this)
-                    .limit(pageSize).offset((page - 1) * pageSize)
-                    .fetch()
-            } else {
-                dslContext.selectFrom(this)
-                    .where(NODE_NAME.like("%$name%"))
-                    .limit(pageSize).offset((page - 1) * pageSize)
-                    .fetch()
-            }
-        }
-    }
-
-    fun count(dslContext: DSLContext, name: String?): Int {
-        with(TNode.T_NODE) {
-            return if (name.isNullOrBlank()) {
-                dslContext.selectCount()
-                    .from(TNode.T_NODE)
-                    .fetchOne(0, Int::class.java)!!
-            } else {
-                dslContext.selectCount()
-                    .from(TNode.T_NODE)
-                    .where(NODE_NAME.like("%$name%"))
-                    .fetchOne(0, Int::class.java)!!
             }
         }
     }
@@ -446,6 +737,16 @@ class NodeDao {
         }
     }
 
+    fun countByNodeIdList(dslContext: DSLContext, projectId: String, nodeIds: Collection<Long>): Int {
+        with(TNode.T_NODE) {
+            return dslContext.selectCount()
+                .from(TNode.T_NODE)
+                .where(PROJECT_ID.eq(projectId))
+                .and(NODE_ID.`in`(nodeIds))
+                .fetchOne(0, Int::class.java)!!
+        }
+    }
+
     fun searchByDisplayName(
         dslContext: DSLContext,
         offset: Int,
@@ -475,10 +776,11 @@ class NodeDao {
         dslContext.executeUpdate(nodeRecord)
     }
 
-    fun updateLastBuildTime(dslContext: DSLContext, nodeId: Long, time: LocalDateTime) {
+    fun updateLastBuildTime(dslContext: DSLContext, pipelineId: String, nodeId: Long, time: LocalDateTime) {
         with(TNode.T_NODE) {
             dslContext.update(this)
                 .set(LAST_BUILD_TIME, time)
+                .set(LAST_BUILD_PIPELINE_ID, pipelineId)
                 .where(NODE_ID.eq(nodeId))
                 .execute()
         }
@@ -490,6 +792,55 @@ class NodeDao {
                 .set(PIPELINE_REF_COUNT, count)
                 .where(NODE_ID.eq(nodeId))
                 .execute()
+        }
+    }
+
+    fun getAllNode(
+        dslContext: DSLContext,
+        limit: Int,
+        offset: Int
+    ): Result<Record1<Long>>? {
+        with(TNode.T_NODE) {
+            return dslContext.select(NODE_ID.`as`(T_NODE_NODE_ID)).from(this)
+                .orderBy(CREATED_TIME.desc())
+                .limit(limit).offset(offset)
+                .fetch()
+        }
+    }
+
+    fun updateHashId(
+        dslContext: DSLContext,
+        id: Long,
+        hashId: String
+    ) {
+        with(TNode.T_NODE) {
+            dslContext.update(this)
+                .set(NODE_HASH_ID, hashId)
+                .where(NODE_ID.eq(id))
+                .and(NODE_HASH_ID.isNull)
+                .execute()
+        }
+    }
+
+    fun fetchProjectNodeCount(
+        dslContext: DSLContext,
+        projectId: String,
+        nodeIds: Collection<Long>? = null
+    ): Map<NodeType, Int> {
+        with(TNode.T_NODE) {
+            return dslContext.select(NODE_TYPE, DSL.count().`as`("COUNT"))
+                .from(this)
+                .where(PROJECT_ID.eq(projectId))
+                .let { if (nodeIds != null) it.and(NODE_ID.`in`(nodeIds)) else it }
+                .groupBy(NODE_TYPE)
+                .fetch().map { NodeType.get(it[NODE_TYPE] as String) to it["COUNT"] as Int }.toMap()
+        }
+    }
+
+    fun fetchNodeProject(dslContext: DSLContext): Set<String> {
+        with(TNode.T_NODE) {
+            return dslContext.select(PROJECT_ID).from(this).where(NODE_TYPE.eq(NodeType.THIRDPARTY.name))
+                .groupBy(PROJECT_ID).fetch().map { it[PROJECT_ID] }.toSet()
         }
     }
 }

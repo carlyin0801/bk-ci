@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,35 +27,71 @@
 
 package com.tencent.devops.dispatch.service
 
+import com.fasterxml.jackson.core.type.TypeReference
+import com.tencent.devops.auth.api.service.ServiceResourceMemberResource
 import com.tencent.devops.common.api.enums.AgentStatus
 import com.tencent.devops.common.api.exception.OperationException
 import com.tencent.devops.common.api.exception.RemoteServiceException
 import com.tencent.devops.common.api.pojo.AgentResult
 import com.tencent.devops.common.api.pojo.Page
 import com.tencent.devops.common.api.pojo.SimpleResult
+import com.tencent.devops.common.api.pojo.agent.UpgradeItem
 import com.tencent.devops.common.api.util.HashUtil
+import com.tencent.devops.common.api.util.JsonUtil
 import com.tencent.devops.common.api.util.PageUtil
 import com.tencent.devops.common.api.util.timestamp
+import com.tencent.devops.common.api.util.timestampmilli
+import com.tencent.devops.common.auth.api.AuthResourceType
 import com.tencent.devops.common.client.Client
+import com.tencent.devops.common.client.ClientTokenService
+import com.tencent.devops.common.event.dispatcher.SampleEventDispatcher
+import com.tencent.devops.common.event.enums.ActionType
+import com.tencent.devops.common.event.enums.PipelineBuildStatusBroadCastEventType
+import com.tencent.devops.common.event.pojo.pipeline.PipelineBuildStatusBroadCastEvent
+import com.tencent.devops.common.notify.enums.NotifyType
+import com.tencent.devops.common.pipeline.enums.BuildStatus
+import com.tencent.devops.common.pipeline.type.agent.ThirdPartyAgentDockerInfoDispatch
 import com.tencent.devops.common.redis.RedisOperation
+import com.tencent.devops.common.service.utils.HomeHostUtil
 import com.tencent.devops.dispatch.dao.ThirdPartyAgentBuildDao
-import com.tencent.devops.dispatch.pojo.ThirdPartyAgentPreBuildAgents
+import com.tencent.devops.dispatch.exception.DispatchRetryMQException
+import com.tencent.devops.dispatch.exception.ErrorCodeEnum
+import com.tencent.devops.dispatch.pojo.ThirdPartyAgentDispatchData
 import com.tencent.devops.dispatch.pojo.enums.PipelineTaskStatus
-import com.tencent.devops.dispatch.pojo.thirdPartyAgent.AgentBuildInfo
-import com.tencent.devops.dispatch.pojo.thirdPartyAgent.ThirdPartyBuildInfo
-import com.tencent.devops.dispatch.pojo.thirdPartyAgent.ThirdPartyBuildWithStatus
-import com.tencent.devops.dispatch.utils.ThirdPartyAgentLock
+import com.tencent.devops.dispatch.pojo.thirdpartyagent.AgentBuildInfo
+import com.tencent.devops.dispatch.pojo.thirdpartyagent.BuildJobType
+import com.tencent.devops.dispatch.pojo.thirdpartyagent.ThirdPartyAskInfo
+import com.tencent.devops.dispatch.pojo.thirdpartyagent.ThirdPartyAskResp
+import com.tencent.devops.dispatch.pojo.thirdpartyagent.ThirdPartyBuildDockerInfo
+import com.tencent.devops.dispatch.pojo.thirdpartyagent.ThirdPartyBuildInfo
+import com.tencent.devops.dispatch.pojo.thirdpartyagent.ThirdPartyBuildWithStatus
+import com.tencent.devops.dispatch.utils.TPACommonUtil
+import com.tencent.devops.dispatch.utils.ThirdPartyAgentUtils
 import com.tencent.devops.dispatch.utils.redis.ThirdPartyAgentBuildRedisUtils
-import com.tencent.devops.environment.api.thirdPartyAgent.ServiceThirdPartyAgentResource
-import com.tencent.devops.environment.pojo.thirdPartyAgent.ThirdPartyAgent
+import com.tencent.devops.environment.api.thirdpartyagent.ServiceThirdPartyAgentResource
+import com.tencent.devops.environment.pojo.DispatchStrategyConfig
+import com.tencent.devops.environment.pojo.EnabledStrategiesWithTags
+import com.tencent.devops.environment.pojo.enums.AgentType
+import com.tencent.devops.environment.pojo.thirdpartyagent.ThirdPartyAgent
+import com.tencent.devops.environment.pojo.thirdpartyagent.ThirdPartyAgentUpgradeByVersionInfo
 import com.tencent.devops.model.dispatch.tables.records.TDispatchThirdpartyAgentBuildRecord
+import com.tencent.devops.notify.api.service.ServiceNotifyMessageTemplateResource
+import com.tencent.devops.notify.pojo.SendNotifyMessageTemplateRequest
 import com.tencent.devops.process.api.service.ServiceBuildResource
-import com.tencent.devops.process.pojo.mq.PipelineAgentStartupEvent
+import jakarta.ws.rs.NotFoundException
+import java.time.LocalDateTime
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import org.jooq.DSLContext
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.dao.DeadlockLoserDataAccessException
 import org.springframework.stereotype.Service
-import javax.ws.rs.NotFoundException
 
 @Service
 @Suppress("ALL")
@@ -64,60 +100,131 @@ class ThirdPartyAgentService @Autowired constructor(
     private val thirdPartyAgentBuildRedisUtils: ThirdPartyAgentBuildRedisUtils,
     private val client: Client,
     private val redisOperation: RedisOperation,
-    private val thirdPartyAgentBuildDao: ThirdPartyAgentBuildDao
+    private val thirdPartyAgentBuildDao: ThirdPartyAgentBuildDao,
+    private val thirdPartyAgentDockerService: ThirdPartyAgentDockerService,
+    private val tokenService: ClientTokenService,
+    private val commonUtil: TPACommonUtil,
+    private val pipelineEventDispatcher: SampleEventDispatcher
 ) {
+    @Value("\${thirdagent.workerErrorTemplate:#{null}}")
+    val workerErrorRtxTemplate: String? = null
 
     fun queueBuild(
         agent: ThirdPartyAgent,
-        thirdPartyAgentWorkspace: String,
-        event: PipelineAgentStartupEvent
+        dispatchData: ThirdPartyAgentDispatchData,
+        retryCount: Int = 0,
+        envId: Long?
     ) {
-        with(event) {
-            val count = thirdPartyAgentBuildDao.add(
-                dslContext = dslContext,
-                projectId = projectId,
-                agentId = agent.agentId,
-                pipelineId = pipelineId,
-                buildId = buildId,
-                vmSeqId = vmSeqId,
-                thirdPartyAgentWorkspace = thirdPartyAgentWorkspace,
-                pipelineName = pipelineName,
-                buildNum = buildNo,
-                taskName = taskName,
-                agentIp = agent.ip,
-                nodeId = HashUtil.decodeIdToLong(agent.nodeId ?: "")
-            )
-            if (count != 1) {
-                logger.warn("Fail to add the third party agent build of ($buildId|$vmSeqId|${agent.agentId}|$count)")
-                throw OperationException("Fail to add the third party agent build")
+        with(dispatchData) {
+            try {
+                thirdPartyAgentBuildDao.add(
+                    dslContext = dslContext,
+                    projectId = projectId,
+                    agentId = agent.agentId,
+                    pipelineId = pipelineId,
+                    buildId = buildId,
+                    vmSeqId = vmSeqId,
+                    thirdPartyAgentWorkspace = dispatchType.workspace ?: "",
+                    pipelineName = pipelineName,
+                    buildNum = buildNo,
+                    taskName = taskName,
+                    agentIp = agent.ip,
+                    nodeId = HashUtil.decodeIdToLong(agent.nodeId ?: ""),
+                    dockerInfo = dispatchType.dockerInfo?.let {
+                        ThirdPartyAgentDockerInfoDispatch(
+                            agentId = id,
+                            secretKey = secretKey,
+                            info = it
+                        )
+                    },
+                    executeCount = executeCount,
+                    containerHashId = containerHashId,
+                    envId = envId,
+                    ignoreEnvAgentIds = ignoreEnvAgentIds,
+                    jobId = jobId,
+                    startUser = userId,
+                    stageId = stageId
+                )
+            } catch (e: DeadlockLoserDataAccessException) {
+                logger.warn("Fail to add the third party agent build of ($buildId|$vmSeqId|${agent.agentId}")
+                if (retryCount <= QUEUE_RETRY_COUNT) {
+                    queueBuild(
+                        agent = agent,
+                        dispatchData = dispatchData,
+                        retryCount = retryCount + 1,
+                        envId = envId
+                    )
+                } else {
+                    throw OperationException("Fail to add the third party agent build")
+                }
             }
         }
     }
 
-    fun getPreBuildAgents(projectId: String, pipelineId: String, vmSeqId: String): List<ThirdPartyAgentPreBuildAgents> {
-        val records = thirdPartyAgentBuildDao.getPreBuildAgent(
-            dslContext, projectId, pipelineId, vmSeqId
+    fun getPreBuildAgentIds(projectId: String, pipelineId: String, vmSeqId: String, size: Int): List<String> {
+        return thirdPartyAgentBuildDao.getPreBuildAgentIds(
+            dslContext = dslContext,
+            projectId = projectId,
+            pipelineId = pipelineId,
+            vmSeqId = vmSeqId,
+            size = size
         )
-        return records.map {
-            ThirdPartyAgentPreBuildAgents(
-                id = it.id,
-                projectId = it.projectId,
-                agentId = it.agentId,
-                buildId = it.buildId,
-                status = it.status,
-                createdTime = it.createdTime.timestamp()
-            )
-        }
     }
 
     fun getRunningBuilds(agentId: String): Int {
-        return thirdPartyAgentBuildDao.getRunningAndQueueBuilds(dslContext, agentId).size
+        return thirdPartyAgentBuildDao.getRunningAndQueueBuilds(dslContext, agentId, false).size
     }
 
-    fun startBuild(projectId: String, agentId: String, secretKey: String): AgentResult<ThirdPartyBuildInfo?> {
+    fun getDockerRunningBuilds(agentId: String): Int {
+        return thirdPartyAgentBuildDao.getRunningAndQueueBuilds(dslContext, agentId, true).size
+    }
+
+    /**
+     * 批量获取 agent 负载，返回 agentId -> Pair(普通任务数, Docker 任务数)，无任务的 agent 不在结果中
+     */
+    fun countRunningAndQueueByAgents(agentIds: Set<String>): Map<String, Pair<Int, Int>> {
+        return thirdPartyAgentBuildDao.countRunningAndQueueByAgents(dslContext, agentIds)
+    }
+
+    fun checkRunningAndSize(agentId: String, buildId: String, docker: Boolean): Pair<Boolean, Int> {
+        val records = thirdPartyAgentBuildDao.getRunningAndQueueBuilds(dslContext, agentId, docker)
+        val hasRun = records.any { it.first == buildId && it.second == PipelineTaskStatus.RUNNING.status }
+        return Pair(hasRun, records.size)
+    }
+
+    fun startBuild(
+        projectId: String,
+        agentId: String,
+        secretKey: String,
+        buildType: BuildJobType
+    ): AgentResult<ThirdPartyBuildInfo?> =
+        claimBuild(projectId, agentId, secretKey, buildType, lookupBeforeAuth = false)
+
+    /**
+     * 领取不加 agent 锁：入队只新增 QUEUE，领取只把 QUEUE 改为 RUNNING，调度侧按 RUNNING+QUEUE 算的并发数不变；
+     * 并发领取、取消、改派由 [ThirdPartyAgentBuildDao.claimQueueBuild] 的条件更新处理，抢输的留给下次 ask。
+     *
+     * @param lookupBeforeAuth 聚合 ask 的心跳已校验密钥并返回节点状态，可以先查队列，队列为空时不再查 agent；
+     * 独立的领取接口要靠本接口返回节点删除等状态，必须先校验 agent
+     */
+    private fun claimBuild(
+        projectId: String,
+        agentId: String,
+        secretKey: String,
+        buildType: BuildJobType,
+        lookupBeforeAuth: Boolean
+    ): AgentResult<ThirdPartyBuildInfo?> {
         // Get the queue status build by buildId and agentId
-        logger.debug("Start the third party agent($agentId) of project($projectId)")
         try {
+            val queued = if (lookupBeforeAuth) {
+                thirdPartyAgentBuildDao.fetchOneQueueBuild(dslContext, agentId, buildType) ?: run {
+                    logger.debug("There is not build by agent($agentId) in queue")
+                    return AgentResult(AgentStatus.IMPORT_OK, null)
+                }
+            } else {
+                null
+            }
+
             val agentResult = try {
                 client.get(ServiceThirdPartyAgentResource::class).getAgentById(projectId, agentId)
             } catch (e: RemoteServiceException) {
@@ -142,7 +249,7 @@ class ThirdPartyAgentService @Autowired constructor(
             if (agentResult.data!!.secretKey != secretKey) {
                 logger.warn(
                     "The secretKey($secretKey) is not match the expect one(${agentResult.data!!.secretKey} " +
-                        "of project($projectId) and agent($agentId)"
+                            "of project($projectId) and agent($agentId)"
                 )
                 throw NotFoundException("Fail to get the agent")
             }
@@ -152,34 +259,107 @@ class ThirdPartyAgentService @Autowired constructor(
                 throw NotFoundException("Fail to get the agent")
             }
 
-            logger.debug("Third party agent($agentId) start up")
-
-            val redisLock = ThirdPartyAgentLock(redisOperation, projectId, agentId)
-            try {
-                redisLock.lock()
-                val build = thirdPartyAgentBuildDao.fetchOneQueueBuild(dslContext, agentId) ?: run {
-                    logger.debug("There is not build by agent($agentId) in queue")
-                    return AgentResult(AgentStatus.IMPORT_OK, null)
-                }
-
-                logger.info("Start the build(${build.buildId}) of agent($agentId) and seq(${build.vmSeqId})")
-                thirdPartyAgentBuildDao.updateStatus(dslContext, build.id, PipelineTaskStatus.RUNNING)
-
-                try {
-                    client.get(ServiceThirdPartyAgentResource::class)
-                        .agentTaskStarted(projectId, build.pipelineId, build.buildId, build.vmSeqId, build.agentId)
-                } catch (e: RemoteServiceException) {
-                    logger.warn("notify agent task[$projectId|${build.buildId}|${build.vmSeqId}|$agentId]" +
-                        " claim failed, cause: ${e.message}")
-                }
-
-                return AgentResult(
-                    AgentStatus.IMPORT_OK,
-                    ThirdPartyBuildInfo(projectId, build.buildId, build.vmSeqId, build.workspace)
-                )
-            } finally {
-                redisLock.unlock()
+            val build = queued ?: thirdPartyAgentBuildDao.fetchOneQueueBuild(dslContext, agentId, buildType) ?: run {
+                logger.debug("There is not build by agent($agentId) in queue")
+                return AgentResult(AgentStatus.IMPORT_OK, null)
             }
+            if (!thirdPartyAgentBuildDao.claimQueueBuild(dslContext, build.id, agentId)) {
+                logger.info("The build(${build.buildId}) of agent($agentId) was claimed, finished or reassigned")
+                return AgentResult(AgentStatus.IMPORT_OK, null)
+            }
+
+            logger.info("Start the build(${build.buildId}) of agent($agentId) and seq(${build.vmSeqId})")
+
+            try {
+                client.get(ServiceThirdPartyAgentResource::class)
+                    .agentTaskStarted(
+                        build.projectId,
+                        build.pipelineId,
+                        build.buildId,
+                        build.vmSeqId,
+                        build.agentId
+                    )
+            } catch (e: RemoteServiceException) {
+                logger.warn(
+                    "notify agent task[$build.projectId|${build.buildId}|${build.vmSeqId}|$agentId]" +
+                            " claim failed, cause: ${e.message} agent project($projectId)"
+                )
+            }
+            pipelineEventDispatcher.dispatch(
+                // 第三方构建机启动
+                PipelineBuildStatusBroadCastEvent(
+                    source = "third-party-agent-start-$agentId", projectId = build.projectId,
+                    pipelineId = build.pipelineId, userId = "",
+                    buildId = build.buildId, taskId = null, actionType = ActionType.START,
+                    containerHashId = build.containerHashId, jobId = build.jobId, stageId = null,
+                    stepId = null, atomCode = null, executeCount = build.executeCount,
+                    buildStatus = BuildStatus.RUNNING.name,
+                    type = PipelineBuildStatusBroadCastEventType.BUILD_AGENT_START,
+                    labels = mapOf(
+                        PipelineBuildStatusBroadCastEvent.Labels::nodeType.name to
+                                "SELF_HOST",
+                        PipelineBuildStatusBroadCastEvent.Labels::agentId.name to
+                                build.agentId,
+                        PipelineBuildStatusBroadCastEvent.Labels::envHashId.name to
+                                (build.envId?.let { HashUtil.encodeLongId(it) } ?: ""),
+                        PipelineBuildStatusBroadCastEvent.Labels::nodeHashId.name to
+                                (build.nodeId?.let { HashUtil.encodeLongId(it) } ?: ""),
+                        PipelineBuildStatusBroadCastEvent.Labels::hostIp.name to
+                                build.agentIp
+                    )
+                )
+            )
+
+            // 第三方构建机docker启动获取镜像凭据
+            val dockerInfo = if (build.dockerInfo == null) {
+                null
+            } else {
+                JsonUtil.getObjectMapper().readValue(
+                    build.dockerInfo.data(),
+                    object : TypeReference<ThirdPartyAgentDockerInfoDispatch>() {}
+                )
+            }
+            var errMsg: String? = null
+            var buildDockerInfo: ThirdPartyBuildDockerInfo? = null
+            // 只有凭据ID的参与计算
+            if (dockerInfo != null) {
+                if ((
+                            dockerInfo.credential?.user.isNullOrBlank() &&
+                                    dockerInfo.credential?.password.isNullOrBlank()
+                            ) &&
+                    !(dockerInfo.credential?.credentialId.isNullOrBlank())
+                ) {
+                    val (userName, password) = try {
+                        ThirdPartyAgentUtils.getTicket(
+                            client = client,
+                            projectId = projectId,
+                            credInfo = dockerInfo.credential!!
+                        )
+                    } catch (e: Exception) {
+                        logger.error("$projectId agent docker build get ticket ${dockerInfo.credential} error", e)
+                        errMsg = e.message
+                        Pair(null, null)
+                    }
+                    dockerInfo.credential?.user = userName
+                    dockerInfo.credential?.password = password
+                }
+                buildDockerInfo = ThirdPartyBuildDockerInfo(dockerInfo)
+                buildDockerInfo.credential?.errMsg = errMsg
+            }
+
+            return AgentResult(
+                AgentStatus.IMPORT_OK,
+                ThirdPartyBuildInfo(
+                    projectId = build.projectId,
+                    buildId = build.buildId,
+                    vmSeqId = build.vmSeqId,
+                    workspace = build.workspace,
+                    pipelineId = build.pipelineId,
+                    dockerBuildInfo = buildDockerInfo,
+                    executeCount = build.executeCount,
+                    containerHashId = build.containerHashId
+                )
+            )
         } catch (ignored: Throwable) {
             logger.warn("Fail to start build for agent($agentId)", ignored)
             throw ignored
@@ -206,6 +386,37 @@ class ThirdPartyAgentService @Autowired constructor(
         } catch (t: Throwable) {
             logger.warn("Fail to check if agent can upgrade", t)
             AgentResult(AgentStatus.IMPORT_EXCEPTION, false)
+        }
+    }
+
+    fun checkIfCanUpgradeByVersionNew(
+        projectId: String,
+        agentId: String,
+        secretKey: String,
+        info: ThirdPartyAgentUpgradeByVersionInfo
+    ): AgentResult<UpgradeItem> {
+        return try {
+            val agentUpgradeResult = client.get(ServiceThirdPartyAgentResource::class)
+                .upgradeByVersionNew(projectId, agentId, secretKey, info)
+            return if (!agentUpgradeResult.data!!.agent && !agentUpgradeResult.data!!.worker &&
+                !agentUpgradeResult.data!!.jdk
+            ) {
+                agentUpgradeResult
+            } else {
+                thirdPartyAgentBuildRedisUtils.setThirdPartyAgentUpgrading(projectId, agentId)
+                agentUpgradeResult
+            }
+        } catch (t: Throwable) {
+            logger.warn("Fail to check if agent can upgrade", t)
+            AgentResult(
+                AgentStatus.IMPORT_EXCEPTION,
+                UpgradeItem(
+                    agent = false,
+                    worker = false,
+                    jdk = false,
+                    dockerInitFile = false
+                )
+            )
         }
     }
 
@@ -240,30 +451,85 @@ class ThirdPartyAgentService @Autowired constructor(
         }
     }
 
-    fun finishBuild(buildId: String, vmSeqId: String?, success: Boolean) {
+    fun finishBuild(
+        buildId: String,
+        vmSeqId: String?,
+        buildResult: Boolean,
+        executeCount: Int?,
+        timeInterval: Long?
+    ) {
+        val now = LocalDateTime.now().timestampmilli()
         if (vmSeqId.isNullOrBlank()) {
-            val records = thirdPartyAgentBuildDao.list(dslContext, buildId)
+            val records = thirdPartyAgentBuildDao.list(dslContext, buildId, executeCount)
             if (records.isEmpty()) {
                 return
             }
-            records.forEach {
-                finishBuild(it, success)
+            records.forEach { record ->
+                // 取消时兜底结束时间
+                commonUtil.updateQueueTime(
+                    projectId = record.projectId,
+                    pipelineId = record.pipelineId,
+                    buildId = record.buildId,
+                    vmSeqId = record.vmSeqId,
+                    executeCount = record.executeCount,
+                    createTime = null,
+                    endTime = now
+                )
+                finishBuild(record, buildResult, timeInterval)
             }
         } else {
-            val record = thirdPartyAgentBuildDao.get(dslContext, buildId, vmSeqId) ?: return
-            finishBuild(record, success)
+            val record = thirdPartyAgentBuildDao.getWithExecuteCount(
+                dslContext = dslContext,
+                buildId = buildId,
+                vmSeqId = vmSeqId,
+                executeCount = executeCount
+            ) ?: return
+            // 取消时兜底结束时间
+            commonUtil.updateQueueTime(
+                projectId = record.projectId,
+                pipelineId = record.pipelineId,
+                buildId = record.buildId,
+                vmSeqId = record.vmSeqId,
+                executeCount = record.executeCount,
+                createTime = null,
+                endTime = now
+            )
+            finishBuild(record, buildResult, timeInterval)
         }
     }
 
-    fun listAgentBuilds(agentId: String, page: Int?, pageSize: Int?): Page<AgentBuildInfo> {
+    // 这个方法在有executeCount前就是按build维度的，需要聚合下
+    fun listAgentBuilds(
+        agentId: String,
+        status: String?,
+        pipelineId: String?,
+        page: Int?,
+        pageSize: Int?
+    ): Page<AgentBuildInfo> {
         val pageNotNull = page ?: 0
         val pageSizeNotNull = pageSize ?: PageUtil.MAX_PAGE_SIZE
         val sqlLimit = PageUtil.convertPageSizeToSQLMAXLimit(pageNotNull, pageSizeNotNull)
         val offset = sqlLimit.offset
         val limit = sqlLimit.limit
 
-        val agentBuildCount = thirdPartyAgentBuildDao.countAgentBuilds(dslContext, agentId)
-        val agentBuilds = thirdPartyAgentBuildDao.listAgentBuilds(dslContext, agentId, offset, limit).map {
+        // 这个方法在有executeCount前就是按build维度的，需要聚合下
+        val agentBuildCount = thirdPartyAgentBuildDao.countAgentBuilds(
+            dslContext = dslContext,
+            agentId = agentId,
+            status = status,
+            pipelineId = pipelineId,
+            jobId = null
+        )
+        // 这个方法在有executeCount前就是按build维度的，需要聚合下
+        val agentBuilds = thirdPartyAgentBuildDao.listAgentBuilds(
+            dslContext = dslContext,
+            agentId = agentId,
+            status = status,
+            pipelineId = pipelineId,
+            jobId = null,
+            offset = offset,
+            limit = limit
+        ).map {
             AgentBuildInfo(
                 projectId = it.projectId,
                 agentId = it.agentId,
@@ -282,13 +548,20 @@ class ThirdPartyAgentService @Autowired constructor(
         return Page(pageNotNull, pageSizeNotNull, agentBuildCount, agentBuilds)
     }
 
-    private fun finishBuild(record: TDispatchThirdpartyAgentBuildRecord, success: Boolean) {
+    fun listLatestBuildPipelines(agentIds: List<String>): List<AgentBuildInfo> {
+        return thirdPartyAgentBuildDao.listLatestBuildPipelines(
+            dslContext = dslContext,
+            agentIds = agentIds
+        )
+    }
+
+    private fun finishBuild(record: TDispatchThirdpartyAgentBuildRecord, success: Boolean, timeInterval: Long?) {
         logger.info(
             "Finish the third party agent(${record.agentId}) build(${record.buildId}) " +
-                "of seq(${record.vmSeqId}) and status(${record.status})"
+                    "of seq(${record.vmSeqId}) and status(${record.status})"
         )
         val agentResult = client.get(ServiceThirdPartyAgentResource::class)
-            .getAgentById(record.projectId, record.agentId)
+            .getAgentByIdGlobal(record.projectId, record.agentId)
         if (agentResult.isNotOk()) {
             logger.warn("Fail to get the third party agent(${record.agentId}) because of ${agentResult.message}")
             throw RemoteServiceException("Fail to get the third party agent")
@@ -306,9 +579,37 @@ class ThirdPartyAgentService @Autowired constructor(
             vmSeqId = record.vmSeqId
         )
         thirdPartyAgentBuildDao.updateStatus(
-            dslContext, record.id,
-            if (success) PipelineTaskStatus.DONE else PipelineTaskStatus.FAILURE
+            dslContext = dslContext,
+            id = record.id,
+            status = if (success) PipelineTaskStatus.DONE else PipelineTaskStatus.FAILURE,
+            timeInterval = timeInterval
         )
+        with(record) {
+            pipelineEventDispatcher.dispatch(
+                // 第三方构建机结束
+                PipelineBuildStatusBroadCastEvent(
+                    source = "third-party-agent-end-$agentId", projectId = projectId,
+                    pipelineId = pipelineId, userId = "",
+                    buildId = buildId, taskId = null, actionType = ActionType.START,
+                    containerHashId = containerHashId, jobId = jobId, stageId = null,
+                    stepId = null, atomCode = null, executeCount = executeCount,
+                    buildStatus = BuildStatus.SUCCEED.name,
+                    type = PipelineBuildStatusBroadCastEventType.BUILD_AGENT_END,
+                    labels = mapOf(
+                        PipelineBuildStatusBroadCastEvent.Labels::nodeType.name to
+                                "SELF_HOST",
+                        PipelineBuildStatusBroadCastEvent.Labels::agentId.name to
+                                agentId,
+                        PipelineBuildStatusBroadCastEvent.Labels::envHashId.name to
+                                (envId?.let { HashUtil.encodeLongId(it) } ?: ""),
+                        PipelineBuildStatusBroadCastEvent.Labels::nodeHashId.name to
+                                (nodeId?.let { HashUtil.encodeLongId(it) } ?: ""),
+                        PipelineBuildStatusBroadCastEvent.Labels::hostIp.name to
+                                agentIp
+                    )
+                )
+            )
+        }
     }
 
     fun workerBuildFinish(projectId: String, agentId: String, secretKey: String, buildInfo: ThirdPartyBuildWithStatus) {
@@ -326,17 +627,368 @@ class ThirdPartyAgentService @Autowired constructor(
             throw NotFoundException("Fail to get the agent")
         }
 
-        client.get(ServiceBuildResource::class).workerBuildFinish(
-            projectId = projectId,
+        // 有些并发情况可能会导致在finish时AgentBuild状态没有被置为Done在这里改一下
+        val buildRecord = thirdPartyAgentBuildDao.getWithExecuteCount(
+            dslContext,
+            buildInfo.buildId,
+            buildInfo.vmSeqId,
+            executeCount = buildInfo.executeCount
+        )
+        if (buildRecord != null && (
+                    buildRecord.status != PipelineTaskStatus.DONE.status &&
+                            buildRecord.status != PipelineTaskStatus.FAILURE.status
+                    )
+        ) {
+            thirdPartyAgentBuildDao.updateStatus(
+                dslContext = dslContext,
+                id = buildRecord.id,
+                status = if (!buildInfo.success) {
+                    PipelineTaskStatus.FAILURE
+                } else {
+                    PipelineTaskStatus.DONE
+                },
+                timeInterval = null
+            )
+        }
+
+        // #9910 环境构建时遇到启动错误时调度到一个新的Agent
+        val ignoreAgentIds = if (buildRecord?.envId != null &&
+            !buildInfo.success &&
+            buildInfo.error != null &&
+            buildInfo.error?.errorCode == 2128040
+        ) {
+            val ignoreIds = mutableSetOf(agentResult.data!!.agentId)
+            if (buildRecord.ignoreEnvAgentIds != null) {
+                ignoreIds.addAll(JsonUtil.to(buildRecord.ignoreEnvAgentIds.data()))
+            }
+            ignoreIds
+        } else {
+            null
+        }
+
+        val (starter, sendNotify) = client.get(ServiceBuildResource::class).workerBuildFinish(
+            projectId = buildInfo.projectId,
             pipelineId = if (buildInfo.pipelineId.isNullOrBlank()) "dummyPipelineId" else buildInfo.pipelineId!!,
             buildId = buildInfo.buildId,
             vmSeqId = buildInfo.vmSeqId,
             nodeHashId = agentResult.data!!.nodeId,
-            simpleResult = SimpleResult(success = buildInfo.success, message = buildInfo.message)
+            executeCount = buildInfo.executeCount,
+            createMode = agentResult.data?.agentType == AgentType.CREATE,
+            simpleResult = SimpleResult(
+                success = buildInfo.success,
+                message = buildInfo.message,
+                error = buildInfo.error,
+                // #9910 环境构建时遇到启动错误时调度到一个新的Agent
+                ignoreAgentIds = ignoreAgentIds
+            )
+        ).data ?: return
+
+        // #9910 构建机worker失败时发送通知
+        if (workerErrorRtxTemplate.isNullOrBlank() ||
+            buildRecord == null ||
+            buildInfo.success ||
+            buildInfo.error == null ||
+            buildInfo.error?.errorCode != 2128040 ||
+            !sendNotify
+        ) {
+            return
+        }
+        // 构建需要使用构建的项目id跳转，防止是共享agent，agent链接使用上报的项目Id即可
+        val buildUrl = "${HomeHostUtil.innerServerHost()}/console/pipeline/${buildRecord.projectId}/" +
+                "${buildRecord.pipelineId}/detail/${buildRecord.buildId}/executeDetail"
+        val agentUrl = "${HomeHostUtil.innerServerHost()}/console/environment/$projectId/" +
+                "nodeDetail/${agentResult.data!!.nodeId}"
+        client.get(ServiceNotifyMessageTemplateResource::class).sendNotifyMessageByTemplate(
+            SendNotifyMessageTemplateRequest(
+                templateCode = workerErrorRtxTemplate!!,
+                notifyType = mutableSetOf(NotifyType.WEWORK.name),
+                titleParams = mapOf(
+                    "agentId" to agentResult.data!!.agentId,
+                    "projectCode" to buildRecord.projectId
+                ),
+                bodyParams = mapOf(
+                    "userId" to (starter ?: ""),
+                    "buildUrl" to buildUrl,
+                    "agentUrl" to agentUrl,
+                    "agentOwner" to agentResult.data!!.createUser
+                ),
+                receivers = if (!starter.isNullOrBlank()) {
+                    mutableSetOf(starter, agentResult.data!!.createUser)
+                } else {
+                    mutableSetOf(agentResult.data!!.createUser)
+                }
+            )
         )
+    }
+
+    private val askExecutor = ThreadPoolExecutor(
+        100,
+        100,
+        0L,
+        TimeUnit.MILLISECONDS,
+        LinkedBlockingQueue(3000)
+    )
+
+    fun ask(
+        projectId: String,
+        agentId: String,
+        secretKey: String,
+        info: ThirdPartyAskInfo
+    ): AgentResult<ThirdPartyAskResp> {
+        val heartBeatF = CompletableFuture.supplyAsync({
+            client.get(ServiceThirdPartyAgentResource::class).newHeartbeat(
+                projectId = projectId,
+                agentId = agentId,
+                secretKey = secretKey,
+                heartbeatInfo = info.heartbeat
+            )
+        }, askExecutor)
+
+        val upgradeF = if (info.askEnable.upgrade && info.upgrade != null) {
+            CompletableFuture.supplyAsync({
+                checkIfCanUpgradeByVersionNew(
+                    projectId = projectId,
+                    agentId = agentId,
+                    secretKey = secretKey,
+                    info = info.upgrade!!
+                )
+            }, askExecutor)
+        } else {
+            null
+        }
+
+        val buildType = BuildJobType.toEnum(info.askEnable.build)
+        val buildF = if (buildType != BuildJobType.NONE) {
+            CompletableFuture.supplyAsync({
+                claimBuild(projectId, agentId, secretKey, buildType, lookupBeforeAuth = true)
+            }, askExecutor)
+        } else {
+            null
+        }
+
+        val pipelineF = if (info.askEnable.pipeline) {
+            CompletableFuture.supplyAsync({
+                client.get(ServiceThirdPartyAgentResource::class).getPipelines(
+                    projectId = projectId,
+                    agentId = agentId,
+                    secretKey = secretKey
+                )
+            }, askExecutor)
+        } else {
+            null
+        }
+
+        val dockerDebugF = if (info.askEnable.dockerDebug) {
+            CompletableFuture.supplyAsync({
+                thirdPartyAgentDockerService.startDockerDebug(
+                    projectId = projectId, agentId = agentId, secretKey = secretKey
+                )
+            }, askExecutor)
+        } else {
+            null
+        }
+
+        val heartR = try {
+            heartBeatF.get()?.data
+        } catch (e: Exception) {
+            askExceptionDeal(agentId, e)
+            null
+        }
+        val buildR = try {
+            buildF?.get()?.data
+        } catch (e: Exception) {
+            askExceptionDeal(agentId, e)
+            null
+        }
+        val upgradeR = try {
+            upgradeF?.get()?.data
+        } catch (e: Exception) {
+            askExceptionDeal(agentId, e)
+            null
+        }
+        val pipelineR = try {
+            pipelineF?.get()?.data
+        } catch (e: Exception) {
+            askExceptionDeal(agentId, e)
+            null
+        }
+        val dockerDebugR = try {
+            dockerDebugF?.get()?.data
+        } catch (e: Exception) {
+            askExceptionDeal(agentId, e)
+            null
+        }
+
+        if (heartR == null && buildR == null && upgradeR == null && pipelineR == null && dockerDebugR == null) {
+            return AgentResult(1, "data is null")
+        }
+
+        return AgentResult(
+            status = 0,
+            message = null,
+            agentStatus = if (heartR != null) {
+                AgentStatus.fromString(heartR.agentStatus)
+            } else {
+                null
+            },
+            data = ThirdPartyAskResp(
+                heartbeat = heartR,
+                build = buildR,
+                upgrade = upgradeR,
+                pipeline = pipelineR,
+                debug = dockerDebugR
+            )
+        )
+    }
+
+    fun askExceptionDeal(agentId: String, e: Exception) {
+        return when (e) {
+            is CancellationException -> {
+                logger.warn("$agentId ask cancelled", e)
+            }
+
+            is ExecutionException -> {
+                logger.warn("$agentId ask exec error", e.cause)
+            }
+
+            is InterruptedException -> {
+                logger.warn("$agentId ask interrupted", e)
+            }
+
+            else -> {
+                logger.warn("$agentId ask unknow error", e)
+            }
+        }
+    }
+
+    fun countProjectJobRunningAndQueueAll(
+        pipelineId: String,
+        envId: Long,
+        jobId: String,
+        projectId: String
+    ): Long {
+        return thirdPartyAgentBuildDao.countProjectJobRunningAndQueueAll(
+            dslContext = dslContext,
+            pipelineId = pipelineId,
+            envId = envId,
+            jobId = jobId,
+            projectId = projectId
+        )
+    }
+
+    fun countAgentsJobRunningAndQueueAll(
+        projectId: String,
+        pipelineId: String,
+        envId: Long,
+        jobId: String,
+        agentIds: Set<String>
+    ): Map<String, Int> {
+        return thirdPartyAgentBuildDao.countAgentsJobRunningAndQueueAll(
+            dslContext = dslContext,
+            pipelineId = pipelineId,
+            envId = envId,
+            jobId = jobId,
+            agentIds = agentIds,
+            projectId = projectId
+        )
+    }
+
+    fun agentRepeatedInstallAlarm(
+        projectId: String,
+        agentId: String,
+        newIp: String
+    ) {
+        val agent = try {
+            client.get(ServiceThirdPartyAgentResource::class).getAgentById(projectId, agentId).data ?: return
+        } catch (e: RemoteServiceException) {
+            logger.warn("Fail to get the agent($agentId) of project($projectId) because of ${e.message}")
+            return
+        }
+
+        if (agent.ip == newIp || agent.ip.isIgnoreLocalIp() || newIp.isIgnoreLocalIp()) {
+            return
+        }
+
+        val redisKey = "$AGENT_REPEATED_INSTALL_ALARM:$agentId"
+        if (redisOperation.get(redisKey) == null) {
+            redisOperation.set(redisKey, "", 60 * 60 * 24)
+        } else {
+            return
+        }
+
+        val users = mutableSetOf(agent.createUser)
+        val nodeHashId = agent.nodeId ?: return
+        val authUsers = kotlin.runCatching {
+            client.get(ServiceResourceMemberResource::class).getResourceGroupMembers(
+                token = tokenService.getSystemToken(),
+                projectCode = projectId,
+                resourceType = AuthResourceType.ENVIRONMENT_ENV_NODE.value,
+                resourceCode = nodeHashId
+            ).data
+        }.onFailure {
+            logger.warn("agentStartup|getResourceGroupMembers|$projectId|$nodeHashId")
+        }.getOrNull()
+        users.addAll(authUsers ?: emptySet())
+        kotlin.runCatching {
+            client.get(ServiceNotifyMessageTemplateResource::class).sendNotifyMessageByTemplate(
+                SendNotifyMessageTemplateRequest(
+                    templateCode = "THIRDPART_AGENT_REPEAT_INSTALL",
+                    receivers = users,
+                    titleParams = mapOf(
+                        "projectId" to projectId,
+                        "agentId" to agentId
+                    ),
+                    bodyParams = mapOf(
+                        "oldIp" to agent.ip,
+                        "newIp" to newIp,
+                        "url" to "${HomeHostUtil.innerServerHost()}/console/environment/$projectId/" +
+                                "nodeDetail/$nodeHashId"
+                    )
+                )
+            )
+        }.onFailure {
+            logger.warn("agentStartup|sendNotifyMessageByTemplate|$projectId|$agentId")
+        }
+    }
+
+    fun getEnvStrategiesWithTags(projectId: String, envId: Long?, nodeIds: Set<Long>): EnabledStrategiesWithTags {
+        if (envId == null) {
+            return EnabledStrategiesWithTags(
+                strategies = DispatchStrategyConfig.buildDefaults(projectId, 0L, "system"),
+                nodeTagValues = emptyMap(),
+                tagKeys = emptyMap()
+            )
+        }
+        val strategyResult = try {
+            client.get(ServiceThirdPartyAgentResource::class).getEnabledStrategiesWithTags(projectId, envId, nodeIds)
+        } catch (e: Exception) {
+            throw DispatchRetryMQException(
+                errorCodeEnum = ErrorCodeEnum.GET_ENV_STRATEGY_ERROR,
+                errorMessage = if (e is RemoteServiceException) {
+                    e.errorMessage
+                } else {
+                    e.message ?: (ErrorCodeEnum.GET_VM_ERROR.getErrorMessage())
+                }
+            )
+        }
+
+        if (strategyResult.isNotOk() || strategyResult.data == null) {
+            throw DispatchRetryMQException(
+                errorCodeEnum = ErrorCodeEnum.GET_ENV_STRATEGY_ERROR,
+                errorMessage = ErrorCodeEnum.GET_VM_ERROR.getErrorMessage()
+            )
+        }
+
+        return strategyResult.data!!
     }
 
     companion object {
         private val logger = LoggerFactory.getLogger(ThirdPartyAgentService::class.java)
+
+        private const val QUEUE_RETRY_COUNT = 3
+
+        private const val AGENT_REPEATED_INSTALL_ALARM = "environment:thirdparty:goagent:repeatedinstall"
+
+        private fun String.isIgnoreLocalIp() = this.trim() == "127.0.0.1" || this.trim().startsWith("192.168.")
     }
 }

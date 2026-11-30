@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,6 +28,18 @@
 package com.tencent.devops.common.pipeline.enums
 
 import com.tencent.devops.common.api.pojo.IdValue
+import com.tencent.devops.common.api.util.MessageUtil
+import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeGitWebHookTriggerElement
+import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeGithubWebHookTriggerElement
+import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeGitlabWebHookTriggerElement
+import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeSVNWebHookTriggerElement
+import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeTGitWebHookTriggerElement
+import com.tencent.devops.common.pipeline.pojo.element.trigger.ManualTriggerElement
+import com.tencent.devops.common.pipeline.pojo.element.trigger.RemoteTriggerElement
+import com.tencent.devops.common.pipeline.pojo.element.trigger.TapdWebHookTriggerElement
+import com.tencent.devops.common.pipeline.pojo.element.trigger.ArtifactTriggerElement
+import com.tencent.devops.common.pipeline.pojo.element.trigger.TimerTriggerElement
+import com.tencent.devops.common.pipeline.pojo.element.trigger.enums.CodeType
 import org.slf4j.LoggerFactory
 
 enum class StartType {
@@ -36,29 +48,52 @@ enum class StartType {
     WEB_HOOK,
     SERVICE,
     PIPELINE,
-    REMOTE;
+    REMOTE,
+    TRIGGER_EVENT;
 
     companion object {
-        fun toReadableString(type: String, channelCode: ChannelCode?): String {
-            return when (type) {
-                StartType.MANUAL.name -> "手动"
-                StartType.TIME_TRIGGER.name -> "定时"
-                StartType.WEB_HOOK.name -> "代码变更"
-                StartType.REMOTE.name -> "远程触发"
+        fun toReadableString(
+            type: String,
+            channelCode: ChannelCode?,
+            language: String,
+            webhookType: String? = null
+        ): String {
+            var params: Array<String>? = null
+            val name = when (type) {
+                StartType.MANUAL.name -> MANUAL.name
+                StartType.TIME_TRIGGER.name -> TIME_TRIGGER.name
+                StartType.WEB_HOOK.name -> {
+                    // 针对非代码库类型的 Webhook（如 TAPD / 制品到达）区分展示文案，避免统一显示为"代码变更"
+                    when (webhookType) {
+                        CodeType.TAPD.name -> "${WEB_HOOK.name}_${CodeType.TAPD.name}"
+                        CodeType.ARTIFACT.name -> "${WEB_HOOK.name}_${CodeType.ARTIFACT.name}"
+                        else -> WEB_HOOK.name
+                    }
+                }
+                StartType.REMOTE.name -> REMOTE.name
                 StartType.SERVICE.name -> {
                     if (channelCode != null) {
                         if (channelCode == ChannelCode.BS) {
-                            "OpenAPI启动"
+                            "${SERVICE.name}_${ChannelCode.BS}"
                         } else {
-                            channelCode.name + "启动"
+                            params = arrayOf(channelCode.name)
+                            "${SERVICE.name}_CHANNEL"
                         }
                     } else {
-                        "第三方启动"
+                        "${SERVICE.name}_NOT_CHANNEL"
                     }
                 }
-                StartType.PIPELINE.name -> "流水线"
+                StartType.PIPELINE.name -> PIPELINE.name
+                StartType.TRIGGER_EVENT.name -> TRIGGER_EVENT.name
                 "" -> ""
                 else -> type
+            }
+            return if (name.isBlank()) name else {
+                MessageUtil.getMessageByLocale(
+                    messageCode = "START_TYPE_$name",
+                    language = language,
+                    params = params
+                )
             }
         }
 
@@ -74,13 +109,36 @@ enum class StartType {
 
         private val logger = LoggerFactory.getLogger(StartType::class.java)
 
-        fun getStartTypeMap(): List<IdValue> {
+        fun getStartTypeMap(language: String): List<IdValue> {
             val result = mutableListOf<IdValue>()
             values().forEach {
-                result.add(IdValue(it.name, toReadableString(it.name, null)))
+                result.add(IdValue(it.name, toReadableString(it.name, null, language)))
             }
 
             return result
+        }
+
+        fun transform(startType: String, webhookType: String?): String {
+            return when (startType) {
+                MANUAL.name -> ManualTriggerElement.classType
+                TIME_TRIGGER.name -> TimerTriggerElement.classType
+                WEB_HOOK.name -> {
+                    when (webhookType) {
+                        CodeType.SVN.name, CodeType.SCM_SVN.name -> CodeSVNWebHookTriggerElement.classType
+                        CodeType.GIT.name, CodeType.SCM_GIT.name -> CodeGitWebHookTriggerElement.classType
+                        CodeType.GITLAB.name -> CodeGitlabWebHookTriggerElement.classType
+                        CodeType.GITHUB.name -> CodeGithubWebHookTriggerElement.classType
+                        CodeType.TGIT.name -> CodeTGitWebHookTriggerElement.classType
+                        CodeType.TAPD.name -> TapdWebHookTriggerElement.classType
+                        CodeType.ARTIFACT.name -> ArtifactTriggerElement.classType
+                        else -> RemoteTriggerElement.classType
+                    }
+                }
+
+                else -> { // SERVICE.name,  PIPELINE.name, REMOTE.name
+                    RemoteTriggerElement.classType
+                }
+            }
         }
     }
 }

@@ -53,7 +53,7 @@
                         <bk-input :left-icon="'bk-icon icon-search'" :placeholder="$t('dashboard.filterByName')" :clearable="true" v-model="searchStr" @enter="search" @clear="search"></bk-input>
                     </div>
                     <div class="empty-repo" v-if="!slotProps.list.length">
-                        <empty-tips :title="$t('dashboard.noProject')"></empty-tips>
+                        <EmptyTableStatus :type="searchStr ? 'search-empty' : 'empty'" @clear="clearFilter" />
                     </div>
                     <div v-for="repo in slotProps.list" :key="repo.id" class="repo-item">
                         <div class="repo-img">
@@ -63,13 +63,13 @@
                                 @click="toProjectDetail('buildList', repo.nameWithNamespace, repo.ciInfo && repo.ciInfo.enableCI)"
                             >
                         </div>
-                        <div class="repo-data">
+                        <div class="repo-data max-width">
                             <section v-if="repo.ciInfo && repo.ciInfo.enableCI">
                                 <div class="repo-name">
                                     <span class="to-page-link" @click="toProjectDetail('buildList', repo.nameWithNamespace)">{{ repo.nameWithNamespace }}</span>
                                 </div>
                                 <div class="repo-desc">
-                                    <div v-if="repo.ciInfo && repo.ciInfo.enableCI" class="repo-ci-info">
+                                    <div v-if="repo.ciInfo && repo.ciInfo.enableCI" class="repo-ci-info" v-bk-overflow-tips>
                                         <i :class="getIconClass(repo.ciInfo.lastBuildStatus)"></i>
                                         <span class="to-page-link" @click="toLastBuildDetail(repo)">{{ repo.ciInfo.lastBuildMessage || $t('dashboard.emptyCommit') }}</span>
                                     </div>
@@ -79,8 +79,8 @@
                                 <div class="repo-name">
                                     {{ repo.nameWithNamespace }}
                                 </div>
-                                <div class="repo-desc">
-                                    <div>{{ repo.description || $t('dashboard.emptyDesc') }}</div>
+                                <div class="repo-desc" v-bk-overflow-tips>
+                                    {{ repo.description || $t('dashboard.emptyDesc') }}
                                 </div>
                             </section>
                         </div>
@@ -110,20 +110,19 @@
 <script>
     import { common, setting } from '@/http'
     import { getPipelineStatusClass, getPipelineStatusCircleIconCls } from '@/components/status'
-    import emptyTips from '@/components/empty-tips'
+    import EmptyTableStatus from '@/components/empty-table-status'
     import gitcode from './../images/home/gitcode.png'
     import infiniteScroll from '@/components/infinite-scroll'
     import dashboardHeader from '../components/dashboard-header.vue'
 
     export default {
         components: {
-            emptyTips,
+            EmptyTableStatus,
             infiniteScroll,
             dashboardHeader
         },
         data () {
             return {
-                hasNext: true,
                 type: 'MY_PROJECT',
                 limit: 30,
                 searchStr: '',
@@ -171,11 +170,13 @@
                 })
             },
             async getRepoList (page = 1, pageSize = this.limit) {
+                let hasNext = false
                 await common.getStreamProjects(this.type, page, pageSize, this.searchStr).then((res = {}) => {
                     this.repoList = (res.records || []).map(item => ({
                         ...item,
                         avatarUrl: (item.avatarUrl.endsWith('.jpg') || item.avatarUrl.endsWith('.jpeg') || item.avatarUrl.endsWith('.png')) ? (item.avatarUrl.replace('http:', '').replace('https:', '')) : gitcode
                     }))
+                    hasNext = res.hasNext
                 }).catch((err) => {
                     this.$bkMessage({
                         theme: 'error',
@@ -183,7 +184,7 @@
                     })
                 })
                 return {
-                    hasNext: this.hasNext || false,
+                    hasNext,
                     records: this.repoList || []
                 }
             },
@@ -228,10 +229,7 @@
                     web_url: item.webUrl
                 }).then(res => {
                     this.updateList()
-                    this.$bkMessage({
-                        theme: 'success',
-                        message: 'EnableCI successfully'
-                    })
+                    this.getRecentProjects()
                 }).catch((err) => {
                     this.$bkMessage({
                         theme: 'primary',
@@ -242,6 +240,11 @@
 
             getIconClass (status) {
                 return [getPipelineStatusClass(status), ...getPipelineStatusCircleIconCls(status)]
+            },
+
+            clearFilter () {
+                this.searchStr = ''
+                this.search()
             }
         }
     }
@@ -332,6 +335,7 @@
             margin-top: 15px;
             .empty-repo {
                 height: 100%;
+                min-height: 180px;
                 background: #fff;
                 display: flex;
             }
@@ -355,6 +359,9 @@
                     height: 56px;
                     border-radius: 28px;
                 }
+            }
+            .max-width {
+                max-width: calc(100% - 210px);
             }
             .repo-data {
                 flex: 1;

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,24 +27,26 @@
 
 package com.tencent.devops.repository.service.scm
 
-import com.tencent.devops.common.api.constant.RepositoryMessageCode
+import com.tencent.devops.common.api.constant.CommonMessageCode
 import com.tencent.devops.common.api.enums.RepositoryType
 import com.tencent.devops.common.api.exception.OperationException
 import com.tencent.devops.common.api.exception.ParamBlankException
 import com.tencent.devops.common.pipeline.utils.RepositoryConfigUtils
-import com.tencent.devops.common.service.utils.MessageCodeUtil
+import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.repository.pojo.Repository
-import com.tencent.devops.repository.service.CredentialService
+import com.tencent.devops.repository.service.RepoCredentialService
 import com.tencent.devops.repository.service.RepositoryService
 import com.tencent.devops.scm.code.p4.api.P4Api
+import com.tencent.devops.scm.code.p4.api.P4ChangeList
 import com.tencent.devops.scm.code.p4.api.P4FileSpec
+import com.tencent.devops.scm.code.p4.api.P4ServerInfo
 import org.springframework.stereotype.Service
 import java.net.URLDecoder
 
 @Service
 class P4Service(
     private val repositoryService: RepositoryService,
-    private val credentialService: CredentialService
+    private val credentialService: RepoCredentialService
 ) : Ip4Service {
 
     override fun getChangelistFiles(
@@ -113,20 +115,63 @@ class P4Service(
         val username = credentials[0]
         if (username.isEmpty()) {
             throw OperationException(
-                message = MessageCodeUtil.getCodeLanMessage(RepositoryMessageCode.USER_NAME_EMPTY)
+                message = I18nUtil.getCodeLanMessage(CommonMessageCode.USER_NAME_EMPTY)
             )
         }
         if (credentials.size < 2) {
             throw OperationException(
-                message = MessageCodeUtil.getCodeLanMessage(RepositoryMessageCode.PWD_EMPTY)
+                message = I18nUtil.getCodeLanMessage(CommonMessageCode.PWD_EMPTY)
             )
         }
         val password = credentials[1]
         if (password.isEmpty()) {
             throw OperationException(
-                message = MessageCodeUtil.getCodeLanMessage(RepositoryMessageCode.PWD_EMPTY)
+                message = I18nUtil.getCodeLanMessage(
+                    CommonMessageCode.PWD_EMPTY
+                )
             )
         }
         return Triple(repository, username, password)
+    }
+
+    override fun getServerInfo(
+        projectId: String,
+        repositoryId: String,
+        repositoryType: RepositoryType?
+    ): P4ServerInfo {
+        val (repository, username, password) = getRepositoryInfo(projectId, repositoryId, repositoryType)
+        return P4Api(
+            p4port = repository.url,
+            username = username,
+            password = password
+        ).getServerInfo()
+    }
+
+    override fun getChangelist(
+        projectId: String,
+        repositoryId: String,
+        repositoryType: RepositoryType?,
+        change: Int
+    ): P4ChangeList {
+        val (repository, username, password) = getRepositoryInfo(projectId, repositoryId, repositoryType)
+        return P4Api(
+            p4port = repository.url,
+            username = username,
+            password = password
+        ).getChangelist(change)
+    }
+
+    override fun getShelvedChangeList(
+        projectId: String,
+        repositoryId: String,
+        repositoryType: RepositoryType?,
+        change: Int
+    ): P4ChangeList {
+        val (repository, username, password) = getRepositoryInfo(projectId, repositoryId, repositoryType)
+        return P4Api(
+            p4port = repository.url,
+            username = username,
+            password = password
+        ).getShelvedChangeList(change)
     }
 }

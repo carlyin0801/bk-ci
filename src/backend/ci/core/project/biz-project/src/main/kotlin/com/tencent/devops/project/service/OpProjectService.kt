@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,37 +27,22 @@
 
 package com.tencent.devops.project.service
 
-import com.tencent.devops.project.pojo.OpGrayProject
 import com.tencent.devops.project.pojo.OpProjectUpdateInfoRequest
+import com.tencent.devops.project.pojo.ProjectProperties
 import com.tencent.devops.project.pojo.Result
 
 @Suppress("ALL")
 interface OpProjectService {
 
-    fun listGrayProject(): Result<OpGrayProject>
+    fun updateProjectFromOp(userId: String, projectInfoRequest: OpProjectUpdateInfoRequest): Int
 
-    fun setGrayProject(projectCodeList: List<String>, operateFlag: Int): Boolean
+    fun synProject(projectCode: String, isRefresh: Boolean? = true): Result<Boolean>
 
-    fun setCodeCCGrayProject(projectCodeList: List<String>, operateFlag: Int): Boolean
+    fun synProjectInit(isRefresh: Boolean? = true): Result<List<String>>
 
-    fun setMacOSGrayProject(projectCodeList: List<String>, operateFlag: Int): Boolean
+    fun updateProjectProperties(userId: String, projectCode: String, properties: ProjectProperties): Boolean
 
-    fun updateProjectFromOp(userId: String, accessToken: String, projectInfoRequest: OpProjectUpdateInfoRequest): Int
-
-    fun getProjectList(
-        projectName: String?,
-        englishName: String?,
-        projectType: Int?,
-        isSecrecy: Boolean?,
-        creator: String?,
-        approver: String?,
-        approvalStatus: Int?,
-        offset: Int,
-        limit: Int,
-        grayFlag: Boolean
-    ): Result<Map<String, Any?>?>
-
-    fun getProjectList(
+    fun getProjectListByFlag(
         projectName: String?,
         englishName: String?,
         projectType: Int?,
@@ -68,28 +53,10 @@ interface OpProjectService {
         offset: Int,
         limit: Int,
         grayFlag: Boolean,
-        codeCCGrayFlag: Boolean?,
-        repoGrayFlag: Boolean?,
-        macosGrayFlag: Boolean?
-    ): Result<Map<String, Any?>?>
-
-    fun getProjectCount(
-        projectName: String?,
-        englishName: String?,
-        projectType: Int?,
-        isSecrecy: Boolean?,
-        creator: String?,
-        approver: String?,
-        approvalStatus: Int?,
-        grayFlag: Boolean
-    ): Result<Int>
-
-    fun synProject(
-        projectCode: String,
-        isRefresh: Boolean? = true
-    ): Result<Boolean>
-
-    fun synProjectInit(
-        isRefresh: Boolean? = true
-    ): Result<List<String>>
+        codeCCGrayFlag: Boolean,
+        repoGrayFlag: Boolean,
+        remoteDevFlag: Boolean,
+        productId: Int?,
+        channelCode: String?
+    ): Map<String, Any?>?
 }

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -24,21 +24,33 @@
 import Vue from 'vue'
 import Vuex from 'vuex'
 import ajax from '../utils/ajax'
-import pipelines from './modules/pipelines/'
-import common from './modules/common/'
 import atom from './modules/atom'
+import common from './modules/common/'
+import pipelines from './modules/pipelines/'
+import templates from './modules/templates/'
+import publicVar from './modules/publicVar/'
+import crossProjectCopy from './modules/crossProjectCopy/'
+
+import { CODE_MODE, UI_MODE } from '@/utils/pipelineConst'
 
 import {
-    FETCH_ERROR
+    BKUI_LS_PIPELINE_MODE,
+    FETCH_ERROR,
+    UPDATE_PIPELINE_MODE
 } from './constants'
 Vue.use(Vuex)
 
+const modeList = [UI_MODE, CODE_MODE]
+const initPipelineMode = localStorage.getItem(BKUI_LS_PIPELINE_MODE)
 export default new Vuex.Store({
     // 模块
     modules: {
         atom,
         pipelines,
-        common
+        common,
+        templates,
+        publicVar,
+        crossProjectCopy
     },
     // 公共 store
     state: {
@@ -49,7 +61,9 @@ export default new Vuex.Store({
         // fetch error
         fetchError: null,
 
-        cancelTokenMap: {}
+        cancelTokenMap: {},
+        modeList: [...modeList],
+        pipelineMode: modeList.includes(initPipelineMode) ? initPipelineMode : UI_MODE
     },
     // 公共 mutations
     mutations: {
@@ -73,6 +87,11 @@ export default new Vuex.Store({
             return Object.assign(state, {
                 fetchError
             })
+        },
+        [UPDATE_PIPELINE_MODE]: (state, mode) => {
+            return Object.assign(state, {
+                pipelineMode: mode
+            })
         }
     },
     // 公共 actions
@@ -88,9 +107,19 @@ export default new Vuex.Store({
                 }
                 commit('updateCurProject', data)
             })
+        },
+        updatePipelineMode ({ commit }, mode) {
+            localStorage.setItem(BKUI_LS_PIPELINE_MODE, mode)
+            commit(UPDATE_PIPELINE_MODE, mode)
         }
     },
     // 公共 getters
     getters: {
+        isUiMode: state => {
+            return state.pipelineMode === UI_MODE
+        },
+        isCodeMode: state => {
+            return state.pipelineMode === CODE_MODE
+        }
     }
 })

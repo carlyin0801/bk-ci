@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C)) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C)) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -26,9 +26,10 @@
  */
 dependencies {
     api(project(":core:common:common-event"))
+    api(project(":core:common:common-api"))
     api(project(":core:common:common-client"))
     api(project(":core:process:api-process"))
-    api(project(":core:monitoring:api-monitoring"))
+    api(project(":core:misc:api-monitoring"))
     api(project(":core:log:api-log"))
     api(project(":core:dispatch:api-dispatch"))
     api(project(":core:notify:api-notify"))

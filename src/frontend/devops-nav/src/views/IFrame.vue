@@ -9,13 +9,14 @@
         />
         <div
             v-bkloading="{ isLoading }"
-            :style="{ height: &quot;100%&quot; }"
+            :style="{ height: '100%' }"
         >
             <iframe
                 v-if="src"
                 id="iframe-box"
                 ref="iframeEle"
                 allowfullscreen
+                allow="clipboard-read; clipboard-write"
                 :src="src"
                 @load="onLoad"
             />
@@ -24,12 +25,12 @@
 </template>
 
 <script lang="ts">
+    import cookie from 'js-cookie'
     import Vue from 'vue'
     import { Component, Watch } from 'vue-property-decorator'
+    import { Getter, State } from 'vuex-class'
     import eventBus from '../utils/eventBus'
-    import { urlJoin, queryStringify, getServiceAliasByPath } from '../utils/util'
-    import { State, Getter } from 'vuex-class'
-    import cookie from 'js-cookie'
+    import { getServiceAliasByPath, queryStringify, urlJoin } from '../utils/util'
 
     Component.registerHooks([
         'beforeRouteEnter',
@@ -37,7 +38,7 @@
         'beforeRouteUpdate'
     ])
 
-    @Component
+    @Component()
     export default class IframeView extends Vue {
         isLoading: boolean = true
         initPath: string = ''
@@ -113,7 +114,7 @@
             const hash = this.$route.hash
             
             if (showProjectList) {
-                const reg = /^\/?\w+\/(([\w-]+)\/?)(\S*)\/?$/
+                const reg = /^\/?[\w\-]+\/(([\w\-]+)\/?)(\S*)\/?$/
                 const matchResult = path.match(reg)
                 const { projectId } = this.$route.params
                 const initPath = matchResult ? matchResult[3] : ''
@@ -127,12 +128,12 @@
                     this.src = urlJoin(this.currentPage.iframe_url, initPath) + '?' + queryStringify(query) + hash
                 }
             } else {
-                const reg = /^\/?\w+\/(\S*)\/?$/
+                const reg = /^\/?[\w\-]+\/(\S*)\/?$/
                 const initPath = path.match(reg) ? path.replace(reg, '$1') : ''
-                const query = Object.assign({
-                    project_code: cookie.get(X_DEVOPS_PROJECT_ID)
-                }, this.$route.query)
-
+                const query = Object.assign(
+                    this.currentPage.link === '/permission/' ? {} : { project_code: cookie.get(X_DEVOPS_PROJECT_ID) },
+                    this.$route.query
+                )
                 this.src = urlJoin(this.currentPage.iframe_url, initPath) + '?' + queryStringify(query) + hash
             }
         }

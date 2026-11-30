@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,10 +27,15 @@
 
 package com.tencent.devops.common.webhook.service.code.param
 
+import com.tencent.devops.common.api.constant.CommonMessageCode.BK_CODE_BASE_TRIGGERING
 import com.tencent.devops.common.pipeline.pojo.element.trigger.WebHookTriggerElement
+import com.tencent.devops.common.pipeline.pojo.element.trigger.enums.CodeType
 import com.tencent.devops.common.pipeline.utils.PIPELINE_GIT_REPO
 import com.tencent.devops.common.pipeline.utils.PIPELINE_GIT_REPO_GROUP
+import com.tencent.devops.common.pipeline.utils.PIPELINE_GIT_REPO_ID
 import com.tencent.devops.common.pipeline.utils.PIPELINE_GIT_REPO_NAME
+import com.tencent.devops.common.pipeline.utils.PIPELINE_GIT_SHA
+import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.common.webhook.pojo.code.BK_REPO_WEBHOOK_HASH_ID
 import com.tencent.devops.common.webhook.pojo.code.BK_REPO_WEBHOOK_REPO_ALIAS_NAME
 import com.tencent.devops.common.webhook.pojo.code.BK_REPO_WEBHOOK_REPO_NAME
@@ -51,6 +56,7 @@ import com.tencent.devops.common.webhook.pojo.code.PIPELINE_WEBHOOK_TARGET_URL
 import com.tencent.devops.common.webhook.pojo.code.PIPELINE_WEBHOOK_TYPE
 import com.tencent.devops.common.webhook.pojo.code.WebHookParams
 import com.tencent.devops.common.webhook.service.code.matcher.ScmWebhookMatcher
+import com.tencent.devops.common.webhook.service.code.pojo.WebhookMatchResult
 import com.tencent.devops.process.utils.PIPELINE_BUILD_MSG
 import com.tencent.devops.process.utils.PIPELINE_START_TASK_ID
 import com.tencent.devops.repository.pojo.Repository
@@ -68,7 +74,7 @@ interface ScmWebhookStartParams<T : WebHookTriggerElement> {
         matcher: ScmWebhookMatcher,
         variables: Map<String, String>,
         params: WebHookParams,
-        matchResult: ScmWebhookMatcher.MatchResult
+        matchResult: WebhookMatchResult
     ): Map<String, Any> {
         val startParams = mutableMapOf<String, Any>()
         startParams.putAll(
@@ -106,7 +112,7 @@ interface ScmWebhookStartParams<T : WebHookTriggerElement> {
         startParams[PIPELINE_REPO_NAME] = matcher.getRepoName()
         startParams[PIPELINE_START_WEBHOOK_USER_ID] = matcher.getUsername()
         startParams[PIPELINE_START_TASK_ID] = element.id!! // 当前触发节点为启动节点
-        startParams[PIPELINE_WEBHOOK_TYPE] = matcher.getCodeType().name
+        startParams[PIPELINE_WEBHOOK_TYPE] = params.codeType.name
         startParams[PIPELINE_WEBHOOK_EVENT_TYPE] = matcher.getEventType().name
 
         startParams[PIPELINE_WEBHOOK_REPO] = params.repositoryConfig.getRepositoryId()
@@ -114,7 +120,9 @@ interface ScmWebhookStartParams<T : WebHookTriggerElement> {
         startParams[PIPELINE_WEBHOOK_BLOCK] = params.block
         startParams.putAll(matcher.getEnv())
         startParams.putAll(variables)
-
+        if (params.codeType in setOf(CodeType.GIT, CodeType.TGIT, CodeType.GITLAB, CodeType.GITHUB)) {
+            startParams[PIPELINE_GIT_REPO_ID] = matcher.getExternalId()
+        }
         if (!matcher.getBranchName().isNullOrBlank()) {
             startParams[PIPELINE_WEBHOOK_BRANCH] = matcher.getBranchName()!!
         }
@@ -139,7 +147,8 @@ interface ScmWebhookStartParams<T : WebHookTriggerElement> {
         startParams[BK_REPO_WEBHOOK_REPO_NAME] = repo.projectName
         startParams[BK_REPO_WEBHOOK_REPO_ALIAS_NAME] = repo.aliasName
         startParams[BK_REPO_WEBHOOK_HASH_ID] = repo.repoHashId ?: ""
-        startParams[PIPELINE_BUILD_MSG] = startParams[PIPELINE_WEBHOOK_COMMIT_MESSAGE] as String? ?: "代码库触发"
+        startParams[PIPELINE_BUILD_MSG] = startParams[PIPELINE_WEBHOOK_COMMIT_MESSAGE] as String?
+            ?: I18nUtil.getCodeLanMessage(BK_CODE_BASE_TRIGGERING)
         startParams[PIPELINE_WEBHOOK_QUEUE] = params.webhookQueue
 
         val gitProjectName = matcher.getRepoName()
@@ -147,6 +156,7 @@ interface ScmWebhookStartParams<T : WebHookTriggerElement> {
         val (group, name) = GitUtils.getRepoGroupAndName(gitProjectName)
         startParams[PIPELINE_GIT_REPO_NAME] = name
         startParams[PIPELINE_GIT_REPO_GROUP] = group
+        startParams[PIPELINE_GIT_SHA] = matcher.getRevision()
         return startParams
     }
 
@@ -154,9 +164,9 @@ interface ScmWebhookStartParams<T : WebHookTriggerElement> {
         projectId: String,
         element: T,
         repo: Repository,
-        matcher: ScmWebhookMatcher,
+        matcher: ScmWebhookMatcher?,
         variables: Map<String, String>,
         params: WebHookParams,
-        matchResult: ScmWebhookMatcher.MatchResult
+        matchResult: WebhookMatchResult
     ): Map<String, Any>
 }

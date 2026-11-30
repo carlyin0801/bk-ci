@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,20 +29,65 @@ package com.tencent.devops.common.api.enums
 
 enum class PlatformEnum(
     val id: Int,
-    val mean: String
+    val mean: String,
+    /** 默认后缀白名单，运行时可被 [PlatformTailsRegistry] 覆盖，读取生效值请用 [tails]。 */
+    val defaultTails: List<String>
 ) {
-    ANDROID(1, "安卓"),
+    UNKNOWN(-1, "未知", emptyList()),
 
-    IOS(2, "IOS"),
+    ANDROID(1, "安卓", listOf(".apk", ".apks")),
+
+    IOS(2, "IOS", listOf(".ipa")),
+
+    HAP(3, "鸿蒙", listOf(".hap")),
+
+    WIN(4, "Windows", listOf(".zip"))
 
     ;
 
-    companion object {
-        fun of(id: Int?): PlatformEnum? {
-            if (null == id) {
-                return null
-            }
+    /** 实际生效的文件后缀白名单：优先读 [PlatformTailsRegistry]，缺省回落 [defaultTails]。 */
+    val tails: List<String>
+        get() = PlatformTailsRegistry.get(this) ?: defaultTails
 
+    fun isForPC(): Boolean {
+        return this == WIN
+    }
+
+    companion object {
+        /**
+         * 根据尾巴获取平台
+         */
+        fun ofTail(path: String): PlatformEnum {
+            for (platformEnum in values()) {
+                for (tail in platformEnum.tails) {
+                    if (path.endsWith(tail, true)) {
+                        return platformEnum
+                    }
+                }
+            }
+            return UNKNOWN
+        }
+
+        /**
+         * 根据名字获取平台
+         */
+        fun ofName(name: String): PlatformEnum {
+            for (platformEnum in values()) {
+                if (platformEnum.toString().equals(name, true)) {
+                    return platformEnum
+                }
+            }
+            return UNKNOWN
+        }
+
+        /**
+         * 是否为安装包
+         */
+        fun isPackage(path: String): Boolean {
+            return ofTail(path) != UNKNOWN
+        }
+
+        fun of(id: Int?): PlatformEnum? {
             values().forEach {
                 if (it.id == id) {
                     return it

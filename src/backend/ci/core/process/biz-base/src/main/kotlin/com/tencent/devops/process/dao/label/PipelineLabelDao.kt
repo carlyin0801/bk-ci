@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,11 +29,11 @@ package com.tencent.devops.process.dao.label
 
 import com.tencent.devops.model.process.tables.TPipelineLabel
 import com.tencent.devops.model.process.tables.records.TPipelineLabelRecord
+import java.time.LocalDateTime
 import org.jooq.DSLContext
 import org.jooq.Result
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Repository
-import java.time.LocalDateTime
 
 /**
  * 流水线标签
@@ -136,6 +136,19 @@ class PipelineLabelDao {
         }
     }
 
+    fun countByGroupName(
+        dslContext: DSLContext,
+        projectId: String,
+        groupId: Long,
+        name: String
+    ): Long {
+        with(TPipelineLabel.T_PIPELINE_LABEL) {
+            return dslContext.selectCount().from(this)
+                .where(GROUP_ID.eq(groupId).and(PROJECT_ID.eq(projectId)).and(NAME.eq(name)))
+                .fetchOne(0, Long::class.java)!!
+        }
+    }
+
     fun getByGroupIds(
         dslContext: DSLContext,
         projectId: String,
@@ -150,11 +163,26 @@ class PipelineLabelDao {
 
     fun getById(
         dslContext: DSLContext,
+        projectId: String,
         id: Long
     ): TPipelineLabelRecord? {
         with(TPipelineLabel.T_PIPELINE_LABEL) {
             return dslContext.selectFrom(this)
                 .where(ID.eq(id))
+                .and(PROJECT_ID.eq(projectId))
+                .fetchAny()
+        }
+    }
+
+    fun getByName(
+        dslContext: DSLContext,
+        projectId: String,
+        groupId: Long,
+        name: String
+    ): TPipelineLabelRecord? {
+        with(TPipelineLabel.T_PIPELINE_LABEL) {
+            return dslContext.selectFrom(this)
+                .where(GROUP_ID.eq(groupId).and(PROJECT_ID.eq(projectId)).and(NAME.eq(name)))
                 .fetchAny()
         }
     }

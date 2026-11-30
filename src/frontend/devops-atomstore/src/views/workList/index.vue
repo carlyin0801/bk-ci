@@ -1,12 +1,23 @@
 <template>
     <article class="g-store-main">
-        <bread-crumbs :bread-crumbs="navList" :type="currentTabName.slice(0, -4)"></bread-crumbs>
+        <bread-crumbs
+            :bread-crumbs="navList"
+            :type="currentTabName.slice(0, -4)"
+        ></bread-crumbs>
 
-        <transition-tab :panels="tabList"
+        <transition-tab
+            :panels="tabList"
+            :active-tab="currentTabName"
             @tab-change="tabChange"
         >
             <template v-slot:tool>
-                <a class="title-work" target="_blank" :href="link.link" v-for="link in currentTab.links" :key="link.name">{{ link.name }}</a>
+                <a
+                    class="title-work"
+                    target="_blank"
+                    :href="link.link"
+                    v-for="link in currentTab.links"
+                    :key="link.name"
+                >{{ link.name }}</a>
             </template>
         </transition-tab>
 
@@ -17,8 +28,8 @@
 </template>
 
 <script>
-    import transitionTab from '@/components/transition-tab.vue'
     import breadCrumbs from '@/components/bread-crumbs.vue'
+    import transitionTab from '@/components/transition-tab.vue'
     import cookie from 'js-cookie'
     let currentProjectCode = cookie.get(X_DEVOPS_PROJECT_ID)
     if (!currentProjectCode) currentProjectCode = (window.projectList[0] || {}).projectCode
@@ -31,29 +42,39 @@
 
         data () {
             return {
-                currentTabName: this.$route.name,
                 tabList: [
                     {
                         name: 'atomWork',
                         label: this.$t('store.流水线插件'),
                         links: [
-                            { name: this.$t('store.插件指引'), link: `${DOCS_URL_PREFIX}/Services/Store/start-new-task.md` },
-                            
-                            { name: this.$t('store.debugTask'), link: `/console/pipeline/${currentProjectCode}/atomDebug` }
+                            {
+                                name: this.$t('store.插件指引'),
+                                link: this.BKCI_DOCS.PLUGIN_GUIDE_DOC
+                            },
+                            {
+                                name: this.$t('store.debugTask'),
+                                link: `/console/pipeline/${currentProjectCode}/atomDebug`
+                            }
                         ]
                     },
                     {
                         name: 'templateWork',
                         label: this.$t('store.流水线模板'),
                         links: [
-                            { name: this.$t('store.模版指引'), link: `${DOCS_URL_PREFIX}/Services/Store/start-new-template.md` }
+                            {
+                                name: this.$t('store.模版指引'),
+                                link: this.BKCI_DOCS.TEMPLATE_GUIDE_DOC
+                            }
                         ]
                     },
                     {
                         name: 'imageWork',
                         label: this.$t('store.容器镜像'),
                         links: [
-                            { name: this.$t('store.镜像指引'), link: `${DOCS_URL_PREFIX}/Services/Store/docker-build.md` }
+                            {
+                                name: this.$t('store.镜像指引'),
+                                link: this.BKCI_DOCS.IMAGE_GUIDE_DOC
+                            }
                         ]
                     }
                 ]
@@ -61,6 +82,9 @@
         },
 
         computed: {
+            currentTabName () {
+                return this.$route.name
+            },
             currentTab () {
                 return this.tabList.find(x => x.name === this.currentTabName)
             },
@@ -86,15 +110,13 @@
             }
         },
 
-        watch: {
-            currentTabName (name) {
-                this.$router.push({ name })
-            }
-        },
-
         methods: {
             tabChange (name) {
-                this.currentTabName = name
+                console.log('ctab change', name)
+                if (this.currentTabName !== name) {
+                    this.currentTabName = name
+                    this.$router.push({ name })
+                }
             }
         }
     }

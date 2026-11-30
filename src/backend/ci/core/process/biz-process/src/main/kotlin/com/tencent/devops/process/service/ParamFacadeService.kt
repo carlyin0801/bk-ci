@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -31,6 +31,7 @@ import com.tencent.devops.artifactory.api.service.ServiceArtifactoryResource
 import com.tencent.devops.artifactory.pojo.CustomFileSearchCondition
 import com.tencent.devops.common.api.enums.ScmType
 import com.tencent.devops.common.api.exception.OperationException
+import com.tencent.devops.common.api.util.MessageUtil
 import com.tencent.devops.common.api.util.Watcher
 import com.tencent.devops.common.auth.api.AuthPermission
 import com.tencent.devops.common.client.Client
@@ -38,77 +39,130 @@ import com.tencent.devops.common.pipeline.enums.BuildFormPropertyType
 import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.common.pipeline.pojo.BuildFormProperty
 import com.tencent.devops.common.pipeline.pojo.BuildFormValue
+import com.tencent.devops.common.pipeline.pojo.cascade.RepoRefCascadeParam
 import com.tencent.devops.common.service.utils.LogUtils
-import com.tencent.devops.process.engine.service.PipelineRuntimeService
-import com.tencent.devops.process.permission.PipelinePermissionService
+import com.tencent.devops.common.web.utils.I18nUtil
+import com.tencent.devops.process.constant.ProcessMessageCode.ERROR_SUB_PIPELINE_PARAM_FILTER_FAILED
+import com.tencent.devops.process.pojo.Permission as PipelinePermission
 import com.tencent.devops.process.pojo.SubPipeline
 import com.tencent.devops.repository.api.ServiceRepositoryResource
 import com.tencent.devops.repository.pojo.RepositoryInfo
 import com.tencent.devops.repository.pojo.enums.Permission
 import com.tencent.devops.store.api.container.ServiceContainerResource
+import java.io.File
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
-import java.io.File
-import java.lang.RuntimeException
 
 @Suppress("ALL")
 @Service
 class ParamFacadeService @Autowired constructor(
     private val client: Client,
     private val codeService: CodeService,
-    private val pipelinePermissionService: PipelinePermissionService,
-    private val pipelineRuntimeService: PipelineRuntimeService
+    private val pipelineListFacadeService: PipelineListFacadeService
 ) {
 
     fun filterParams(
         userId: String?,
         projectId: String,
         pipelineId: String?,
-        params: List<BuildFormProperty>
-    ): List<BuildFormProperty> {
-        val filterParams = mutableListOf<BuildFormProperty>()
-        params.forEach {
-            if (it.type == BuildFormPropertyType.SVN_TAG && (!it.repoHashId.isNullOrBlank())) {
-                val svnTagBuildFormProperty = addSvnTagDirectories(projectId, it)
-                filterParams.add(svnTagBuildFormProperty)
-            } else if (it.type == BuildFormPropertyType.GIT_REF && (!it.repoHashId.isNullOrBlank())) {
-                val gitRefBuildFormProperty = addGitRefs(projectId, it)
-                filterParams.add(gitRefBuildFormProperty)
-            } else if (it.type == BuildFormPropertyType.CODE_LIB && it.scmType != null) {
-                filterParams.add(addCodelibProperties(userId, projectId, it))
-            } else if (it.type == BuildFormPropertyType.CONTAINER_TYPE && it.containerType != null) {
-                filterParams.add(addContainerTypeProperties(userId, projectId, it))
-            } else if (it.type == BuildFormPropertyType.ARTIFACTORY) {
-                filterParams.add(addArtifactoryProperties(userId, projectId, it))
-            } else if (it.type == BuildFormPropertyType.SUB_PIPELINE) {
-                filterParams.add(addSubPipelineProperties(userId, projectId, pipelineId, it))
-            } else {
-                filterParams.add(it)
+        params: List<BuildFormProperty>,
+        channelCode: ChannelCode = ChannelCode.getRequestChannelCode()
+    ): MutableList<BuildFormProperty> {
+        return params.map {
+            when {
+                it.type == BuildFormPropertyType.SVN_TAG && !it.repoHashId.isNullOrBlank() ->
+                    addSvnTagDirectories(projectId, it)
+                it.type == BuildFormPropertyType.GIT_REF && !it.repoHashId.isNullOrBlank() ->
+                    addGitRefs(projectId, it)
+                it.type == BuildFormPropertyType.CODE_LIB && it.scmType != null ->
+                    addCodelibProperties(userId, projectId, it)
+                it.type == BuildFormPropertyType.CONTAINER_TYPE && it.containerType != null ->
+                    addContainerTypeProperties(userId, projectId, it)
+                it.type == BuildFormPropertyType.ARTIFACTORY ->
+                    addArtifactoryProperties(userId, projectId, it)
+                it.type == BuildFormPropertyType.SUB_PIPELINE ->
+                    addSubPipelineProperties(
+                        userId = userId,
+                        projectId = projectId,
+                        pipelineId = pipelineId,
+                        subPipelineFormProperty = it,
+                        channelCode = channelCode
+                    )
+                it.type == BuildFormPropertyType.REPO_REF ->
+                    addRepoRefs(projectId, it)
+                it.type == BuildFormPropertyType.FORM_LIST ->
+                    copyFormProperty(property = it, options = listOf())
+                else -> it
             }
-        }
-
-        return filterParams
+        }.toMutableList()
     }
 
-    private fun addGitRefs(projectId: String, formProperty: BuildFormProperty): BuildFormProperty {
+    fun filterOptions(
+        userId: String?,
+        projectId: String,
+        pipelineId: String?,
+        search: String? = null,
+        property: BuildFormProperty
+    ): List<BuildFormValue> {
+        val filterParams =
+            if (property.type == BuildFormPropertyType.SVN_TAG && (!property.repoHashId.isNullOrBlank())) {
+                addSvnTagDirectories(projectId, property)
+            } else if (property.type == BuildFormPropertyType.GIT_REF && (!property.repoHashId.isNullOrBlank())) {
+                addGitRefs(projectId, property, search)
+            } else if (property.type == BuildFormPropertyType.CODE_LIB && property.scmType != null) {
+                addCodelibProperties(userId, projectId, property, search)
+            } else if (property.type == BuildFormPropertyType.CONTAINER_TYPE && property.containerType != null) {
+                addContainerTypeProperties(userId, projectId, property)
+            } else if (property.type == BuildFormPropertyType.ARTIFACTORY) {
+                addArtifactoryProperties(userId, projectId, property)
+            } else if (property.type == BuildFormPropertyType.SUB_PIPELINE) {
+                addSubPipelineProperties(userId, projectId, pipelineId, property)
+            } else if (property.type == BuildFormPropertyType.REPO_REF) {
+                addRepoRefs(projectId, property)
+            } else {
+                property
+            }
+
+        return filterParams.options ?: emptyList()
+    }
+
+    private fun addGitRefs(
+        projectId: String,
+        formProperty: BuildFormProperty,
+        search: String? = null
+    ): BuildFormProperty {
         val refs = try {
-            codeService.getGitRefs(projectId, formProperty.repoHashId)
+            codeService.getGitRefs(projectId, formProperty.repoHashId, search)
         } catch (e: Exception) {
-            logger.error("projectId:$projectId,repoHashId:${formProperty.repoHashId} add git refs error", e)
-            listOf<String>()
+            logger.warn("projectId:$projectId,repoHashId:${formProperty.repoHashId} add git refs error", e)
+            listOf()
         }
         val options = refs.map {
             BuildFormValue(it, it)
         }
-        val searchUrl = "/process/api/user/scm/$projectId/${formProperty.repoHashId}/refs?search={words}"
+        val searchUrl = "/process/api/user/buildParam/$projectId/${formProperty.repoHashId}/gitRefs?search={words}"
         val replaceKey = "{words}"
         return copyFormProperty(
             property = formProperty,
-            options = options,
+            options = fixDefaultOptions(options = options, defaultValue = formProperty.defaultValue.toString()),
             searchUrl = searchUrl,
             replaceKey = replaceKey
         )
+    }
+
+    /**
+     * 修复默认值不展示问题
+     *
+     * 当默认值不在options列表时,流水线执行时不会展示默认值
+     */
+    private fun fixDefaultOptions(options: List<BuildFormValue>, defaultValue: String): List<BuildFormValue> {
+        if (defaultValue.isBlank() || options.map { it.key }.contains(defaultValue)) {
+            return options
+        }
+        val newOptions = options.toMutableList()
+        newOptions.add(BuildFormValue(defaultValue, defaultValue))
+        return newOptions
     }
 
     /**
@@ -122,7 +176,7 @@ class ParamFacadeService @Autowired constructor(
                 relativePath = svnTagBuildFormProperty.relativePath
             )
         } catch (e: Exception) {
-            logger.error("projectId:$projectId,repoHashId:${svnTagBuildFormProperty.repoHashId} add svn tag error", e)
+            logger.warn("projectId:$projectId,repoHashId:${svnTagBuildFormProperty.repoHashId} add svn tag error", e)
             listOf<String>()
         }
         val options = directories.map {
@@ -137,25 +191,28 @@ class ParamFacadeService @Autowired constructor(
     private fun addCodelibProperties(
         userId: String?,
         projectId: String,
-        codelibFormProperty: BuildFormProperty
+        codelibFormProperty: BuildFormProperty,
+        aliasName: String? = null
     ): BuildFormProperty {
 
-        val aliasNames = if ((!userId.isNullOrBlank())) {
+        val options = if ((!userId.isNullOrBlank())) {
             // 检查代码库的权限， 只返回用户有权限代码库
-            val hasPermissionCodelibs = getPermissionCodelibList(userId, projectId, codelibFormProperty.scmType!!)
+            val hasPermissionCodelibs =
+                getPermissionCodelibList(userId, projectId, codelibFormProperty.scmType!!, aliasName)
             logger.info("[$userId|$projectId] Get the permission code lib list ($hasPermissionCodelibs)")
             hasPermissionCodelibs.map { BuildFormValue(it.aliasName, it.aliasName) }
         } else {
+            // 该接口没有搜索字段
             val codeAliasName = codeService.listRepository(projectId, codelibFormProperty.scmType!!)
             codeAliasName.map { BuildFormValue(it.aliasName, it.aliasName) }
         }
         val searchUrl = "/process/api/user/buildParam/repository/$projectId/aliasName?" +
-            "repositoryType=${codelibFormProperty.scmType!!}&permission=${Permission.LIST.name}" +
-            "&aliasName={words}&page=1&pageSize=100"
+                "repositoryType=${codelibFormProperty.scmType!!}&permission=${Permission.LIST.name}" +
+                "&aliasName={words}&page=1&pageSize=100"
         val replaceKey = "{words}"
         return copyFormProperty(
             property = codelibFormProperty,
-            options = aliasNames,
+            options = fixDefaultOptions(options = options, defaultValue = codelibFormProperty.defaultValue.toString()),
             searchUrl = searchUrl,
             replaceKey = replaceKey
         )
@@ -233,17 +290,33 @@ class ParamFacadeService @Autowired constructor(
         userId: String?,
         projectId: String,
         pipelineId: String?,
-        subPipelineFormProperty: BuildFormProperty
+        subPipelineFormProperty: BuildFormProperty,
+        channelCode: ChannelCode = ChannelCode.getRequestChannelCode()
     ): BuildFormProperty {
         try {
-            val hasPermissionPipelines = getHasPermissionPipelineList(userId, projectId)
-            val aliasName = hasPermissionPipelines
+            val hasPermissionPipelines = getHasPermissionPipelineList(userId, projectId, channelCode)
+            val options = hasPermissionPipelines
                 .filter { pipelineId == null || !it.pipelineId.contains(pipelineId) }
                 .map { BuildFormValue(it.pipelineName, it.pipelineName) }
-            return copyFormProperty(subPipelineFormProperty, aliasName)
+            val excludePipelineId = pipelineId ?: ""
+            val searchUrl = "/process/api/user/buildParam/$projectId/subPipeline?" +
+                    "permission=${AuthPermission.EXECUTE.name}&excludePipelineId=$excludePipelineId" +
+                    "&pipelineName={words}&page=1&pageSize=100"
+            val replaceKey = "{words}"
+            return copyFormProperty(
+                property = subPipelineFormProperty,
+                options = fixDefaultOptions(
+                    options = options,
+                    defaultValue = subPipelineFormProperty.defaultValue.toString()
+                ),
+                searchUrl = searchUrl,
+                replaceKey = replaceKey
+            )
         } catch (t: Throwable) {
             logger.warn("[$userId|$projectId] Fail to filter the properties of subpipelines", t)
-            throw OperationException("子流水线参数过滤失败")
+            throw OperationException(
+                MessageUtil.getMessageByLocale(ERROR_SUB_PIPELINE_PARAM_FILTER_FAILED, I18nUtil.getLanguage(userId))
+            )
         }
     }
 
@@ -255,9 +328,11 @@ class ParamFacadeService @Autowired constructor(
     ): BuildFormProperty {
         return BuildFormProperty(
             id = property.id,
+            name = property.name,
             required = property.required,
             type = property.type,
             defaultValue = property.defaultValue,
+            value = property.value,
             options = options,
             desc = property.desc,
             repoHashId = property.repoHashId,
@@ -267,11 +342,27 @@ class ParamFacadeService @Autowired constructor(
             glob = property.glob,
             properties = property.properties,
             searchUrl = searchUrl,
-            replaceKey = replaceKey
-        )
+            replaceKey = replaceKey,
+            valueNotEmpty = property.valueNotEmpty,
+            category = property.category,
+            displayCondition = property.displayCondition,
+            asInstanceInput = property.asInstanceInput,
+            sensitive = property.sensitive,
+            constant = property.constant,
+            fields = property.fields
+        ).apply {
+            varGroupName = property.varGroupName
+            varGroupVersion = property.varGroupVersion
+            removeFlag = property.removeFlag
+        }
     }
 
-    private fun getPermissionCodelibList(userId: String, projectId: String, scmType: ScmType?): List<RepositoryInfo> {
+    private fun getPermissionCodelibList(
+        userId: String,
+        projectId: String,
+        scmType: ScmType?,
+        aliasName: String? = null
+    ): List<RepositoryInfo> {
         val watcher = Watcher("getPermissionCodelibList_${userId}_${projectId}_${scmType?.name}")
         return try {
             client.get(ServiceRepositoryResource::class).hasPermissionList(
@@ -280,7 +371,8 @@ class ParamFacadeService @Autowired constructor(
                 permission = Permission.LIST,
                 repositoryType = scmType?.name,
                 page = 1,
-                pageSize = 100
+                pageSize = 100,
+                aliasName = aliasName
             ).data?.records ?: emptyList()
         } catch (e: RuntimeException) {
             logger.warn("[$userId|$projectId] Fail to get the permission code lib list", e)
@@ -291,40 +383,50 @@ class ParamFacadeService @Autowired constructor(
         }
     }
 
-    private fun getHasPermissionPipelineList(userId: String?, projectId: String): List<SubPipeline> {
+    private fun getHasPermissionPipelineList(
+        userId: String?,
+        projectId: String,
+        channelCode: ChannelCode
+    ): List<SubPipeline> {
         val watcher = Watcher("getHasPermissionPipelineList_$userId")
         try {
-            // 从权限中拉取有权限的流水线，若无userId则返回空值
-            watcher.start("perm_r_perm")
-            val hasPermissionList =
-                if (userId.isNullOrBlank()) {
-                    null
-                } else {
-                    pipelinePermissionService.getResourceByPermission(
-                        userId = userId,
-                        projectId = projectId,
-                        permission = AuthPermission.EXECUTE
-                    )
-                }
-            watcher.stop()
-
-            // 获取项目下所有流水线，并过滤出有权限部分，有权限列表为空时返回项目所有流水线
-            watcher.start("s_r_summary")
-            val buildPipelineRecords =
-                pipelineRuntimeService.getBuildPipelineRecords(projectId, ChannelCode.BS, hasPermissionList)
-            watcher.stop()
-
-            return buildPipelineRecords.map {
-                val pipelineId = it.pipelineId
-                val pipelineName = it.pipelineName
-                SubPipeline(pipelineName, pipelineId)
+            if (userId.isNullOrBlank()) {
+                return emptyList()
             }
+            watcher.start("s_r_info")
+            val records = pipelineListFacadeService.listPipelineIdAndName(
+                userId = userId,
+                projectId = projectId,
+                permission = PipelinePermission.EXECUTE,
+                excludePipelineId = null,
+                page = 1,
+                pageSize = 100,
+                channelCode = channelCode
+            ).records
+            watcher.stop()
+            return records.map { SubPipeline(it.pipelineName, it.pipelineId) }
         } catch (t: Throwable) {
             logger.warn("[$userId|$projectId] Fail to get the permission pipeline list", t)
             return emptyList()
         } finally {
             watcher.stop()
             LogUtils.printCostTimeWE(watcher, errorThreshold = 3000)
+        }
+    }
+
+    private fun addRepoRefs(
+        projectId: String,
+        formProperty: BuildFormProperty
+    ): BuildFormProperty {
+        return copyFormProperty(
+            property = formProperty,
+            options = listOf()
+        ).let {
+            it.cascadeProps = RepoRefCascadeParam().getProps(
+                projectId = projectId,
+                prop = formProperty
+            )
+            it
         }
     }
 

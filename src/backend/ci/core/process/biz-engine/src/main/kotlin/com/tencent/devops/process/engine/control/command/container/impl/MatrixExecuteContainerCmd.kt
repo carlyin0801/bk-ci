@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,11 +27,11 @@
 
 package com.tencent.devops.process.engine.control.command.container.impl
 
-import com.tencent.devops.common.event.dispatcher.pipeline.PipelineEventDispatcher
 import com.tencent.devops.common.event.enums.ActionType
 import com.tencent.devops.common.log.utils.BuildLogPrinter
 import com.tencent.devops.common.pipeline.enums.BuildStatus
 import com.tencent.devops.common.pipeline.utils.BuildStatusSwitcher
+import com.tencent.devops.common.event.dispatcher.pipeline.PipelineEventDispatcher
 import com.tencent.devops.process.engine.common.VMUtils
 import com.tencent.devops.process.engine.control.ControlUtils
 import com.tencent.devops.process.engine.control.command.CmdFlowState
@@ -40,12 +40,10 @@ import com.tencent.devops.process.engine.control.command.container.ContainerCont
 import com.tencent.devops.process.engine.pojo.PipelineBuildContainer
 import com.tencent.devops.process.engine.pojo.event.PipelineBuildContainerEvent
 import com.tencent.devops.process.engine.service.PipelineContainerService
-import com.tencent.devops.process.utils.PIPELINE_MATRIX_CON_RUNNING_SIZE_MAX
-import com.tencent.devops.process.utils.PIPELINE_MATRIX_MAX_CON_RUNNING_SIZE_DEFAULT
+import com.tencent.devops.process.utils.MatrixConcurrencyUtils
+import kotlin.math.max
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
-import kotlin.math.max
-import kotlin.math.min
 
 @Suppress("TooManyFunctions", "LongParameterList", "LongMethod", "ComplexMethod")
 @Service
@@ -80,8 +78,10 @@ class MatrixExecuteContainerCmd(
                 buildId = parentContainer.buildId,
                 message = "Matrix status refresh: ${commandContext.buildStatus}",
                 tag = VMUtils.genStartVMTaskId(parentContainer.containerId),
-                jobId = parentContainer.containerHashId,
-                executeCount = commandContext.executeCount
+                containerHashId = parentContainer.containerHashId,
+                executeCount = commandContext.executeCount,
+                jobId = null,
+                stepId = VMUtils.genStartVMTaskId(parentContainer.containerId)
             )
             judgeGroupContainers(commandContext, parentContainer, startVMTaskId, groupContainers)
         } catch (ignore: Throwable) {
@@ -90,8 +90,10 @@ class MatrixExecuteContainerCmd(
                 message = "Matrix status refresh: ${commandContext.buildStatus} with " +
                     "error: ${ignore.message}",
                 tag = VMUtils.genStartVMTaskId(parentContainer.containerId),
-                jobId = parentContainer.containerHashId,
-                executeCount = commandContext.executeCount
+                containerHashId = parentContainer.containerHashId,
+                executeCount = commandContext.executeCount,
+                jobId = null,
+                stepId = VMUtils.genStartVMTaskId(parentContainer.containerId)
             )
             LOG.error(
                 "ENGINE|${parentContainer.buildId}|MATRIX_LOOP_MONITOR_FAILED|" +
@@ -106,11 +108,13 @@ class MatrixExecuteContainerCmd(
             with(parentContainer) {
                 buildLogPrinter.addLine(
                     buildId = buildId, message = "", tag = startVMTaskId,
-                    jobId = containerHashId, executeCount = executeCount
+                    containerHashId = containerHashId, executeCount = executeCount,
+                    jobId = null, stepId = startVMTaskId
                 )
                 buildLogPrinter.addLine(
                     buildId = buildId, message = "[MATRIX] Job execution completed",
-                    tag = startVMTaskId, jobId = containerHashId, executeCount = executeCount
+                    tag = startVMTaskId, containerHashId = containerHashId, executeCount = executeCount,
+                    jobId = null, stepId = startVMTaskId
                 )
             }
 
@@ -134,13 +138,15 @@ class MatrixExecuteContainerCmd(
         val containerHashId = commandContext.container.containerHashId
 
         val executeCount = commandContext.executeCount
-        val matrixOption = parentContainer.controlOption?.matrixControlOption!!
+        val matrixOption = parentContainer.controlOption.matrixControlOption!!
         var newActionType = event.actionType
 
         var running: BuildStatus? = null
         var fail: BuildStatus? = null
         var cancel: BuildStatus? = null
         var failureContainerNum = 0
+        // 本次执行轮次（与父矩阵容器同一 executeCount）内失败的子Job数量，仅此触发 fast-kill
+        var currentRoundFailureNum = 0
         var cancelContainerNum = 0
         var skipContainerNum = 0
         var runningContainerNum = 0
@@ -155,6 +161,9 @@ class MatrixExecuteContainerCmd(
                 cancel = BuildStatusSwitcher.stageStatusMaker.cancel(container.status)
             } else if (ControlUtils.checkContainerFailure(container)) {
                 failureContainerNum++
+                // 仅统计本次重试轮次内失败的子Job；矩阵局部重试时历史失败的兄弟子Job（旧executeCount）不计入，
+                // 避免其误触发 fast-kill 把刚被重置为排队/运行的重试子Job直接终止。
+                if (container.executeCount == parentContainer.executeCount) currentRoundFailureNum++
                 fail = BuildStatusSwitcher.stageStatusMaker.forceFinish(container.status)
             } else if (container.status == BuildStatus.SKIP) {
                 skipContainerNum++
@@ -167,31 +176,42 @@ class MatrixExecuteContainerCmd(
             }
         }
 
-        // 判断是否要终止所有未完成的容器
-        val fastKill = failureContainerNum > 0 && matrixOption.fastKill == true
+        // 判断是否要终止所有未完成的容器：只有本次执行轮次内有子Job失败时才 fast-kill，
+        // 使局部重试不受历史失败子Job影响，只在“本轮某个失败Job刚完成”时才生效。
+        val fastKill = currentRoundFailureNum > 0 && matrixOption.fastKill == true
         if (fastKill) newActionType = ActionType.TERMINATE
-        val maxConcurrency = min(
-            matrixOption.maxConcurrency ?: PIPELINE_MATRIX_MAX_CON_RUNNING_SIZE_DEFAULT,
-            PIPELINE_MATRIX_CON_RUNNING_SIZE_MAX
-        )
+        // 分裂/续跑时已把变量解析后的数值严格校验并落库，此处读到的应当是合法值；
+        // 若仍读到非法值只可能是升级前遗留的在途数据，收敛到合法区间并打日志，不做静默改写
+        val originConcurrency = matrixOption.maxConcurrency
+        if (originConcurrency != null && !MatrixConcurrencyUtils.isValid(originConcurrency)) {
+            LOG.warn(
+                "ENGINE|$buildId|MATRIX_MAX_CONCURRENCY_ABNORMAL|" +
+                    "matrix(${parentContainer.containerId})|maxConcurrency=$originConcurrency"
+            )
+        }
+        val maxConcurrency = MatrixConcurrencyUtils.normalize(originConcurrency)
         if (newActionType.isEnd()) {
             buildLogPrinter.addLine(
                 buildId = buildId, message = "", tag = startVMTaskId,
-                jobId = containerHashId, executeCount = executeCount
+                containerHashId = containerHashId, executeCount = executeCount,
+                jobId = null, stepId = startVMTaskId
             )
             buildLogPrinter.addLine(
-                buildId = buildId, tag = startVMTaskId, jobId = containerHashId, executeCount = executeCount,
+                buildId = buildId, tag = startVMTaskId, containerHashId = containerHashId, executeCount = executeCount,
                 message = "[MATRIX] Matrix(${parentContainer.containerId}) " +
-                    "start to kill containers, because of fastKill($fastKill) or actionType($newActionType)"
+                    "start to kill containers, because of fastKill($fastKill) or actionType($newActionType)",
+                jobId = null, stepId = startVMTaskId
             )
             terminateGroupContainers(commandContext, event, newActionType, parentContainer, groupContainers)
         } else if (containersToRun.isNotEmpty()) {
             // 如果不需要fastKill，则给前N个待执行的容器下发启动事件，N为并发上限减去正在运行的数量
             val countCanRun = max(0, maxConcurrency - runningContainerNum)
             buildLogPrinter.addDebugLine(
-                buildId = buildId, tag = startVMTaskId, jobId = containerHashId, executeCount = executeCount,
+                buildId = buildId, tag = startVMTaskId, containerHashId = containerHashId, executeCount = executeCount,
                 message = "Try to execute jobs: runningCount=$runningContainerNum, " +
-                    "maxConcurrency=$maxConcurrency, countCanRun=$countCanRun"
+                    "maxConcurrency=$maxConcurrency, countCanRun=$countCanRun",
+                jobId = null,
+                stepId = VMUtils.genStartVMTaskId(parentContainer.containerId)
             )
             startGroupContainers(
                 commandContext = commandContext,
@@ -215,10 +235,12 @@ class MatrixExecuteContainerCmd(
         if (dataChange) {
             pipelineContainerService.updateMatrixGroupStatus(
                 projectId = parentContainer.projectId,
+                pipelineId = parentContainer.pipelineId,
                 buildId = parentContainer.buildId,
                 stageId = parentContainer.stageId,
                 buildStatus = commandContext.buildStatus,
                 matrixGroupId = parentContainer.containerId,
+                executeCount = parentContainer.executeCount,
                 controlOption = parentContainer.controlOption!!.copy(matrixControlOption = matrixOption),
                 modelContainer = null
             )
@@ -244,8 +266,10 @@ class MatrixExecuteContainerCmd(
                 message = "Container with id(${container.containerId}) and " +
                     "matrixGroupId(${parentContainer.containerId}）starting...",
                 tag = VMUtils.genStartVMTaskId(parentContainer.containerId),
-                jobId = parentContainer.containerHashId,
-                executeCount = commandContext.executeCount
+                containerHashId = parentContainer.containerHashId,
+                executeCount = commandContext.executeCount,
+                jobId = null,
+                stepId = VMUtils.genStartVMTaskId(parentContainer.containerId)
             )
             LOG.info(
                 "ENGINE|${event.buildId}|sendMatrixContainerEvent|START|${event.stageId}" +
@@ -285,8 +309,9 @@ class MatrixExecuteContainerCmd(
                     message = "[MATRIX] Matrix(${parentContainer.containerId}) try to stop " +
                         "container(${container.containerId})",
                     tag = VMUtils.genStartVMTaskId(parentContainer.containerId),
-                    jobId = parentContainer.containerHashId,
-                    executeCount = commandContext.executeCount
+                    containerHashId = parentContainer.containerHashId,
+                    executeCount = commandContext.executeCount,
+                    jobId = null, stepId = VMUtils.genStartVMTaskId(parentContainer.containerId)
                 )
             }
         }
@@ -311,6 +336,7 @@ class MatrixExecuteContainerCmd(
                 containerId = container.containerId,
                 containerHashId = container.containerHashId,
                 actionType = actionType,
+                executeCount = container.executeCount,
                 errorCode = 0,
                 errorTypeName = null,
                 reason = reason

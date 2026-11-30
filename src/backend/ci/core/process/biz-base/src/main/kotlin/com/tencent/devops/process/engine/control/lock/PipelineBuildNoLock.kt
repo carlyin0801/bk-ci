@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -34,5 +34,11 @@ class PipelineBuildNoLock(redisOperation: RedisOperation, pipelineId: String) :
     RedisLock(
         redisOperation = redisOperation,
         lockKey = "lock:pipeline:$pipelineId:buildNo",
-        expiredTimeInSeconds = 30
-    )
+        expiredTimeInSeconds = 30L,
+        sleepTime = 10L
+    ) {
+    override fun decorateKey(key: String): String {
+        // pipelineId在各集群唯一，key无需加上集群信息前缀来区分
+        return key
+    }
+}

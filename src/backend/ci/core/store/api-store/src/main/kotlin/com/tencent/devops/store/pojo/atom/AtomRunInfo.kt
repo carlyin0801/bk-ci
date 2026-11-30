@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,24 +27,34 @@
 
 package com.tencent.devops.store.pojo.atom
 
-import com.tencent.devops.store.pojo.atom.enums.JobTypeEnum
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import io.swagger.v3.oas.annotations.media.Schema
 
-@ApiModel("插件运行时信息")
+@Schema(title = "插件运行时信息")
 data class AtomRunInfo(
-    @ApiModelProperty("插件代码", required = true)
+    @get:Schema(title = "插件代码", required = true)
     val atomCode: String,
-    @ApiModelProperty("插件名称", required = true)
+    @get:Schema(title = "插件名称", required = true)
     var atomName: String,
-    @ApiModelProperty("插件版本号", required = true)
+    @get:Schema(title = "插件版本号", required = true)
     val version: String,
-    @ApiModelProperty("插件初始化项目代码", required = true)
+    @get:Schema(title = "插件状态")
+    val atomStatus: Byte? = null,
+    @get:Schema(title = "插件初始化项目代码", required = true)
     val initProjectCode: String,
-    @ApiModelProperty("Job类型", required = false)
-    var jobType: JobTypeEnum?,
-    @ApiModelProperty("无构建环境插件是否可以在有构建环境运行标识", required = false)
+    @get:Schema(title = "Job类型（PIPELINE 范围的纯字符串，如 AGENT）", required = false)
+    var jobType: String?,
+    @get:Schema(title = "多服务范围Job类型映射JSON", required = false)
+    var jobTypeMap: String? = null,
+    @get:Schema(title = "无构建环境插件是否可以在有构建环境运行标识", required = false)
     var buildLessRunFlag: Boolean?,
-    @ApiModelProperty("输入字段类型信息数据", required = false)
-    var inputTypeInfos: Map<String, String>?
+    @get:Schema(title = "输入字段类型信息数据", required = false)
+    var inputTypeInfos: Map<String, String>?,
+    @get:Schema(title = "敏感输入字段列表", required = false)
+    var sensitiveParams: String? = null,
+    @get:Schema(title = "插件是否允许执行前暂停", required = false)
+    var canPauseBeforeRun: Boolean? = null,
+    @get:Schema(title = "服务范围", required = false)
+    var serviceScope: List<String>? = null,
+    @get:Schema(title = "各Job类型对应支持的操作系统映射（jobType -> OS列表）", required = false)
+    var osMap: Map<String, List<String>>? = null
 )

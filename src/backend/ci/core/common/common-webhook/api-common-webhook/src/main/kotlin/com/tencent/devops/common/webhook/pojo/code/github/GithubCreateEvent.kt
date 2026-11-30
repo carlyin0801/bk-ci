@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,6 +28,7 @@
 package com.tencent.devops.common.webhook.pojo.code.github
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.tencent.devops.common.webhook.enums.code.github.GithubCreateRefType
 
 @Suppress("ALL")
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -35,9 +36,17 @@ data class GithubCreateEvent(
     val ref: String,
     val ref_type: String,
     val repository: GithubRepository,
-    override val sender: GithubSender
+    override val sender: GithubUser
 ) : GithubEvent(sender) {
     companion object {
         const val classType = "create"
+    }
+
+    fun createType(): GithubCreateRefType {
+        return if (ref_type == "tag") {
+            GithubCreateRefType.TAG
+        } else {
+            GithubCreateRefType.BRANCH
+        }
     }
 }

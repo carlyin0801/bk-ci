@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,8 +27,10 @@
 
 package com.tencent.devops.project.service
 
+import com.tencent.devops.model.project.tables.records.TUserRecord
 import com.tencent.devops.project.dao.UserDao
 import com.tencent.devops.project.pojo.user.UserDeptDetail
+import com.tencent.devops.project.pojo.user.UserFullDepartment
 import org.jooq.DSLContext
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
@@ -43,18 +45,44 @@ class UserCacheService @Autowired constructor(
      */
     fun getDetailFromCache(userId: String): UserDeptDetail {
         val userRecord = userDao.get(dslContext, userId)
+        return getUserDeptDetail(userRecord, userId)
+    }
+
+    fun listDetailFromCache(userIds: List<String>): List<UserDeptDetail> {
+        return userDao.list(dslContext, userIds).map { getUserDeptDetail(it) }
+    }
+
+    fun usernamesByParentIds(parentId: Int): List<String> {
+        return userDao.usernamesByParentId(dslContext, parentId)
+    }
+
+    fun getUserDeptDetail(userRecord: TUserRecord?, userId: String? = null): UserDeptDetail {
         return if (userRecord == null) {
-            UserDeptDetail("", "0", "", "0", "", "0", "0", "")
+            UserDeptDetail(
+                userId = userId,
+                bgName = "",
+                bgId = "0",
+                centerName = "",
+                centerId = "0",
+                deptName = "",
+                deptId = "0",
+                groupName = "",
+                groupId = "0"
+            )
         } else {
             UserDeptDetail(
-                userRecord["BG_NAME"] as String,
-                (userRecord["BG_ID"] as Int).toString(),
-                userRecord["DEPT_NAME"] as String,
-                (userRecord["DEPT_ID"] as Int).toString(),
-                userRecord["CENTER_NAME"] as String,
-                (userRecord["CENTER_ID"] as Int).toString(),
-                (userRecord["GROYP_ID"] as Int).toString(),
-                userRecord["GROUP_NAME"] as String
+                userId = userRecord.userId,
+                bgName = userRecord.bgName,
+                bgId = userRecord.bgId?.toString() ?: "",
+                deptName = userRecord.deptName,
+                deptId = userRecord.deptId?.toString() ?: "",
+                centerName = userRecord.centerName,
+                centerId = userRecord.centerId?.toString() ?: "",
+                groupId = userRecord.groypId?.toString() ?: "",
+                groupName = userRecord.groupName,
+                businessLineId = userRecord.businessLineId?.toString() ?: "",
+                businessLineName = userRecord.businessLineName,
+                fullDepartments = UserFullDepartment.fromJson(userRecord.fullDepartments)
             )
         }
     }

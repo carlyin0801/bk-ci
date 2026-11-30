@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,7 +28,7 @@
 package com.tencent.devops.scm.pojo
 
 import com.fasterxml.jackson.annotation.JsonProperty
-import io.swagger.annotations.ApiModel
+import io.swagger.v3.oas.annotations.media.Schema
 
 /*
 * {
@@ -83,7 +83,7 @@ import io.swagger.annotations.ApiModel
 }
 * */
 
-@ApiModel("git mr信息")
+@Schema(title = "git mr信息")
 data class GitMrInfo(
     val title: String = "",
     @JsonProperty("target_project_id")
@@ -109,6 +109,8 @@ data class GitMrInfo(
     val author: GitMrInfoAuthor = GitMrInfoAuthor(),
     @JsonProperty("base_commit")
     val baseCommit: String? = null,
+    @JsonProperty("merge_status")
+    val mergeStatus: String? = null,
     @JsonProperty("target_commit")
     val targetCommit: String? = null,
     @JsonProperty("source_commit")

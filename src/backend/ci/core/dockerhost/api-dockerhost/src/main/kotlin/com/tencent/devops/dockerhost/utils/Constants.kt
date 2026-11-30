@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -52,6 +52,7 @@ const val ENV_KEY_AGENT_SECRET_KEY = "devops_agent_secret_key"
 const val ENV_KEY_GATEWAY = "devops_gateway"
 const val ENV_DOCKER_HOST_IP = "docker_host_ip"
 const val ENV_DOCKER_HOST_PORT = "docker_host_port"
+const val ENV_DEFAULT_LOCALE_LANGUAGE = "BK_CI_LOCALE_LANGUAGE"
 const val ENV_LOG_SAVE_MODE = "devops_log_save_mode"
 const val COMMON_DOCKER_SIGN = "devops_slave_model"
 const val BK_DISTCC_LOCAL_IP = "BK_DISTCC_LOCAL_IP"

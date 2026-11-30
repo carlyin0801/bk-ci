@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,8 +28,37 @@
 package com.tencent.devops.environment.pojo.enums
 
 enum class EnvType {
+    // 部署环境
     DEV,
     TEST,
     PROD,
-    BUILD
+    // 构建环境
+    BUILD,
+    // 创作流
+    CREATE,
+    // 云桌面
+    DEVX,
+    ;
+
+    companion object {
+        fun noCreateMode(): List<EnvType> = listOf(DEV, TEST, PROD, BUILD, DEVX)
+
+        /**
+         * 环境类型对应可关联的节点类型
+         */
+        fun toNodeType(envType: String?): NodeType? {
+            return when (envType) {
+                DEV.name, TEST.name, PROD.name -> NodeType.CMDB
+                BUILD.name -> NodeType.THIRDPARTY
+                CREATE.name -> NodeType.CREATE
+                DEVX.name -> NodeType.DEVX
+                else -> null
+            }
+        }
+    }
+}
+
+enum class EnvNodeType {
+    NODE,
+    TAG
 }

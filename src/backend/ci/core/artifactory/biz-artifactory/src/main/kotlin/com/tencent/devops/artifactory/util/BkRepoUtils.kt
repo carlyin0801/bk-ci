@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,6 +29,13 @@ package com.tencent.devops.artifactory.util
 
 import com.tencent.bkrepo.repository.pojo.node.NodeDetail
 import com.tencent.bkrepo.repository.pojo.node.NodeInfo
+import com.tencent.devops.artifactory.constant.BKREPO_COMMOM_REPO
+import com.tencent.devops.artifactory.constant.REPO_NAME_CUSTOM
+import com.tencent.devops.artifactory.constant.REPO_NAME_IMAGE
+import com.tencent.devops.artifactory.constant.REPO_NAME_PIPELINE
+import com.tencent.devops.artifactory.constant.REPO_NAME_PLUGIN
+import com.tencent.devops.artifactory.constant.REPO_NAME_REPORT
+import com.tencent.devops.artifactory.constant.REPO_NAME_STATIC
 import com.tencent.devops.artifactory.pojo.FileChecksums
 import com.tencent.devops.artifactory.pojo.FileDetail
 import com.tencent.devops.artifactory.pojo.FileInfo
@@ -44,16 +51,6 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 object BkRepoUtils {
-    const val BKREPO_DEFAULT_USER = "admin"
-    const val BKREPO_DEVOPS_PROJECT_ID = "devops"
-    const val BKREPO_STORE_PROJECT_ID = "bk-store"
-    const val BKREPO_COMMOM_REPO = "common"
-
-    const val REPO_NAME_PIPELINE = "pipeline"
-    const val REPO_NAME_CUSTOM = "custom"
-    const val REPO_NAME_REPORT = "report"
-    const val REPO_NAME_PLUGIN = "plugin"
-    const val REPO_NAME_STATIC = "static"
 
     fun parseArtifactoryInfo(path: String): ArtifactInfo {
         val normalizedPath = path.trim().removePrefix("/").removePrefix("./")
@@ -82,6 +79,8 @@ object BkRepoUtils {
     fun parseArtifactoryType(repoName: String): ArtifactoryType {
         return if (repoName == REPO_NAME_CUSTOM) {
             ArtifactoryType.CUSTOM_DIR
+        } else if (repoName == REPO_NAME_IMAGE) {
+            ArtifactoryType.IMAGE
         } else {
             ArtifactoryType.PIPELINE
         }
@@ -100,6 +99,7 @@ object BkRepoUtils {
             FileTypeEnum.BK_ARCHIVE -> REPO_NAME_PIPELINE
             FileTypeEnum.BK_CUSTOM -> REPO_NAME_CUSTOM
             FileTypeEnum.BK_REPORT -> REPO_NAME_REPORT
+            FileTypeEnum.BK_STATIC -> REPO_NAME_STATIC
             else -> BKREPO_COMMOM_REPO
         }
     }
@@ -124,8 +124,9 @@ object BkRepoUtils {
             size = size,
             createdTime = LocalDateTime.parse(createdDate, DateTimeFormatter.ISO_DATE_TIME).timestamp(),
             modifiedTime = LocalDateTime.parse(lastModifiedDate, DateTimeFormatter.ISO_DATE_TIME).timestamp(),
-            checksums = FileChecksums(sha256, "", md5 ?: ""),
-            meta = metadata.entries.associate { Pair(it.key, it.value.toString()) }
+            checksums = FileChecksums(sha256, "", md5 ?: "", crc64ecma),
+            meta = metadata.entries.associate { Pair(it.key, it.value.toString()) },
+            url = "/bkrepo/api/user/generic/$projectId/$repoName$fullPath?download=true"
         )
     }
 
@@ -142,7 +143,8 @@ object BkRepoUtils {
                 .timestamp(),
             artifactoryType = ArtifactoryType.CUSTOM_DIR,
             properties = properties,
-            md5 = md5
+            md5 = md5,
+            crc64ecma = crc64ecma,
         )
     }
 }

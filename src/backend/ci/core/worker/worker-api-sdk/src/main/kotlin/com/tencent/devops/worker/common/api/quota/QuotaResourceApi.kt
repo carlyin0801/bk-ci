@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,7 +29,11 @@ package com.tencent.devops.worker.common.api.quota
 
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.tencent.devops.common.api.pojo.Result
+import com.tencent.devops.common.api.util.MessageUtil
 import com.tencent.devops.worker.common.api.AbstractBuildResourceApi
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.REPORT_AGENT_END_STATUS_FAILURE
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.REPORT_AGENT_START_STATUS_FAILURE
+import com.tencent.devops.worker.common.env.AgentEnv
 
 class QuotaResourceApi : AbstractBuildResourceApi(), QuotaApi {
 
@@ -43,7 +47,8 @@ class QuotaResourceApi : AbstractBuildResourceApi(), QuotaApi {
         try {
             val path = "/ms/dispatch/api/build/quotas/running/agent/shutdown?executeCount=$executeCount"
             val request = buildDelete(path)
-            val errorMessage = "Quota上报agent运行结束状态失败"
+            val errorMessage =
+                MessageUtil.getMessageByLocale(REPORT_AGENT_END_STATUS_FAILURE, AgentEnv.getLocaleLanguage())
             val responseContent = request(
                 request = request,
                 connectTimeoutInSec = 5L,
@@ -68,7 +73,8 @@ class QuotaResourceApi : AbstractBuildResourceApi(), QuotaApi {
         try {
             val path = "/ms/dispatch/api/build/quotas/running/agent/start?executeCount=$executeCount"
             val request = buildPost(path)
-            val errorMessage = "Quota上报agent开始运行失败"
+            val errorMessage =
+                MessageUtil.getMessageByLocale(REPORT_AGENT_START_STATUS_FAILURE, AgentEnv.getLocaleLanguage())
             val responseContent = request(
                 request = request,
                 connectTimeoutInSec = 5L,

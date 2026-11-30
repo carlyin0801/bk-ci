@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -30,15 +30,22 @@ package com.tencent.devops.process.engine.atom.task
 import com.tencent.devops.common.api.pojo.ErrorCode
 import com.tencent.devops.common.api.pojo.ErrorType
 import com.tencent.devops.common.api.util.JsonUtil
+import com.tencent.devops.common.api.util.MessageUtil
 import com.tencent.devops.common.client.Client
 import com.tencent.devops.common.log.utils.BuildLogPrinter
 import com.tencent.devops.common.pipeline.enums.BuildStatus
 import com.tencent.devops.common.pipeline.enums.ChannelCode
+import com.tencent.devops.common.pipeline.pojo.BuildEndInfo
+import com.tencent.devops.common.pipeline.pojo.ParentPipelineInfo
 import com.tencent.devops.common.pipeline.pojo.element.SubPipelineCallElement
 import com.tencent.devops.common.pipeline.pojo.element.atom.SubPipelineType
+import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.process.api.builds.BuildSubPipelineResource
+import com.tencent.devops.process.constant.ProcessMessageCode
 import com.tencent.devops.process.constant.ProcessMessageCode.ERROR_BUILD_TASK_SUBPIPELINEID_NOT_EXISTS
 import com.tencent.devops.process.constant.ProcessMessageCode.ERROR_BUILD_TASK_SUBPIPELINEID_NULL
+import com.tencent.devops.process.constant.ProcessMessageCode.ERROR_NO_BUILD_RECORD_FOR_CORRESPONDING_SUB_PIPELINE
+import com.tencent.devops.process.constant.ProcessMessageCode.ERROR_NO_CORRESPONDING_SUB_PIPELINE
 import com.tencent.devops.process.engine.atom.AtomResponse
 import com.tencent.devops.process.engine.atom.IAtomTask
 import com.tencent.devops.process.engine.atom.defaultFailAtomResponse
@@ -46,6 +53,7 @@ import com.tencent.devops.process.engine.exception.BuildTaskException
 import com.tencent.devops.process.engine.pojo.PipelineBuildTask
 import com.tencent.devops.process.engine.service.PipelineRepositoryService
 import com.tencent.devops.process.engine.service.PipelineRuntimeService
+import com.tencent.devops.process.engine.service.record.PipelineBuildRecordService
 import com.tencent.devops.process.utils.PIPELINE_START_CHANNEL
 import org.springframework.stereotype.Component
 
@@ -55,7 +63,8 @@ class SubPipelineCallAtom constructor(
     private val client: Client,
     private val buildLogPrinter: BuildLogPrinter,
     private val pipelineRuntimeService: PipelineRuntimeService,
-    private val pipelineRepositoryService: PipelineRepositoryService
+    private val pipelineRepositoryService: PipelineRepositoryService,
+    private val pipelineBuildRecordService: PipelineBuildRecordService
 ) : IAtomTask<SubPipelineCallElement> {
 
     override fun getParamElement(task: PipelineBuildTask): SubPipelineCallElement {
@@ -73,7 +82,10 @@ class SubPipelineCallAtom constructor(
                 buildStatus = BuildStatus.FAILED,
                 errorType = ErrorType.USER,
                 errorCode = ErrorCode.USER_RESOURCE_NOT_FOUND,
-                errorMsg = "找不到对应子流水线"
+                errorMsg = MessageUtil.getMessageByLocale(
+                    ERROR_NO_CORRESPONDING_SUB_PIPELINE,
+                    I18nUtil.getDefaultLocaleLanguage()
+                )
             )
         } else {
             val subBuildId = task.subBuildId!!
@@ -82,13 +94,18 @@ class SubPipelineCallAtom constructor(
                 buildLogPrinter.addRedLine(
                     buildId = task.buildId,
                     message = "Can not found sub pipeline build record(${task.subBuildId})",
-                    tag = task.taskId, jobId = task.containerHashId, executeCount = task.executeCount ?: 1
+                    tag = task.taskId, containerHashId = task.containerHashId, executeCount = task.executeCount ?: 1,
+                    jobId = null,
+                    stepId = task.stepId
                 )
                 AtomResponse(
                     buildStatus = BuildStatus.FAILED,
                     errorType = ErrorType.USER,
                     errorCode = ErrorCode.USER_RESOURCE_NOT_FOUND,
-                    errorMsg = "找不到对应子流水线的构建记录"
+                    errorMsg = MessageUtil.getMessageByLocale(
+                        ERROR_NO_BUILD_RECORD_FOR_CORRESPONDING_SUB_PIPELINE,
+                        I18nUtil.getDefaultLocaleLanguage()
+                    )
                 )
             } else { // 此处逻辑与 研发商店上架的BuildSubPipelineResourceImpl.getSubPipelineStatus 不同，
                 // 原因是后者在插件实现上检测这种情况并判断，本处为内置的子流水线插件，需在此增加判断处理
@@ -103,16 +120,42 @@ class SubPipelineCallAtom constructor(
                 buildLogPrinter.addYellowLine(
                     buildId = task.buildId,
                     message = "sub pipeline status: ${status.name}",
-                    tag = task.taskId, jobId = task.containerHashId, executeCount = task.executeCount ?: 1
+                    tag = task.taskId, containerHashId = task.containerHashId, executeCount = task.executeCount ?: 1,
+                    jobId = null,
+                    stepId = task.stepId
                 )
 
                 if (force && !status.isFinish()) { // 补充强制终止对子流水线插件的处理
+                    val parentPipelineName = pipelineRepositoryService.getPipelineInfo(
+                        task.projectId, task.pipelineId
+                    )?.pipelineName
+                    val parentBuildNum = pipelineRuntimeService.getBuildInfo(
+                        task.projectId, task.buildId
+                    )?.buildNum
+                    // 与 terminateSubPipeline 同一规则：只传父构建已确认的操作人，不用子构建启动人
+                    val parentOperator = pipelineBuildRecordService.getInheritedCancelOperator(
+                        projectId = task.projectId,
+                        buildId = task.buildId,
+                        executeCount = task.executeCount ?: 1
+                    )
                     pipelineRuntimeService.cancelBuild(
                         projectId = subBuildInfo.projectId,
                         pipelineId = subBuildInfo.pipelineId,
                         buildId = subBuildId,
                         userId = subBuildInfo.startUser,
-                        buildStatus = BuildStatus.CANCELED
+                        executeCount = subBuildInfo.executeCount ?: 1,
+                        buildStatus = BuildStatus.CANCELED,
+                        buildEndInfo = BuildEndInfo.ofCancelParentPipeline(
+                            reasonCode = ProcessMessageCode.BK_BUILD_CANCEL_PARENT_PIPELINE,
+                            parentPipelineInfo = ParentPipelineInfo(
+                                projectId = task.projectId,
+                                pipelineId = task.pipelineId,
+                                pipelineName = parentPipelineName,
+                                buildId = task.buildId,
+                                buildNum = parentBuildNum,
+                                operator = parentOperator
+                            )
+                        )
                     )
                     status = BuildStatus.CANCELED
                 }
@@ -148,7 +191,10 @@ class SubPipelineCallAtom constructor(
             throw BuildTaskException(
                 errorType = ErrorType.USER,
                 errorCode = ERROR_BUILD_TASK_SUBPIPELINEID_NULL.toInt(),
-                errorMsg = "子流水线ID参数为空，请检查流水线重新保存后并重新执行",
+                errorMsg = MessageUtil.getMessageByLocale(
+                    ERROR_BUILD_TASK_SUBPIPELINEID_NULL,
+                    I18nUtil.getDefaultLocaleLanguage()
+                ),
                 pipelineId = task.pipelineId, buildId = task.buildId, taskId = task.taskId
             )
         }
@@ -157,7 +203,10 @@ class SubPipelineCallAtom constructor(
             ?: throw BuildTaskException(
                 errorType = ErrorType.USER,
                 errorCode = ERROR_BUILD_TASK_SUBPIPELINEID_NOT_EXISTS.toInt(),
-                errorMsg = "子流水线[$subPipelineId]不存在,请检查流水线是否还存在",
+                errorMsg = MessageUtil.getMessageByLocale(
+                    ERROR_BUILD_TASK_SUBPIPELINEID_NOT_EXISTS,
+                    I18nUtil.getDefaultLocaleLanguage()
+                ),
                 pipelineId = task.pipelineId, buildId = task.buildId, taskId = task.taskId
             )
 
@@ -179,14 +228,17 @@ class SubPipelineCallAtom constructor(
             } else {
                 "syn"
             },
-            values = startParams
+            values = startParams,
+            executeCount = task.executeCount,
+            branch = null
         )
 
         if (result.isNotOk()) {
             buildLogPrinter.addErrorLine(
                 buildId = task.buildId,
                 message = result.message ?: result.status.toString(),
-                tag = task.taskId, jobId = task.containerHashId, executeCount = task.executeCount ?: 1
+                tag = task.taskId, containerHashId = task.containerHashId, executeCount = task.executeCount ?: 1,
+                jobId = null, stepId = task.stepId
             )
             return defaultFailAtomResponse
         }
@@ -197,7 +249,8 @@ class SubPipelineCallAtom constructor(
             buildId = task.buildId,
             message = "<a target='_blank' href='/console/pipeline/${task.projectId}/" +
                 "$subPipelineId/detail/$subBuildId'>Click Link[${pipelineInfo.pipelineName}]</a>",
-            tag = task.taskId, jobId = task.containerHashId, executeCount = task.executeCount ?: 1
+            tag = task.taskId, containerHashId = task.containerHashId, executeCount = task.executeCount ?: 1,
+            jobId = null, stepId = task.stepId
         )
         return AtomResponse(if (param.asynchronous) BuildStatus.SUCCEED else BuildStatus.CALL_WAITING)
     }

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -32,7 +32,7 @@ import com.tencent.devops.model.ticket.tables.records.TCertTlsRecord
 import org.jooq.DSLContext
 import org.springframework.stereotype.Repository
 import java.time.LocalDateTime
-import javax.ws.rs.NotFoundException
+import jakarta.ws.rs.NotFoundException
 
 @Repository
 @Suppress("ALL")
@@ -57,7 +57,8 @@ class CertTlsDao {
         clientCrtFileName: String?,
         clientCrtFile: ByteArray?,
         clientKeyFileName: String?,
-        clientKeyFile: ByteArray?
+        clientKeyFile: ByteArray?,
+        aesKeySha: String
     ) {
         val now = LocalDateTime.now()
         with(TCertTls.T_CERT_TLS) {
@@ -75,7 +76,8 @@ class CertTlsDao {
                     CERT_CLIENT_KEY_FILE_NAME,
                     CERT_CLIENT_KEY_FILE,
                     CERT_CREATE_TIME,
-                    CERT_UPDATE_TIME
+                    CERT_UPDATE_TIME,
+                    AES_KEY_SHA
                 )
                 .values(
                     projectId,
@@ -89,7 +91,8 @@ class CertTlsDao {
                     clientKeyFileName,
                     clientKeyFile,
                     now,
-                    now
+                    now,
+                    aesKeySha
                 )
                 .execute()
         }

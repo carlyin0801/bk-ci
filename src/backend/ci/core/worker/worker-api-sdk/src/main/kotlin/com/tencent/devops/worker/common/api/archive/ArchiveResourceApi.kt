@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,15 +29,20 @@ package com.tencent.devops.worker.common.api.archive
 
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.google.gson.JsonParser
+import com.tencent.bkrepo.repository.pojo.token.TokenType
 import com.tencent.devops.artifactory.constant.REALM_LOCAL
 import com.tencent.devops.artifactory.pojo.GetFileDownloadUrlsResponse
 import com.tencent.devops.artifactory.pojo.enums.FileTypeEnum
 import com.tencent.devops.common.api.exception.RemoteServiceException
 import com.tencent.devops.common.api.pojo.Result
+import com.tencent.devops.common.api.util.MessageUtil
 import com.tencent.devops.process.pojo.BuildVariables
 import com.tencent.devops.worker.common.api.AbstractBuildResourceApi
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.GET_DOWNLOAD_LINK_REQUEST_ERROR
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.UPLOAD_CUSTOM_FILE_FAILED
+import com.tencent.devops.worker.common.constants.WorkerMessageCode.UPLOAD_PIPELINE_FILE_FAILED
+import com.tencent.devops.worker.common.env.AgentEnv
 import com.tencent.devops.worker.common.logger.LoggerService
-import com.tencent.devops.worker.common.utils.TaskUtil
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
 import java.io.File
@@ -67,7 +72,10 @@ class ArchiveResourceApi : AbstractBuildResourceApi(), ArchiveSDKApi {
         val url = "/ms/artifactory/api/build/artifactories/pipeline/$pipelineId/build/$buildId/file/download/urls/get" +
                 "?fileType=$fileType&customFilePath=$purePath"
         val request = buildGet(url)
-        val response = request(request, "获取下载链接请求出错")
+        val message = MessageUtil.getMessageByLocale(
+            GET_DOWNLOAD_LINK_REQUEST_ERROR, AgentEnv.getLocaleLanguage()
+        )
+        val response = request(request, message)
         val result = try {
             objectMapper.readValue<Result<GetFileDownloadUrlsResponse?>>(response)
         } catch (ignored: Exception) {
@@ -75,13 +83,19 @@ class ArchiveResourceApi : AbstractBuildResourceApi(), ArchiveSDKApi {
             throw RemoteServiceException("archive fail: $response")
         }
         if (result.isNotOk()) {
-            throw RemoteServiceException(result.message ?: "获取下载链接请求出错，${result.status.toLong()}")
+            throw RemoteServiceException(result.message ?: "$message，${result.status.toLong()}")
         }
 
         return result.data?.fileUrlList ?: emptyList()
     }
 
-    override fun uploadCustomize(file: File, destPath: String, buildVariables: BuildVariables, token: String?) {
+    override fun uploadCustomize(
+        file: File,
+        destPath: String,
+        buildVariables: BuildVariables,
+        token: String?,
+        metadata: Map<String, String>
+    ) {
         // 过滤掉用../尝试遍历上层目录的操作
         val purePath = purePath(destPath)
         val path = purePath + "/" + file.name
@@ -95,16 +109,13 @@ class ArchiveResourceApi : AbstractBuildResourceApi(), ArchiveSDKApi {
             .addFormDataPart("file", URLEncoder.encode(file.name, "utf-8"), fileBody)
             .build()
 
-        val request = buildPost(
-            path = url,
-            requestBody = requestBody,
-            useFileDevnetGateway = TaskUtil.isVmBuildEnv(buildVariables.containerType)
-        )
-        val response = request(request, "上传自定义文件失败")
+        val request = buildPost(path = url, requestBody = requestBody)
+        val message = MessageUtil.getMessageByLocale(UPLOAD_CUSTOM_FILE_FAILED, AgentEnv.getLocaleLanguage())
+        val response = request(request, message)
         try {
             val obj = JsonParser.parseString(response).asJsonObject
             if (obj.has("code") && obj["code"].asString != "200") {
-                throw RemoteServiceException("上传自定义文件失败")
+                throw RemoteServiceException(message)
             }
         } catch (ignored: Exception) {
             LoggerService.addNormalLine(ignored.message ?: "")
@@ -112,7 +123,12 @@ class ArchiveResourceApi : AbstractBuildResourceApi(), ArchiveSDKApi {
         }
     }
 
-    override fun uploadPipeline(file: File, buildVariables: BuildVariables, token: String?) {
+    override fun uploadPipeline(
+        file: File,
+        buildVariables: BuildVariables,
+        token: String?,
+        metadata: Map<String, String>
+    ) {
         LoggerService.addNormalLine("upload file >>> ${file.name}")
         val url = "/ms/artifactory/api/build/artifactories/file/archive?fileType=${FileTypeEnum.BK_ARCHIVE}"
         val fileBody = RequestBody.create(MultipartFormData, file)
@@ -121,15 +137,15 @@ class ArchiveResourceApi : AbstractBuildResourceApi(), ArchiveSDKApi {
             .addFormDataPart("file", URLEncoder.encode(file.name, "utf-8"), fileBody)
             .build()
 
-        val request = buildPost(
-            path = url,
-            requestBody = requestBody,
-            useFileDevnetGateway = TaskUtil.isVmBuildEnv(buildVariables.containerType)
+        val request = buildPost(path = url, requestBody = requestBody)
+        val message = MessageUtil.getMessageByLocale(
+            UPLOAD_PIPELINE_FILE_FAILED,
+            AgentEnv.getLocaleLanguage()
         )
-        val response = request(request, "上传流水线文件失败")
+        val response = request(request, message)
         try {
             val obj = JsonParser.parseString(response).asJsonObject
-            if (obj.has("code") && obj["code"].asString != "200") throw RemoteServiceException("上传流水线文件失败")
+            if (obj.has("code") && obj["code"].asString != "200") throw RemoteServiceException(message)
         } catch (ignored: Exception) {
             LoggerService.addNormalLine(ignored.message ?: "")
         }
@@ -153,7 +169,7 @@ class ArchiveResourceApi : AbstractBuildResourceApi(), ArchiveSDKApi {
             "/ms/artifactory/api/build/artifactories/file/archive/download" +
                     "?fileType=${FileTypeEnum.BK_CUSTOM}&customFilePath=$uri"
         }
-        val request = buildGet(url, useFileDevnetGateway = isVmBuildEnv)
+        val request = buildGet(url)
         download(request, destPath)
     }
 
@@ -173,7 +189,7 @@ class ArchiveResourceApi : AbstractBuildResourceApi(), ArchiveSDKApi {
             "/ms/artifactory/api/build/artifactories/file/archive/download" +
                     "?fileType=${FileTypeEnum.BK_ARCHIVE}&customFilePath=$uri"
         }
-        val request = buildGet(url, useFileDevnetGateway = isVmBuildEnv)
+        val request = buildGet(url)
         download(request, destPath)
     }
 
@@ -185,7 +201,7 @@ class ArchiveResourceApi : AbstractBuildResourceApi(), ArchiveSDKApi {
         url: String,
         file: File,
         headers: Map<String, String>?,
-        isVmBuildEnv: Boolean
+        isVmBuildEnv: Boolean?
     ): Result<Boolean> {
         LoggerService.addNormalLine("upload file url >>> $url")
         val fileBody = RequestBody.create(MultipartFormData, file)
@@ -202,5 +218,16 @@ class ArchiveResourceApi : AbstractBuildResourceApi(), ArchiveSDKApi {
         )
         val responseContent = request(request, "upload file:$fileName fail")
         return objectMapper.readValue(responseContent)
+    }
+
+    override fun getRepoToken(
+        userId: String,
+        projectId: String,
+        repoName: String,
+        path: String,
+        type: TokenType,
+        expireSeconds: Long
+    ): String? {
+        return null
     }
 }

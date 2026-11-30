@@ -1,8 +1,18 @@
 <template>
-    <section style="pointer-events: all; position: relative" v-bkloading="{ isLoading }">
-        <div :class="['ace-fullscreen', { 'active': isFullScreen }]" :alt="$t('editPage.isFullScreen')" :title="$t('editPage.isFullScreen')"
-            @click="setFullScreen">
-            <i class="devops-icon" :class="isFullScreen ? &quot;icon-un-full-screen&quot; : &quot;icon-full-screen&quot;"></i>
+    <section
+        style="pointer-events: all; position: relative"
+        v-bkloading="{ isLoading }"
+    >
+        <div
+            :class="['ace-fullscreen', { 'active': isFullScreen }]"
+            :alt="$t('editPage.isFullScreen')"
+            :title="$t('editPage.isFullScreen')"
+            @click="setFullScreen"
+        >
+            <i
+                class="devops-icon"
+                :class="isFullScreen ? 'icon-un-full-screen' : 'icon-full-screen'"
+            ></i>
         </div>
         <ace
             class="ace-wrapper"
@@ -13,7 +23,8 @@
             :full-screen="isFullScreen"
             @input="handleScriptInput"
             :height="height"
-            width="100%">
+            width="100%"
+        >
         </ace>
     </section>
 </template>
@@ -113,6 +124,7 @@
                 if (url && typeof url === 'string' && defalutValue === value) {
                     const query = this.$route.params
                     const changeUrl = this.urlParse(url, {
+                        bkPoolType: this?.container?.dispatchType?.buildType,
                         ...query,
                         ...element
                     })
@@ -134,7 +146,6 @@
 
 <style lang="scss">
     .ace-fullscreen {
-        top: 10px;
         right: 10px;
         position: absolute;
         z-index: 999;

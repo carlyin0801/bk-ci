@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,23 +28,72 @@
 package com.tencent.devops.repository.api.tapd
 
 import com.tencent.devops.common.api.pojo.Result
-import com.tencent.devops.common.sdk.tapd.request.StatusMapRequest
-import io.swagger.annotations.Api
-import io.swagger.annotations.ApiOperation
-import javax.ws.rs.Consumes
-import javax.ws.rs.POST
-import javax.ws.rs.Path
-import javax.ws.rs.Produces
-import javax.ws.rs.core.MediaType
+import com.tencent.devops.repository.sdk.tapd.request.StatusMapRequest
+import com.tencent.devops.scm.pojo.tapd.TapdBug
+import com.tencent.devops.scm.pojo.tapd.TapdBugFieldConfig
+import com.tencent.devops.scm.pojo.tapd.TapdStory
+import com.tencent.devops.scm.pojo.tapd.TapdWorkspace
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.tags.Tag
+import jakarta.ws.rs.Consumes
+import jakarta.ws.rs.GET
+import jakarta.ws.rs.POST
+import jakarta.ws.rs.Path
+import jakarta.ws.rs.Produces
+import jakarta.ws.rs.QueryParam
+import jakarta.ws.rs.core.MediaType
 
-@Api(tags = ["SERVICE_TAPD"], description = "tapd服务接口")
+@Tag(name = "SERVICE_TAPD", description = "tapd服务接口")
 @Path("/service/tapd")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 interface ServiceTapdResource {
 
-    @ApiOperation("获取工作流状态中英文名对应关系")
+    @Operation(summary = "获取工作流状态中英文名对应关系")
     @POST
     @Path("/getWorkflowStatusMap")
     fun getWorkflowStatusMap(request: StatusMapRequest): Result<Map<String, String>>
+
+    @Operation(summary = "查询 TAPD 需求详情")
+    @GET
+    @Path("/stories")
+    fun getStoryInfo(
+        @Parameter(description = "TAPD 项目 ID", required = true)
+        @QueryParam("workspaceId")
+        workspaceId: String,
+        @Parameter(description = "TAPD 需求 ID", required = true)
+        @QueryParam("storyId")
+        storyId: String
+    ): Result<TapdStory?>
+
+    @Operation(summary = "查询 TAPD 缺陷详情")
+    @GET
+    @Path("/bugs")
+    fun getBugInfo(
+        @Parameter(description = "TAPD 项目 ID", required = true)
+        @QueryParam("workspaceId")
+        workspaceId: String,
+        @Parameter(description = "TAPD 缺陷 ID", required = true)
+        @QueryParam("bugId")
+        bugId: String
+    ): Result<TapdBug?>
+
+    @Operation(summary = "查询 TAPD 缺陷所有字段及候选值")
+    @GET
+    @Path("/bugFields")
+    fun getBugFieldsInfo(
+        @Parameter(description = "TAPD 项目 ID", required = true)
+        @QueryParam("workspaceId")
+        workspaceId: String
+    ): Result<TapdBugFieldConfig?>
+
+    @Operation(summary = "查询 TAPD 项目信息")
+    @GET
+    @Path("/workspaces")
+    fun getWorkspaceInfo(
+        @Parameter(description = "TAPD 项目 ID", required = true)
+        @QueryParam("workspaceId")
+        workspaceId: String
+    ): Result<TapdWorkspace?>
 }

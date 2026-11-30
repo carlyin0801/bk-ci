@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -29,15 +29,18 @@ package com.tencent.devops.process.engine.listener.pipeline
 
 import com.tencent.devops.common.api.util.Watcher
 import com.tencent.devops.common.event.dispatcher.pipeline.PipelineEventDispatcher
-import com.tencent.devops.common.event.listener.pipeline.BaseListener
+import com.tencent.devops.common.event.listener.pipeline.PipelineEventListener
 import com.tencent.devops.common.service.utils.LogUtils
 import com.tencent.devops.process.engine.control.CallBackControl
 import com.tencent.devops.process.engine.pojo.event.PipelineDeleteEvent
 import com.tencent.devops.process.engine.service.AgentPipelineRefService
 import com.tencent.devops.process.engine.service.PipelineAtomStatisticsService
 import com.tencent.devops.process.engine.service.PipelineRuntimeService
-import com.tencent.devops.process.engine.service.PipelineWebhookService
+import com.tencent.devops.process.engine.service.RepoPipelineRefService
 import com.tencent.devops.process.service.label.PipelineGroupService
+import com.tencent.devops.process.trigger.dao.PipelineEventSubscriptionDao
+import com.tencent.devops.process.trigger.scm.PipelineWebhookService
+import org.jooq.DSLContext
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
 
@@ -55,46 +58,57 @@ class MQPipelineDeleteListener @Autowired constructor(
     private val pipelineAtomStatisticsService: PipelineAtomStatisticsService,
     private val callBackControl: CallBackControl,
     private val agentPipelineRefService: AgentPipelineRefService,
+    private val repoPipelineRefService: RepoPipelineRefService,
+    private val dslContext: DSLContext,
+    private val pipelineEventSubscriptionDao: PipelineEventSubscriptionDao,
     pipelineEventDispatcher: PipelineEventDispatcher
-) : BaseListener<PipelineDeleteEvent>(pipelineEventDispatcher) {
+) : PipelineEventListener<PipelineDeleteEvent>(pipelineEventDispatcher) {
 
     override fun run(event: PipelineDeleteEvent) {
         val watcher = Watcher(id = "${event.traceId}|DeletePipeline#${event.pipelineId}|${event.clearUpModel}")
-        try {
-            val projectId = event.projectId
-            val pipelineId = event.pipelineId
-            val userId = event.userId
+        val projectId = event.projectId
+        val pipelineId = event.pipelineId
+        val userId = event.userId
 
-            watcher.start("cancelPendingTask")
+        watcher.safeAround("cancelPendingTask") {
             pipelineRuntimeService.cancelPendingTask(projectId, pipelineId, userId)
-            watcher.stop()
+        }
 
-            if (event.clearUpModel) {
-                watcher.start("deleteExt")
+        if (event.clearUpModel) {
+            watcher.safeAround("deleteExt") {
                 pipelineGroupService.deleteAllUserFavorByPipeline(userId, projectId, pipelineId) // 删除收藏该流水线上所有记录
                 pipelineGroupService.deletePipelineLabel(userId, projectId, pipelineId)
-                pipelineRuntimeService.deletePipelineBuilds(projectId, pipelineId)
             }
-            watcher.start("deleteWebhook")
+        }
+
+        watcher.safeAround("deleteWebhook") {
             pipelineWebhookService.deleteWebhook(projectId, pipelineId, userId)
-            watcher.stop()
-            watcher.start("updateAgentPipelineRef")
-            with(event) {
-                agentPipelineRefService.updateAgentPipelineRef(userId, "delete_pipeline", projectId, pipelineId)
-            }
-            watcher.stop()
-            watcher.start("updateAtomPipelineNum")
+        }
+
+        watcher.safeAround("deleteEventSubscription") {
+            pipelineEventSubscriptionDao.deleteByPipelineId(dslContext, projectId, pipelineId)
+        }
+
+        watcher.safeAround("updateAgentPipelineRef") {
+            agentPipelineRefService.updateAgentPipelineRef(userId, "delete_pipeline", projectId, pipelineId)
+        }
+
+        watcher.safeAround("updateAtomPipelineNum") {
             pipelineAtomStatisticsService.updateAtomPipelineNum(
                 projectId = event.projectId,
                 pipelineId = event.pipelineId,
                 deleteFlag = true
             )
-            watcher.stop()
-            watcher.start("callback")
-            callBackControl.pipelineDeleteEvent(projectId = event.projectId, pipelineId = event.pipelineId)
-        } finally {
-            watcher.stop()
-            LogUtils.printCostTimeWE(watcher = watcher)
         }
+
+        watcher.safeAround("updateAgentPipelineRef") {
+            repoPipelineRefService.updateRepoPipelineRef(userId, "delete_pipeline", projectId, pipelineId)
+        }
+
+        watcher.safeAround("callback") {
+            callBackControl.pipelineDeleteEvent(projectId = event.projectId, pipelineId = event.pipelineId)
+        }
+
+        LogUtils.printCostTimeWE(watcher = watcher)
     }
 }

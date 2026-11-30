@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,9 +27,12 @@
 
 package com.tencent.devops.process.engine.service
 
+import com.tencent.devops.common.api.constant.coerceAtMaxLength
 import com.tencent.devops.common.api.util.JsonUtil
+import com.tencent.devops.common.db.utils.JooqUtils
 import com.tencent.devops.common.event.enums.ActionType
 import com.tencent.devops.common.log.utils.BuildLogPrinter
+import com.tencent.devops.common.pipeline.container.AgentReuseMutex
 import com.tencent.devops.common.pipeline.container.Container
 import com.tencent.devops.common.pipeline.container.MutexGroup
 import com.tencent.devops.common.pipeline.container.NormalContainer
@@ -37,20 +40,24 @@ import com.tencent.devops.common.pipeline.container.Stage
 import com.tencent.devops.common.pipeline.container.TriggerContainer
 import com.tencent.devops.common.pipeline.container.VMBuildContainer
 import com.tencent.devops.common.pipeline.enums.BuildStatus
+import com.tencent.devops.common.pipeline.enums.VMBaseOS
+import com.tencent.devops.common.pipeline.extend.ModelCheckPlugin
 import com.tencent.devops.common.pipeline.option.JobControlOption
 import com.tencent.devops.common.pipeline.pojo.BuildNoType
+import com.tencent.devops.common.pipeline.pojo.BuildParameters
 import com.tencent.devops.common.pipeline.pojo.element.Element
-import com.tencent.devops.common.pipeline.pojo.element.ElementAdditionalOptions
 import com.tencent.devops.common.pipeline.pojo.element.market.MarketBuildAtomElement
 import com.tencent.devops.common.pipeline.pojo.element.market.MarketBuildLessAtomElement
+import com.tencent.devops.common.pipeline.pojo.element.matrix.MatrixStatusElement
+import com.tencent.devops.common.pipeline.utils.ElementUtils
 import com.tencent.devops.common.pipeline.utils.ModelUtils
 import com.tencent.devops.common.redis.RedisOperation
-import com.tencent.devops.common.service.utils.CommonUtils
-import com.tencent.devops.model.process.tables.records.TPipelineBuildContainerRecord
-import com.tencent.devops.model.process.tables.records.TPipelineBuildTaskRecord
+import com.tencent.devops.common.web.utils.I18nUtil
+import com.tencent.devops.process.constant.ProcessMessageCode.BK_MANUALLY_SKIPPED
+import com.tencent.devops.process.constant.ProcessMessageCode.BK_START_USER
+import com.tencent.devops.process.constant.ProcessMessageCode.BK_TRIGGER_USER
 import com.tencent.devops.process.engine.common.VMUtils
 import com.tencent.devops.process.engine.context.MatrixBuildContext
-import com.tencent.devops.process.engine.context.StartBuildContext
 import com.tencent.devops.process.engine.control.VmOperateTaskGenerator
 import com.tencent.devops.process.engine.control.lock.PipelineBuildNoLock
 import com.tencent.devops.process.engine.dao.PipelineBuildContainerDao
@@ -58,10 +65,17 @@ import com.tencent.devops.process.engine.dao.PipelineBuildSummaryDao
 import com.tencent.devops.process.engine.pojo.PipelineBuildContainer
 import com.tencent.devops.process.engine.pojo.PipelineBuildContainerControlOption
 import com.tencent.devops.process.engine.pojo.PipelineBuildTask
-import com.tencent.devops.process.engine.service.detail.ContainerBuildDetailService
+import com.tencent.devops.process.engine.service.record.ContainerBuildRecordService
 import com.tencent.devops.process.engine.utils.ContainerUtils
+import com.tencent.devops.process.pojo.app.StartBuildContext
+import com.tencent.devops.process.pojo.pipeline.record.BuildRecordContainer
+import com.tencent.devops.process.pojo.pipeline.record.BuildRecordStage
+import com.tencent.devops.process.pojo.pipeline.record.BuildRecordTask
+import com.tencent.devops.process.utils.BUILD_NO
+import com.tencent.devops.process.utils.NODE_OS
 import com.tencent.devops.process.utils.PIPELINE_NAME
 import org.jooq.DSLContext
+import org.jooq.impl.DSL
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
@@ -86,9 +100,10 @@ class PipelineContainerService @Autowired constructor(
     private val redisOperation: RedisOperation,
     private val pipelineBuildSummaryDao: PipelineBuildSummaryDao,
     private val dslContext: DSLContext,
+    private val modelCheckPlugin: ModelCheckPlugin,
     private val pipelineTaskService: PipelineTaskService,
     private val vmOperatorTaskGenerator: VmOperateTaskGenerator,
-    private val containerBuildDetailService: ContainerBuildDetailService,
+    private val containerBuildRecordService: ContainerBuildRecordService,
     private val pipelineBuildContainerDao: PipelineBuildContainerDao
 ) {
     companion object {
@@ -103,17 +118,13 @@ class PipelineContainerService @Autowired constructor(
         containerId: String
     ): PipelineBuildContainer? {
         // #4518 防止出错暂时保留两个字段的兼容查询
-        val result = pipelineBuildContainerDao.getByContainerId(
+        return pipelineBuildContainerDao.getByContainerId(
             dslContext = dslContext,
             projectId = projectId,
             buildId = buildId,
             stageId = stageId,
             containerId = containerId
         )
-        if (result != null) {
-            return pipelineBuildContainerDao.convert(result)
-        }
-        return null
     }
 
     fun listContainers(
@@ -121,23 +132,18 @@ class PipelineContainerService @Autowired constructor(
         buildId: String,
         stageId: String? = null,
         containsMatrix: Boolean? = true,
-        statusSet: Set<BuildStatus>? = null
+        statusSet: Set<BuildStatus>? = null,
+        executeCount: Int? = null
     ): List<PipelineBuildContainer> {
-        val list = pipelineBuildContainerDao.listByBuildId(
+        return pipelineBuildContainerDao.listByBuildId(
             dslContext = dslContext,
             projectId = projectId,
             buildId = buildId,
             stageId = stageId,
             containsMatrix = containsMatrix,
-            statusSet = statusSet
+            statusSet = statusSet,
+            executeCount = executeCount
         )
-        val result = mutableListOf<PipelineBuildContainer>()
-        if (list.isNotEmpty()) {
-            list.forEach {
-                result.add(pipelineBuildContainerDao.convert(it)!!)
-            }
-        }
-        return result
     }
 
     fun countStageContainers(
@@ -161,35 +167,52 @@ class PipelineContainerService @Autowired constructor(
         buildId: String,
         matrixGroupId: String
     ): List<PipelineBuildContainer> {
-        val list = pipelineBuildContainerDao.listByMatrixGroupId(
+        return pipelineBuildContainerDao.listByMatrixGroupId(
             dslContext = dslContext,
             projectId = projectId,
             buildId = buildId,
             matrixGroupId = matrixGroupId
         )
-        val result = mutableListOf<PipelineBuildContainer>()
-        if (list.isNotEmpty()) {
-            list.forEach {
-                result.add(pipelineBuildContainerDao.convert(it)!!)
-            }
-        }
-        return result
     }
 
-    fun listByBuildId(
-        projectId: String,
-        buildId: String,
-        stageId: String? = null
-    ): Collection<TPipelineBuildContainerRecord> {
+    fun listByBuildId(projectId: String, buildId: String, stageId: String? = null): List<PipelineBuildContainer> {
         return pipelineBuildContainerDao.listByBuildId(dslContext, projectId, buildId, stageId)
+    }
+
+    fun listByBuildIds(projectId: String, buildIds: Collection<String>): List<PipelineBuildContainer> {
+        return pipelineBuildContainerDao.listByBuildIds(
+            dslContext = dslContext,
+            projectId = projectId,
+            buildIds = buildIds,
+        )
     }
 
     fun batchSave(transactionContext: DSLContext?, containerList: Collection<PipelineBuildContainer>) {
         return pipelineBuildContainerDao.batchSave(transactionContext ?: dslContext, containerList)
     }
 
-    fun batchUpdate(transactionContext: DSLContext?, containerList: List<TPipelineBuildContainerRecord>) {
-        return pipelineBuildContainerDao.batchUpdate(transactionContext ?: dslContext, containerList)
+    fun batchUpdate(transactionContext: DSLContext?, containerList: List<PipelineBuildContainer>) {
+        JooqUtils.retryWhenDeadLock {
+            pipelineBuildContainerDao.batchUpdate(transactionContext ?: dslContext, containerList)
+        }
+    }
+
+    fun batchUpdateControlOption(containerList: List<PipelineBuildContainer>) {
+        if (containerList.isEmpty()) {
+            return
+        }
+        JooqUtils.retryWhenDeadLock {
+            containerList.forEach { container ->
+                pipelineBuildContainerDao.updateControlOption(
+                    dslContext = dslContext,
+                    projectId = container.projectId,
+                    buildId = container.buildId,
+                    stageId = container.stageId,
+                    containerId = container.containerId,
+                    controlOption = container.controlOption
+                )
+            }
+        }
     }
 
     fun updateContainerStatus(
@@ -198,67 +221,69 @@ class PipelineContainerService @Autowired constructor(
         stageId: String,
         containerId: String,
         startTime: LocalDateTime? = null,
+        controlOption: PipelineBuildContainerControlOption? = null,
         endTime: LocalDateTime? = null,
         buildStatus: BuildStatus
     ) {
         logger.info("[$buildId]|updateContainerStatus|status=$buildStatus|containerSeqId=$containerId|s($stageId)")
-        pipelineBuildContainerDao.updateStatus(
-            dslContext = dslContext,
-            projectId = projectId,
-            buildId = buildId,
-            stageId = stageId,
-            containerId = containerId,
-            buildStatus = buildStatus,
-            startTime = startTime,
-            endTime = endTime
-        )
+        JooqUtils.retryWhenDeadLock {
+            pipelineBuildContainerDao.updateStatus(
+                dslContext = dslContext,
+                projectId = projectId,
+                buildId = buildId,
+                stageId = stageId,
+                containerId = containerId,
+                buildStatus = buildStatus,
+                startTime = startTime,
+                controlOption = controlOption,
+                endTime = endTime
+            )
+        }
     }
 
     fun updateMatrixGroupStatus(
         projectId: String,
+        pipelineId: String,
         buildId: String,
         stageId: String,
         matrixGroupId: String,
+        executeCount: Int,
         buildStatus: BuildStatus,
         modelContainer: Container?,
         controlOption: PipelineBuildContainerControlOption
     ) {
         logger.info("[$buildId]|updateMatrixGroupStatus|option=$controlOption|matrixGroupId=$matrixGroupId|s($stageId)")
-        pipelineBuildContainerDao.updateControlOption(
-            dslContext = dslContext,
+        JooqUtils.retryWhenDeadLock {
+            pipelineBuildContainerDao.updateControlOption(
+                dslContext = dslContext,
+                projectId = projectId,
+                buildId = buildId,
+                stageId = stageId,
+                containerId = matrixGroupId,
+                controlOption = controlOption
+            )
+        }
+        containerBuildRecordService.updateMatrixGroupContainer(
             projectId = projectId,
-            buildId = buildId,
-            stageId = stageId,
-            containerId = matrixGroupId,
-            controlOption = controlOption
-        )
-        containerBuildDetailService.updateMatrixGroupContainer(
-            projectId = projectId,
+            pipelineId = pipelineId,
             buildId = buildId,
             stageId = stageId,
             matrixGroupId = matrixGroupId,
+            executeCount = executeCount,
             buildStatus = buildStatus,
             matrixOption = controlOption.matrixControlOption!!,
             modelContainer = modelContainer
         )
     }
 
-    fun deletePipelineBuildContainers(transactionContext: DSLContext?, projectId: String, pipelineId: String): Int {
-        return pipelineBuildContainerDao.deletePipelineBuildContainers(
-            dslContext = transactionContext ?: dslContext,
-            projectId = projectId,
-            pipelineId = pipelineId
-        )
-    }
-
-    fun cleanContainersInMatrixGroup(
+    private fun cleanContainersInMatrixGroup(
         transactionContext: DSLContext?,
         projectId: String,
         pipelineId: String,
         buildId: String,
         matrixGroupId: String
     ) {
-        val groupContainers = pipelineBuildContainerDao.listBuildContainerInMatrixGroup(
+        val groupContainers = pipelineBuildContainerDao.listBuildContainerIdsInMatrixGroup(
             dslContext = transactionContext ?: dslContext,
             projectId = projectId,
             pipelineId = pipelineId,
@@ -267,13 +292,13 @@ class PipelineContainerService @Autowired constructor(
         )
         logger.info("[$buildId]|cleanContainersInMatrixGroup|groupContainers=$groupContainers")
         var taskCount = 0
-        groupContainers.forEach {
+        groupContainers.forEach { containerId ->
             taskCount += pipelineTaskService.deleteTasksByContainerSeqId(
                 dslContext = transactionContext ?: dslContext,
                 projectId = projectId,
                 pipelineId = pipelineId,
                 buildId = buildId,
-                containerId = it.containerId
+                containerId = containerId
             )
         }
         val containerCount = pipelineBuildContainerDao.deleteBuildContainerInMatrixGroup(
@@ -286,6 +311,127 @@ class PipelineContainerService @Autowired constructor(
         logger.info("[$buildId]|cleanContainersInMatrixGroup|deleteT=$taskCount|deleteC=$containerCount")
     }
 
+    /**
+     * 矩阵局部重试：只重置目标子容器及其任务，保留兄弟子Job结果，不重新分裂。
+     * 目标范围：
+     *  - 单子容器：[StartBuildContext.retryMatrixContainerId] 指定的子容器
+     *  - 矩阵级批量：retryMatrixContainerId 为空 + retryFailedContainer=true，重试该矩阵下所有失败/取消子Job
+     * 重置粒度：
+     *  - 子Job整体/批量重试：重置子容器内全部任务
+     *  - 子插件重试：重置目标插件及其后续插件（含开关机VM任务），保留其前置已完成插件
+     *  - 子插件跳过：目标插件置为SKIP，其后续插件重排以便重新评估运行条件
+     */
+    private fun prepareMatrixGroupRetry(context: StartBuildContext, matrixContainer: Container): Boolean {
+        val matrixGroupId = matrixContainer.id!!
+        val groupContainers = listGroupContainers(
+            projectId = context.projectId, buildId = context.buildId, matrixGroupId = matrixGroupId
+        )
+        // 子容器已被清空（如历史全量/Stage重试已删空）→ 交回上层做整组重新分裂
+        if (groupContainers.isEmpty()) return false
+        val batchRetry = context.retryMatrixContainerId.isNullOrBlank()
+        val targetContainers = if (batchRetry) {
+            groupContainers.filter { it.status.isFailure() || it.status.isCancel() }
+        } else {
+            groupContainers.filter { it.containerId == context.retryMatrixContainerId }
+        }
+        // 没有可局部重试的目标子容器 → 交回上层按存量逻辑处理
+        if (targetContainers.isEmpty()) return false
+
+        dslContext.transaction { configuration ->
+            val transactionContext = DSL.using(configuration)
+            targetContainers.forEach { child ->
+                val oldExecuteCount = child.executeCount
+                val childTasks = pipelineTaskService.listContainerBuildTasks(
+                    projectId = context.projectId, buildId = context.buildId, containerSeqId = child.containerId
+                ).sortedBy { it.taskSeq }
+                val (resetTaskIds, skipTaskIds) = computeChildRetryTasks(
+                    childTasks = childTasks,
+                    retryStartTaskId = context.retryStartTaskId,
+                    skipFailedTask = context.skipFailedTask,
+                    wholeJob = batchRetry
+                )
+                val updateTasks = mutableListOf<PipelineBuildTask>()
+                childTasks.forEach { task ->
+                    when {
+                        skipTaskIds.contains(task.taskId) -> {
+                            setRetryBuildTask(
+                                target = task, executeCount = context.executeCount,
+                                atomElement = null, initialStatus = BuildStatus.SKIP
+                            )
+                            updateTasks.add(task)
+                        }
+
+                        resetTaskIds.contains(task.taskId) -> {
+                            setRetryBuildTask(target = task, executeCount = context.executeCount, atomElement = null)
+                            updateTasks.add(task)
+                        }
+                    }
+                }
+                if (updateTasks.isNotEmpty()) {
+                    pipelineTaskService.batchUpdate(transactionContext, updateTasks)
+                }
+                child.status = BuildStatus.QUEUE
+                // 子 Job 整体重跑才清起始时间；只重跑中间插件时保留，结束时间留到本轮结束再写
+                val refreshChildStart = skipTaskIds.isEmpty() &&
+                    resetTaskIds.containsAll(childTasks.map { it.taskId })
+                if (refreshChildStart) {
+                    child.startTime = null
+                }
+                child.endTime = null
+                child.executeCount = context.executeCount
+                child.controlOption.agentReuseMutex?.runtimeAgentOrEnvId = null
+                child.controlOption.mutexGroup?.runtimeMutexGroup = null
+                batchUpdate(transactionContext, listOf(child))
+                containerBuildRecordService.cloneMatrixChildRecordsForRetry(
+                    transactionContext = transactionContext,
+                    projectId = context.projectId,
+                    pipelineId = context.pipelineId,
+                    buildId = context.buildId,
+                    childContainerId = child.containerId,
+                    oldExecuteCount = oldExecuteCount,
+                    newExecuteCount = context.executeCount,
+                    resetTaskIds = resetTaskIds,
+                    skipTaskIds = skipTaskIds,
+                    refreshContainerStart = refreshChildStart
+                )
+            }
+        }
+        return true
+    }
+
+    /**
+     * 计算矩阵子容器内需要重置(重跑)与需要跳过的任务集合
+     */
+    private fun computeChildRetryTasks(
+        childTasks: List<PipelineBuildTask>,
+        retryStartTaskId: String?,
+        skipFailedTask: Boolean,
+        wholeJob: Boolean
+    ): Pair<Set<String>, Set<String>> {
+        // 批量或未指定具体插件：整个子Job重跑
+        if (wholeJob || retryStartTaskId.isNullOrBlank()) {
+            return childTasks.map { it.taskId }.toSet() to emptySet()
+        }
+        val target = childTasks.firstOrNull { it.taskId == retryStartTaskId }
+            ?: return childTasks.map { it.taskId }.toSet() to emptySet()
+        // 子Job第一个可执行(非VM)任务即为目标，且非跳过场景 → 视为整体重跑
+        val firstRealTask = childTasks.firstOrNull { !VMUtils.isVMTask(it.taskId) }
+        if (firstRealTask != null && firstRealTask.taskId == target.taskId && !skipFailedTask) {
+            return childTasks.map { it.taskId }.toSet() to emptySet()
+        }
+        // 目标插件及其后续插件 + 开关机VM任务需要重置；前置已完成插件保留
+        val resetIds = childTasks.filter {
+            VMUtils.isVMTask(it.taskId) || it.taskSeq >= target.taskSeq
+        }.map { it.taskId }.toMutableSet()
+        val skipIds = if (skipFailedTask) {
+            resetIds.remove(target.taskId)
+            setOf(target.taskId)
+        } else {
+            emptySet()
+        }
+        return resetIds to skipIds
+    }
+
     fun prepareMatrixBuildContainer(
         projectId: String,
         pipelineId: String,
@@ -294,13 +440,17 @@ class PipelineContainerService @Autowired constructor(
         container: Container,
         context: MatrixBuildContext,
         buildTaskList: MutableList<PipelineBuildTask>,
+        recordTaskList: MutableList<BuildRecordTask>,
+        resourceVersion: Int?,
         matrixGroupId: String,
         jobControlOption: JobControlOption,
         postParentIdMap: Map<String, String>,
-        mutexGroup: MutexGroup?
+        mutexGroup: MutexGroup?,
+        agentReuseMutex: AgentReuseMutex?
     ): PipelineBuildContainer {
         var startVMTaskSeq = -1 // 启动构建机位置，解决如果在执行人工审核插件时，无编译环境不需要提前无意义的启动
         var taskSeq = 0
+        var needStartVM = false // 是否需要启动构建
         val parentElements = container.elements
 
         parentElements.forEach nextElement@{ atomElement ->
@@ -312,10 +462,8 @@ class PipelineContainerService @Autowired constructor(
                     taskSeq++ // 当前插件任务的执行序号往后移动一位，留给构建机启动插件任务
                 }
             }
-            val status = atomElement.initStatus()
             context.taskCount++
-            addBuildTaskToList(
-                buildTaskList = buildTaskList,
+            val buildTask = genBuildTaskToList(
                 projectId = projectId,
                 pipelineId = pipelineId,
                 buildId = buildId,
@@ -324,173 +472,54 @@ class PipelineContainerService @Autowired constructor(
                 container = container,
                 taskSeq = taskSeq,
                 atomElement = atomElement,
-                status = status,
+                status = BuildStatus.QUEUE,
                 executeCount = context.executeCount,
                 postParentIdMap = postParentIdMap
             )
-        }
-        // 填入: 构建机或无编译环境的环境处理，需要启动和结束构建机/环境的插件任务
-        supplyVMTask(
-            projectId = projectId,
-            pipelineId = pipelineId,
-            buildId = buildId,
-            userId = context.userId,
-            stage = stage,
-            container = container,
-            containerSeq = context.containerSeq,
-            startVMTaskSeq = startVMTaskSeq,
-            lastTimeBuildTaskRecords = listOf(),
-            updateExistsRecord = mutableListOf(),
-            buildTaskList = buildTaskList,
-            executeCount = context.executeCount
-        )
-
-        return PipelineBuildContainer(
-            projectId = projectId,
-            pipelineId = pipelineId,
-            buildId = buildId,
-            stageId = stage.id!!,
-            containerId = container.id!!,
-            containerHashId = container.containerHashId ?: "",
-            containerType = container.getClassType(),
-            seq = context.containerSeq,
-            status = BuildStatus.QUEUE,
-            executeCount = context.executeCount,
-            controlOption = PipelineBuildContainerControlOption(
-                jobControlOption = jobControlOption,
-                inFinallyStage = stage.finally,
-                mutexGroup = mutexGroup,
-                containPostTaskFlag = container.containPostTaskFlag
-            ),
-            matrixGroupFlag = false,
-            matrixGroupId = matrixGroupId
-        )
-    }
-
-    fun prepareBuildContainerTasks(
-        projectId: String,
-        pipelineId: String,
-        buildId: String,
-        stage: Stage,
-        container: Container,
-        startParamMap: Map<String, Any>,
-        context: StartBuildContext,
-        buildTaskList: MutableList<PipelineBuildTask>,
-        buildContainers: MutableList<PipelineBuildContainer>,
-        updateTaskExistsRecord: MutableList<TPipelineBuildTaskRecord>,
-        updateContainerExistsRecord: MutableList<TPipelineBuildContainerRecord>,
-        lastTimeBuildContainerRecords: Collection<TPipelineBuildContainerRecord>,
-        lastTimeBuildTaskRecords: Collection<TPipelineBuildTaskRecord>
-    ) {
-        var startVMTaskSeq = -1 // 启动构建机位置，解决如果在执行人工审核插件时，无编译环境不需要提前无意义的启动
-        var needStartVM = false // 是否需要启动构建
-        var needUpdateContainer = false
-        var taskSeq = 0
-        val containerElements = container.elements
-
-        containerElements.forEach nextElement@{ atomElement ->
-            taskSeq++ // 跳过的也要+1，Seq不需要连续性
-            // 计算启动构建机的插件任务的序号
-            if (startVMTaskSeq < 0) {
-                startVMTaskSeq = calculateStartVMTaskSeq(taskSeq, container, atomElement)
-                if (startVMTaskSeq > 0) {
-                    taskSeq++ // 当前插件任务的执行序号往后移动一位，留给构建机启动插件任务
-                }
-            }
-
-            // #4245 直接将启动时跳过的插件置为不可用，减少存储变量
-            atomElement.disableBySkipVar(variables = startParamMap)
-
-            val status = atomElement.initStatus(
-                rerun = context.needRerunTask(stage = stage, container = container)
-            )
-            if (status.isFinish()) {
-                logger.info("[$buildId|${atomElement.id}] status=$status")
-                atomElement.status = status.name
-                return@nextElement
-            }
-
-            // 全新构建，其中构建矩阵不需要添加待执行插件
-            if (lastTimeBuildTaskRecords.isEmpty()) {
-                if (container.matrixGroupFlag != true) {
-                    context.taskCount++
-                    addBuildTaskToList(
-                        buildTaskList = buildTaskList,
-                        projectId = projectId,
-                        pipelineId = pipelineId,
-                        buildId = buildId,
-                        userId = context.userId,
-                        stage = stage,
-                        container = container,
-                        taskSeq = taskSeq,
-                        atomElement = atomElement,
-                        status = status,
-                        executeCount = context.executeCount,
-                        postParentIdMap = emptyMap()
+            buildTaskList.add(buildTask)
+            resourceVersion?.let {
+                if (ElementUtils.getTaskAddFlag(
+                        element = atomElement,
+                        stageEnableFlag = stage.stageEnabled(),
+                        containerEnableFlag = container.containerEnabled(),
+                        originMatrixContainerFlag = container.matrixGroupFlag == true
+                    )
+                ) {
+                    val taskVar = atomElement.initTaskVar()
+                    taskVar["@type"] = MatrixStatusElement.classType
+                    taskVar[MatrixStatusElement::originClassType.name] = atomElement.getClassType()
+                    taskVar[MatrixStatusElement::originAtomCode.name] = atomElement.getAtomCode()
+                    taskVar[MatrixStatusElement::originTaskAtom.name] = atomElement.getTaskAtom()
+                    recordTaskList.add(
+                        BuildRecordTask(
+                            projectId = projectId,
+                            pipelineId = pipelineId,
+                            buildId = buildId,
+                            stageId = stage.id!!,
+                            containerId = container.id!!,
+                            taskSeq = taskSeq,
+                            taskId = atomElement.id!!,
+                            classType = MatrixStatusElement.classType,
+                            atomCode = atomElement.getAtomCode(),
+                            executeCount = context.executeCount,
+                            originClassType = atomElement.getClassType(),
+                            resourceVersion = resourceVersion,
+                            timestamps = mapOf(),
+                            elementPostInfo = buildTask.additionalOptions?.elementPostInfo,
+                            // 对矩阵产生的插件特殊表示类型
+                            taskVar = taskVar
+                        )
                     )
                 }
-                needUpdateContainer = true
-            } else {
-                // 如果是失败的插件重试，并且当前插件不是要重试或跳过的插件，则检查其之前的状态，如果已经执行过，则跳过
-                if (context.needSkipTaskWhenRetry(stage, container, atomElement.id)) {
-                    val target = findTaskRecord(
-                        lastTimeBuildTaskRecords = lastTimeBuildTaskRecords,
-                        container = container,
-                        retryStartTaskId = atomElement.id!!
-                    )
-                    // 插件任务在历史中找不到，则跳过当前插件
-                    // 如果插件任务之前已经是完成状态，则跳过当前插件
-                    try {
-                        if (target == null || BuildStatus.values()[target.status].isFinish()) {
-                            return@nextElement
-                        }
-                    } catch (ignored: Exception) { // 如果存在异常的ordinal
-                        logger.error("[$buildId]|BAD_BUILD_STATUS|${target?.taskId}|${target?.status}|$ignored")
-                        return@nextElement
-                    }
-                }
-
-                // Rebuild/Stage-Retry/Fail-Task-Retry  重跑/Stage重试/失败的插件重试
-                val taskRecord = retryDetailModelStatus(
-                    lastTimeBuildTaskRecords = lastTimeBuildTaskRecords,
-                    stage = stage,
-                    container = container,
-                    retryStartTaskId = atomElement.id!!,
-                    executeCount = context.executeCount,
-                    atomElement = atomElement, // #4245 将失败跳过的插件置为跳过
-                    initialStatus = if (context.inSkipStage(stage, atomElement)) BuildStatus.SKIP else null
-                )
-
-                if (taskRecord != null) {
-                    updateTaskExistsRecord.add(taskRecord)
-                    // 新插件重试需要判断其是否有post操作,如果有那么post操作也需要重试
-                    if (atomElement is MarketBuildAtomElement || atomElement is MarketBuildLessAtomElement) {
-                        val pair = findPostTask(lastTimeBuildTaskRecords, atomElement, containerElements)
-                        if (pair != null) {
-                            setRetryBuildTask(
-                                target = pair.first,
-                                executeCount = context.executeCount,
-                                stage = stage,
-                                container = container,
-                                atomElement = pair.second
-                            )
-                            updateTaskExistsRecord.add(pair.first)
-                        }
-                    }
-                    needUpdateContainer = true
-                } else if (container.matrixGroupFlag == true && BuildStatus.parse(container.status).isFinish()) {
-                    // 构建矩阵没有对应的重试插件，单独进行重试判断
-                    setRetryBuildContainer(container, context.executeCount)
-                    needUpdateContainer = true
-                }
             }
-
             // 确认是否要启动构建机/无编译环境
-            if (!needStartVM && startVMTaskSeq > 0 && container.matrixGroupFlag != true) {
+            if (!needStartVM && startVMTaskSeq > 0) {
                 needStartVM = true
             }
         }
+        container.startVMTaskSeq = startVMTaskSeq
         // 填入: 构建机或无编译环境的环境处理，需要启动和结束构建机/环境的插件任务
+        // 判断是否为无编译环境的写法保持和 prepareBuildContainerTasks() 一致
         if (needStartVM) {
             supplyVMTask(
                 projectId = projectId,
@@ -501,22 +530,308 @@ class PipelineContainerService @Autowired constructor(
                 container = container,
                 containerSeq = context.containerSeq,
                 startVMTaskSeq = startVMTaskSeq,
-                lastTimeBuildTaskRecords = lastTimeBuildTaskRecords,
-                updateExistsRecord = updateTaskExistsRecord,
+                lastTimeBuildTasks = listOf(),
+                updateExistsTask = mutableListOf(),
                 buildTaskList = buildTaskList,
                 executeCount = context.executeCount
             )
         }
+
+        return PipelineBuildContainer(
+            projectId = projectId,
+            pipelineId = pipelineId,
+            buildId = buildId,
+            stageId = stage.id!!,
+            containerId = container.id!!,
+            containerHashId = container.containerHashId ?: "",
+            jobId = container.jobId,
+            containerType = container.getClassType(),
+            seq = context.containerSeq,
+            status = BuildStatus.QUEUE,
+            executeCount = context.executeCount,
+            controlOption = PipelineBuildContainerControlOption(
+                jobControlOption = jobControlOption,
+                inFinallyStage = stage.finally,
+                mutexGroup = mutexGroup,
+                containPostTaskFlag = container.containPostTaskFlag,
+                agentReuseMutex = agentReuseMutex
+            ),
+            containPostTaskFlag = container.containPostTaskFlag,
+            matrixGroupFlag = false,
+            matrixGroupId = matrixGroupId
+        )
+    }
+
+    fun prepareBuildContainerTasks(
+        stage: Stage,
+        container: Container,
+        context: StartBuildContext,
+        buildTaskList: MutableList<PipelineBuildTask>,
+        buildContainers: MutableList<Pair<PipelineBuildContainer, Container>>,
+        updateExistsTask: MutableList<PipelineBuildTask>,
+        updateExistsContainer: MutableList<Pair<PipelineBuildContainer, Container>>,
+        containerBuildRecords: MutableList<BuildRecordContainer>,
+        taskBuildRecords: MutableList<BuildRecordTask>,
+        lastTimeBuildContainers: Collection<PipelineBuildContainer>,
+        lastTimeBuildTasks: Collection<PipelineBuildTask>
+    ) {
+        var startVMTaskSeq = -1 // 启动构建机位置，解决如果在执行人工审核插件时，无编译环境不需要提前无意义的启动
+        var needStartVM = false // 是否需要启动构建
+        var needUpdateContainer = false
+        // 矩阵局部重试保留了子容器：父容器是续上，不刷新起始时间
+        var matrixKeptPartial = false
+        var taskSeq = 0
+        val containerElements = container.elements
+        val newBuildFlag = lastTimeBuildTasks.isEmpty()
+
+        // #4245 直接将启动时跳过的插件置为不可用，减少存储变量
+        // #10751 如果不存在需要运行的插件，则直接将container设为不启用
+        var containerEnable = false
+        containerElements.forEach { atomElement ->
+            atomElement.disableBySkipVar(variables = context.variables)
+            if (atomElement.additionalOptions?.enable != false) {
+                containerEnable = true
+            }
+        }
+        if (!containerEnable) container.setContainerEnable(false)
+
+        containerElements.forEach nextElement@{ atomElement ->
+            modelCheckPlugin.checkElementTimeoutVar(container, atomElement, contextMap = context.variables)
+            taskSeq++ // 跳过的也要+1，Seq不需要连续性
+            // 计算启动构建机的插件任务的序号
+            if (startVMTaskSeq < 0) {
+                startVMTaskSeq = calculateStartVMTaskSeq(taskSeq, container, atomElement)
+                if (startVMTaskSeq > 0) {
+                    taskSeq++ // 当前插件任务的执行序号往后移动一位，留给构建机启动插件任务
+                }
+            }
+
+            val status = atomElement.initStatus(
+                rerun = context.needRerunTask(stage = stage, container = container)
+            )
+            if (status.isFinish()) {
+                logger.info("[${context.buildId}|${atomElement.id}] status=$status")
+                atomElement.status = status.name
+                if (newBuildFlag && ElementUtils.getTaskAddFlag(
+                        element = atomElement,
+                        stageEnableFlag = stage.stageEnabled(),
+                        containerEnableFlag = container.containerEnabled(),
+                        originMatrixContainerFlag = container.matrixGroupFlag == true
+                    )
+                ) {
+                    taskBuildRecords.add(
+                        BuildRecordTask(
+                            projectId = context.projectId, pipelineId = context.pipelineId,
+                            buildId = context.buildId, stageId = stage.id!!, containerId = container.id!!,
+                            taskId = atomElement.id!!, classType = atomElement.getClassType(),
+                            atomCode = atomElement.getAtomCode(), executeCount = context.executeCount,
+                            resourceVersion = context.resourceVersion, taskSeq = taskSeq, status = status.name,
+                            taskVar = atomElement.initTaskVar(), timestamps = mapOf(),
+                            elementPostInfo = atomElement.additionalOptions?.elementPostInfo?.takeIf { info ->
+                                info.parentElementId != atomElement.id
+                            }
+                        )
+                    )
+                }
+                return@nextElement
+            }
+
+            // 全新构建，其中构建矩阵不需要添加待执行插件
+            if (newBuildFlag) {
+                if (container.matrixGroupFlag != true) {
+                    context.taskCount++
+                    val buildTask = genBuildTaskToList(
+                        projectId = context.projectId,
+                        pipelineId = context.pipelineId,
+                        buildId = context.buildId,
+                        userId = context.userId,
+                        stage = stage,
+                        container = container,
+                        taskSeq = taskSeq,
+                        atomElement = atomElement,
+                        status = status,
+                        executeCount = context.executeCount,
+                        postParentIdMap = emptyMap()
+                    )
+                    buildTaskList.add(buildTask)
+                }
+                needUpdateContainer = true
+            } else {
+                // 如果是失败的插件重试，并且当前插件不是要重试或跳过的插件，则检查其之前的状态，如果已经执行过，则跳过（取消状态除外）
+                if (context.needSkipTaskWhenRetry(stage, container, atomElement.id)) {
+                    val target = findLastTimeBuildTask(
+                        lastTimeBuildTasks = lastTimeBuildTasks,
+                        container = container,
+                        retryStartTaskId = atomElement.id!!
+                    )
+                    // 插件任务在历史中找不到，则跳过当前插件
+                    // 如果插件任务之前已经是完成状态，则跳过当前插件
+                    // 如果是取消状态的，则不能跳过，取消状态属于要重试再次执行的状态（比如重试的是checkout插件，其post-action如是取消)
+                    try {
+                        if (target == null || (target.status.isSuccess() || target.status.isFailure())) {
+                            return@nextElement
+                        }
+                    } catch (ignored: Exception) { // 如果存在异常的ordinal
+                        logger.error("[${context.buildId}]|BAD_B_STATUS|${target?.taskId}|${target?.status}|$ignored")
+                        return@nextElement
+                    }
+                }
+
+                // Rebuild/Stage-Retry/Fail-Task-Retry  重跑/Stage重试/失败的插件重试
+                val skipWhenFailed = context.inSkipStage(stage, atomElement)
+                val buildStatus = if (skipWhenFailed) BuildStatus.SKIP else null
+                val recordStatus = if (skipWhenFailed) BuildStatus.SKIP.name else null
+                val taskRecord = retryDetailModelStatus(
+                    lastTimeBuildTasks = lastTimeBuildTasks,
+                    container = container,
+                    retryStartTaskId = atomElement.id!!,
+                    executeCount = context.executeCount,
+                    atomElement = atomElement, // #4245 将失败跳过的插件置为跳过
+                    initialStatus = buildStatus
+                )
+
+                if (taskRecord != null) {
+                    if (updateExistsTask.find { it.taskId == taskRecord.taskId } == null) {
+                        updateExistsTask.add(taskRecord)
+                    }
+                    // 新插件重试需要判断其是否有post操作,如果有那么post操作也需要重试
+                    if (atomElement is MarketBuildAtomElement || atomElement is MarketBuildLessAtomElement) {
+                        val pair = findPostTask(lastTimeBuildTasks, atomElement, containerElements)
+                        // 整体重试时，如果update列表已经包含post插件则不反复插入
+                        if (pair != null && updateExistsTask.find { it.taskId == pair.first.taskId } == null) {
+                            setRetryBuildTask(
+                                target = pair.first,
+                                executeCount = context.executeCount,
+                                atomElement = pair.second
+                            )
+                            updateExistsTask.add(pair.first)
+                        }
+                    }
+                    // #8955 针对被跳过或重试插件单独保留原状态
+                    taskBuildRecords.add(
+                        BuildRecordTask(
+                            projectId = context.projectId, pipelineId = context.pipelineId,
+                            buildId = context.buildId, stageId = taskRecord.stageId,
+                            containerId = taskRecord.containerId, taskSeq = taskRecord.taskSeq,
+                            taskId = taskRecord.taskId, classType = taskRecord.taskType,
+                            atomCode = taskRecord.atomCode ?: taskRecord.taskAtom, timestamps = mapOf(),
+                            executeCount = taskRecord.executeCount ?: 1, taskVar = atomElement.initTaskVar(),
+                            status = recordStatus, resourceVersion = context.resourceVersion,
+                            elementPostInfo = taskRecord.additionalOptions?.elementPostInfo?.takeIf { info ->
+                                info.parentElementId != taskRecord.taskId
+                            }
+                        )
+                    )
+                    needUpdateContainer = true
+                }
+            }
+
+            // 确认是否要启动构建机/无编译环境
+            if (!needStartVM && startVMTaskSeq > 0 && container.matrixGroupFlag != true) {
+                needStartVM = true
+            }
+        }
+        container.startVMTaskSeq = startVMTaskSeq
+        if (container is VMBuildContainer) {
+            context.variables[NODE_OS]
+                ?.takeIf { it.isNotBlank() && container.baseOS != null }
+                ?.let { nodeOs ->
+                    container.baseOS = VMBaseOS.valueOf(nodeOs)
+                }
+        }
+
+        // 构建矩阵永远跟随stage重试，在需要重试的stage中，单独增加重试记录
+        // 仅当该矩阵父容器确实需要在本次运行中(重)执行时才处理，避免局部重试时误动前序/无关矩阵：
+        //  - 全新构建 newBuildFlag：需要建立矩阵父容器；
+        //  - 本stage整体重跑 needRerunTask（全量rebuild / stage重试命中本stage / finally / dependOn跳过后重跑）；
+        //  - 显式矩阵局部重试目标 isRetryMatrixGroup（子Job整体/子插件/矩阵批量）；
+        //  - 尚未进入完成态的矩阵（后续未执行stage的矩阵、或本次待重试的失败矩阵）。
+        // 反之，前序已完成stage的矩阵、以及同stage中其它Job被局部重试时已成功的矩阵（父容器已 isFinish），
+        // 一律不重置、不重新分裂——严格遵循“只向后执行、前序stage任何job/task都不执行”的底层设计。
+        // （历史BUG：任务级重试时 needSkipWhenStageFailRetry 恒为false，前序矩阵会被误清空子容器并重排导致重新分裂执行。）
+        val needProcessMatrixRetry = newBuildFlag ||
+            context.needRerunTask(stage = stage, container = container) ||
+            context.isRetryMatrixGroup(container) ||
+            !BuildStatus.parse(container.status).isFinish()
+        if (container.matrixGroupFlag == true &&
+            !context.needSkipWhenStageFailRetry(stage = stage) &&
+            needProcessMatrixRetry
+        ) {
+            // 矩阵局部重试（保留分裂结果，只重跑目标/失败子Job，不整组重新分裂）触发条件：
+            //  1) 显式矩阵局部重试（子Job整体/子插件/矩阵批量按钮）：isRetryMatrixGroup
+            //  2) Stage级“仅重试失败Job”(retryFailedContainer=true)：矩阵父容器同样按失败子Job做批量局部重试，
+            //     避免对已分裂的矩阵整组重新分裂计算。
+            // prepareMatrixGroupRetry 命中并成功重置目标子容器时返回true；若子容器已被清空或无可重试目标，
+            // 则返回false回退到原整组重新分裂逻辑（保持全量重试/存量行为不变）。
+            val partialRetried = (context.isRetryMatrixGroup(container) || context.retryFailedContainer) &&
+                prepareMatrixGroupRetry(context = context, matrixContainer = container)
+            if (partialRetried) {
+                // 让父矩阵容器重新进入排队（走下方 needUpdateContainer 分支重置状态），并保留 groupContainers
+                matrixKeptPartial = true
+                needUpdateContainer = true
+            } else {
+                container.retryFreshMatrixOption()
+                cleanContainersInMatrixGroup(
+                    transactionContext = dslContext,
+                    projectId = context.projectId,
+                    pipelineId = context.pipelineId,
+                    buildId = context.buildId,
+                    matrixGroupId = container.id!!
+                )
+                // 去掉要重试的矩阵内部数据
+                updateExistsTask.removeIf { it.containerId == container.id }
+                updateExistsContainer.removeIf { it.first.matrixGroupId == container.id }
+                needUpdateContainer = true
+            }
+        }
+
+        // 填入: 构建机或无编译环境的环境处理，需要启动和结束构建机/环境的插件任务
+        if (needStartVM) {
+            supplyVMTask(
+                projectId = context.projectId,
+                pipelineId = context.pipelineId,
+                buildId = context.buildId,
+                userId = context.userId,
+                stage = stage,
+                container = container,
+                containerSeq = context.containerSeq,
+                startVMTaskSeq = startVMTaskSeq,
+                lastTimeBuildTasks = lastTimeBuildTasks,
+                updateExistsTask = updateExistsTask,
+                buildTaskList = buildTaskList,
+                executeCount = context.executeCount
+            )
+        }
+        logger.info(
+            "prepareBuildContainerTasks|buildId=${context.buildId}|containerId=${container.id}|" +
+                "matrixGroupFlag=${container.matrixGroupFlag}|needUpdateContainer=$needUpdateContainer|" +
+                "needStartVM=$needStartVM|startVMTaskSeq=$startVMTaskSeq|"
+        )
         if (needUpdateContainer) {
-            if (lastTimeBuildContainerRecords.isNotEmpty()) {
+            container.resetBuildOption(context.executeCount)
+            if (lastTimeBuildContainers.isNotEmpty()) {
                 run findHistoryContainer@{
-                    lastTimeBuildContainerRecords.forEach {
-                        if (it.containerId == container.id) { // #958 在Element.initStatus 位置确认重试插件
-                            it.status = BuildStatus.QUEUE.ordinal
-                            it.startTime = null
-                            it.endTime = null
-                            it.executeCount = context.executeCount
-                            updateContainerExistsRecord.add(it)
+                    lastTimeBuildContainers.forEach { dbRecord ->
+                        if (dbRecord.containerId == container.id) { // #958 在Element.initStatus 位置确认重试插件
+                            dbRecord.run {
+                                status = BuildStatus.QUEUE
+                                // 矩阵父容器在局部重试里只是续上。其余按 Stage/Job 是否整体重跑决定
+                                val refreshStart = if (matrixKeptPartial) {
+                                    false
+                                } else {
+                                    context.refreshContainerRuntime(stage, container)
+                                }
+                                if (refreshStart) {
+                                    startTime = null
+                                }
+                                endTime = null
+                                executeCount = context.executeCount
+                                /*重试时重置构建机互斥组名称，以便变量更改时能生效*/
+                                controlOption.agentReuseMutex?.runtimeAgentOrEnvId = null
+                                /*重试时重置互斥组名称，以便变量更改时能生效*/
+                                controlOption.mutexGroup?.runtimeMutexGroup = null
+                                updateExistsContainer.add(Pair(this, container))
+                            }
                             return@findHistoryContainer
                         }
                     }
@@ -525,54 +840,77 @@ class PipelineContainerService @Autowired constructor(
                 ModelUtils.initContainerOldData(container)
                 val controlOption = when (container) {
                     is NormalContainer -> PipelineBuildContainerControlOption(
-                        jobControlOption = container.jobControlOption!!,
+                        jobControlOption = container.jobControlOption ?: JobControlOption(),
                         matrixControlOption = container.matrixControlOption,
                         inFinallyStage = stage.finally,
                         mutexGroup = container.mutexGroup?.also { s ->
-                            s.linkTip = "${pipelineId}_Pipeline[${startParamMap[PIPELINE_NAME]}]Job[${container.name}]"
+                            s.linkTip = "${context.pipelineId}_Pipeline" +
+                                "[${context.variables[PIPELINE_NAME]}]Job[${container.name}]"
+                            s.runtimeMutexGroup = null
                         },
                         containPostTaskFlag = container.containPostTaskFlag
                     )
+
                     is VMBuildContainer -> PipelineBuildContainerControlOption(
-                        jobControlOption = container.jobControlOption!!,
+                        jobControlOption = container.jobControlOption ?: JobControlOption(),
                         matrixControlOption = container.matrixControlOption,
                         inFinallyStage = stage.finally,
                         mutexGroup = container.mutexGroup?.also { s ->
-                            s.linkTip = "${pipelineId}_Pipeline[${startParamMap[PIPELINE_NAME]}]Job[${container.name}]"
+                            s.linkTip = "${context.pipelineId}_Pipeline" +
+                                "[${context.variables[PIPELINE_NAME]}]Job[${container.name}]"
+                            s.runtimeMutexGroup = null
                         },
                         containPostTaskFlag = container.containPostTaskFlag
                     )
-                    else -> null
+
+                    else -> PipelineBuildContainerControlOption(jobControlOption = JobControlOption())
                 }
                 buildContainers.add(
-                    PipelineBuildContainer(
-                        projectId = projectId,
-                        pipelineId = pipelineId,
-                        buildId = buildId,
-                        stageId = stage.id!!,
-                        containerId = container.id!!,
-                        containerHashId = container.containerHashId ?: "",
-                        containerType = container.getClassType(),
-                        seq = context.containerSeq,
-                        status = BuildStatus.QUEUE,
-                        controlOption = controlOption,
-                        matrixGroupFlag = container.matrixGroupFlag,
-                        matrixGroupId = null
+                    Pair(
+                        PipelineBuildContainer(
+                            projectId = context.projectId,
+                            pipelineId = context.pipelineId,
+                            buildId = context.buildId,
+                            stageId = stage.id!!,
+                            containerId = container.id!!,
+                            containerHashId = container.containerHashId ?: "",
+                            jobId = container.jobId,
+                            containerType = container.getClassType(),
+                            seq = context.containerSeq,
+                            status = BuildStatus.QUEUE,
+                            controlOption = controlOption,
+                            containPostTaskFlag = container.containPostTaskFlag,
+                            matrixGroupFlag = container.matrixGroupFlag,
+                            matrixGroupId = null
+                        ),
+                        container
                     )
                 )
             }
             context.needUpdateStage = true
+        } else if (lastTimeBuildContainers.isEmpty()) {
+            // 新的构建需要为跳过的container增加SKIP的状态记录
+            containerBuildRecords.add(
+                BuildRecordContainer(
+                    projectId = context.projectId, pipelineId = context.pipelineId, buildId = context.buildId,
+                    resourceVersion = context.resourceVersion, stageId = stage.id!!,
+                    containerId = container.id!!, containerType = container.getClassType(),
+                    executeCount = context.executeCount, containPostTaskFlag = container.containPostTaskFlag,
+                    matrixGroupFlag = container.matrixGroupFlag, matrixGroupId = null, status = BuildStatus.SKIP.name,
+                    containerVar = mutableMapOf(), startTime = null, endTime = null, timestamps = mapOf()
+                )
+            )
         }
     }
 
-    fun findTaskRecord(
-        lastTimeBuildTaskRecords: Collection<TPipelineBuildTaskRecord>,
+    fun findLastTimeBuildTask(
+        lastTimeBuildTasks: Collection<PipelineBuildTask>,
         container: Container,
         retryStartTaskId: String?
-    ): TPipelineBuildTaskRecord? {
-        var target: TPipelineBuildTaskRecord? = null
+    ): PipelineBuildTask? {
+        var target: PipelineBuildTask? = null
         run findOutRetryTask@{
-            lastTimeBuildTaskRecords.forEach {
+            lastTimeBuildTasks.forEach {
                 if (it.containerId == container.id && retryStartTaskId == it.taskId) {
                     target = it
                     logger.info("[${it.buildId}|found|j(${container.id})|${container.name}|retryId=$retryStartTaskId")
@@ -592,8 +930,8 @@ class PipelineContainerService @Autowired constructor(
         container: Container,
         containerSeq: Int,
         startVMTaskSeq: Int,
-        lastTimeBuildTaskRecords: Collection<TPipelineBuildTaskRecord>,
-        updateExistsRecord: MutableList<TPipelineBuildTaskRecord>,
+        lastTimeBuildTasks: Collection<PipelineBuildTask>,
+        updateExistsTask: MutableList<PipelineBuildTask>,
         buildTaskList: MutableList<PipelineBuildTask>,
         executeCount: Int
     ) {
@@ -601,7 +939,7 @@ class PipelineContainerService @Autowired constructor(
             return
         }
 
-        if (lastTimeBuildTaskRecords.isEmpty()) {
+        if (lastTimeBuildTasks.isEmpty()) {
             buildTaskList.add(
                 vmOperatorTaskGenerator.makeStartVMContainerTask(
                     projectId = projectId,
@@ -630,14 +968,13 @@ class PipelineContainerService @Autowired constructor(
         } else {
             val startTaskVMId = VMUtils.genStartVMTaskId(container.id!!)
             var taskRecord = retryDetailModelStatus(
-                lastTimeBuildTaskRecords = lastTimeBuildTaskRecords,
-                stage = stage,
+                lastTimeBuildTasks = lastTimeBuildTasks,
                 container = container,
                 executeCount = executeCount,
                 retryStartTaskId = startTaskVMId
             )
             if (taskRecord != null) {
-                updateExistsRecord.add(taskRecord)
+                updateExistsTask.add(taskRecord)
             } else {
                 logger.info("[$buildId]|RETRY| not found $startTaskVMId(${container.name})")
             }
@@ -646,24 +983,22 @@ class PipelineContainerService @Autowired constructor(
                 VMUtils.genVMTaskSeq(containerSeq, taskSeq = startVMTaskSeq - 1)
             )
             taskRecord = retryDetailModelStatus(
-                lastTimeBuildTaskRecords = lastTimeBuildTaskRecords,
-                stage = stage,
+                lastTimeBuildTasks = lastTimeBuildTasks,
                 container = container,
                 executeCount = executeCount,
                 retryStartTaskId = endPointTaskId
             )
             if (taskRecord != null) {
-                updateExistsRecord.add(taskRecord)
+                updateExistsTask.add(taskRecord)
                 val stopVmTaskId = VMUtils.genStopVMTaskId(VMUtils.genVMTaskSeq(containerSeq, taskSeq = startVMTaskSeq))
                 taskRecord = retryDetailModelStatus(
-                    lastTimeBuildTaskRecords = lastTimeBuildTaskRecords,
-                    stage = stage,
+                    lastTimeBuildTasks = lastTimeBuildTasks,
                     container = container,
                     executeCount = executeCount,
                     retryStartTaskId = stopVmTaskId
                 )
                 if (taskRecord != null) {
-                    updateExistsRecord.add(taskRecord)
+                    updateExistsTask.add(taskRecord)
                 } else {
                     logger.warn("[$buildId]|RETRY| not found $stopVmTaskId(${container.name})")
                 }
@@ -675,23 +1010,22 @@ class PipelineContainerService @Autowired constructor(
 
     /**
      * 刷新要重试的任务，如果任务是在当前容器，需要将当前容器的状态一并刷新
-     * @param lastTimeBuildTaskRecords 之前重试任务记录列表
+     * @param lastTimeBuildTasks 之前重试任务记录列表
      * @param container 当前任务所在构建容器
      * @param retryStartTaskId 要重试的任务i
      * @param atomElement 需要重置状态的任务原子Element，可以为空。
      * @param initialStatus 插件在重试时的初始状态，默认是QUEUE，也可以指定
      */
     private fun retryDetailModelStatus(
-        lastTimeBuildTaskRecords: Collection<TPipelineBuildTaskRecord>,
-        stage: Stage,
+        lastTimeBuildTasks: Collection<PipelineBuildTask>,
         container: Container,
         retryStartTaskId: String,
         executeCount: Int,
         atomElement: Element? = null,
         initialStatus: BuildStatus? = null
-    ): TPipelineBuildTaskRecord? {
-        val target: TPipelineBuildTaskRecord? = findTaskRecord(
-            lastTimeBuildTaskRecords = lastTimeBuildTaskRecords,
+    ): PipelineBuildTask? {
+        val target: PipelineBuildTask? = findLastTimeBuildTask(
+            lastTimeBuildTasks = lastTimeBuildTasks,
             container = container,
             retryStartTaskId = retryStartTaskId
         )
@@ -700,8 +1034,6 @@ class PipelineContainerService @Autowired constructor(
             setRetryBuildTask(
                 target = target,
                 executeCount = executeCount,
-                stage = stage,
-                container = container,
                 atomElement = atomElement,
                 initialStatus = initialStatus
             )
@@ -710,28 +1042,22 @@ class PipelineContainerService @Autowired constructor(
     }
 
     private fun setRetryBuildTask(
-        target: TPipelineBuildTaskRecord,
+        target: PipelineBuildTask,
         executeCount: Int,
-        stage: Stage,
-        container: Container,
         atomElement: Element?,
         initialStatus: BuildStatus? = null
     ) {
         target.startTime = null
         target.endTime = null
         target.executeCount = executeCount
-        target.status = initialStatus?.ordinal ?: BuildStatus.QUEUE.ordinal // 如未指定状态，则默认进入排队状态
-        if (target.status != BuildStatus.SKIP.ordinal) { // 排队要准备执行，要清除掉上次失败状态
+        target.status = initialStatus ?: BuildStatus.QUEUE // 如未指定状态，则默认进入排队状态
+        if (target.status != BuildStatus.SKIP) { // 排队要准备执行，要清除掉上次失败状态
             target.errorMsg = null
             target.errorCode = null
             target.errorType = null
         } else { // 跳过的需要保留下跳过的信息
-            target.errorMsg = "被手动跳过 Manually skipped"
+            target.errorMsg = I18nUtil.getCodeLanMessage(BK_MANUALLY_SKIPPED)
         }
-        stage.status = null
-        stage.startEpoch = null
-        stage.elapsed = null
-        setRetryBuildContainer(container, target.executeCount)
         if (atomElement != null) { // 将原子状态重置
             if (initialStatus == null) { // 未指定状态的，将重新运行
                 atomElement.status = null
@@ -739,32 +1065,26 @@ class PipelineContainerService @Autowired constructor(
                 atomElement.additionalOptions =
                     atomElement.additionalOptions?.copy(manualSkip = false, manualRetry = false)
             }
-            atomElement.executeCount = target.executeCount
+            atomElement.executeCount = executeCount
             atomElement.elapsed = null
             atomElement.startEpoch = null
             atomElement.canRetry = false
-            target.taskParams = JsonUtil.toJson(atomElement.genTaskParams(), formatted = false) // 更新参数
+            val originVersion = JsonUtil.toMutableMap(target.taskParams)["version"] as String
+            if (originVersion.contains("*")) {
+                atomElement.version = originVersion
+            }
+            target.taskParams = atomElement.genTaskParams() // 更新参数
         }
     }
 
-    private fun setRetryBuildContainer(container: Container, executeCount: Int) {
-        container.status = null // 重置状态为空
-        container.startEpoch = null
-        container.elementElapsed = null
-        container.systemElapsed = null
-        container.startVMStatus = null
-        container.executeCount = executeCount
-    }
-
     private fun findPostTask(
-        lastTimeBuildTaskRecords: Collection<TPipelineBuildTaskRecord>,
+        lastTimeBuildTaskRecords: Collection<PipelineBuildTask>,
         atomElement: Element,
         containerElements: List<Element>
-    ): Pair<TPipelineBuildTaskRecord, Element>? {
+    ): Pair<PipelineBuildTask, Element>? {
         lastTimeBuildTaskRecords.forEach { buildTaskRecord ->
-            val additionalOptionsStr = buildTaskRecord.additionalOptions
-            if (!additionalOptionsStr.isNullOrBlank() && additionalOptionsStr != "null") {
-                val additionalOptions = JsonUtil.to(additionalOptionsStr, ElementAdditionalOptions::class.java)
+            val additionalOptions = buildTaskRecord.additionalOptions
+            if (additionalOptions != null) {
                 val elementPostInfo = additionalOptions.elementPostInfo
                 if (elementPostInfo != null && elementPostInfo.parentElementId == atomElement.id) {
                     containerElements.forEach { element ->
@@ -792,8 +1112,7 @@ class PipelineContainerService @Autowired constructor(
         return -1
     }
 
-    private fun addBuildTaskToList(
-        buildTaskList: MutableList<PipelineBuildTask>,
+    private fun genBuildTaskToList(
         projectId: String,
         pipelineId: String,
         buildId: String,
@@ -805,84 +1124,53 @@ class PipelineContainerService @Autowired constructor(
         status: BuildStatus,
         executeCount: Int,
         postParentIdMap: Map<String, String>
-    ) {
-        buildTaskList.add(
-            PipelineBuildTask(
-                projectId = projectId,
-                pipelineId = pipelineId,
-                buildId = buildId,
-                stageId = stage.id!!,
-                containerId = container.id!!,
-                containerHashId = container.containerHashId ?: "",
-                containerType = container.getClassType(),
-                taskSeq = taskSeq,
-                taskId = atomElement.id!!,
-                taskName = CommonUtils.interceptStringInLength(
-                    string = atomElement.name,
-                    length = ELEMENT_NAME_MAX_LENGTH
-                ) ?: atomElement.getAtomCode(),
-                taskType = atomElement.getClassType(),
-                taskAtom = atomElement.getTaskAtom(),
-                status = status,
-                taskParams = atomElement.genTaskParams(),
-                // 由于遍历时对内部属性有修改，需要复制一个新对象赋值
-                additionalOptions = postParentIdMap[atomElement.id]?.let { self ->
-                    atomElement.additionalOptions?.copy(
-                        elementPostInfo = atomElement.additionalOptions?.elementPostInfo?.copy(
-                            parentElementId = self
-                        )
-                    )
-                } ?: atomElement.additionalOptions,
-                executeCount = executeCount,
-                starter = userId,
-                approver = null,
-                subProjectId = null,
-                subBuildId = null,
-                atomCode = atomElement.getAtomCode(),
-                stepId = atomElement.stepId
+    ) = PipelineBuildTask(
+        projectId = projectId,
+        pipelineId = pipelineId,
+        buildId = buildId,
+        stageId = stage.id!!,
+        containerId = container.id!!,
+        containerHashId = container.containerHashId ?: "",
+        containerType = container.getClassType(),
+        taskSeq = taskSeq,
+        taskId = atomElement.id!!,
+        taskName = atomElement.name.coerceAtMaxLength(ELEMENT_NAME_MAX_LENGTH),
+        taskType = atomElement.getClassType(),
+        taskAtom = atomElement.getTaskAtom(),
+        status = status,
+        taskParams = atomElement.genTaskParams(),
+        // 由于遍历时对内部属性有修改，需要复制一个新对象赋值
+        additionalOptions = postParentIdMap[atomElement.id]?.let { self ->
+            atomElement.additionalOptions?.copy(
+                elementPostInfo = atomElement.additionalOptions?.elementPostInfo?.copy(
+                    parentElementId = self
+                )
             )
-        )
-    }
+        } ?: atomElement.additionalOptions,
+        executeCount = executeCount,
+        starter = userId,
+        approver = null,
+        subProjectId = null,
+        subBuildId = null,
+        atomCode = atomElement.getAtomCode(),
+        stepId = atomElement.stepId,
+        jobId = container.jobId
+    )
 
-    fun setUpTriggerContainer(container: TriggerContainer, context: StartBuildContext) {
+    fun setUpTriggerContainer(
+        stage: Stage,
+        container: TriggerContainer,
+        context: StartBuildContext,
+        stageBuildRecords: MutableList<BuildRecordStage>,
+        containerBuildRecords: MutableList<BuildRecordContainer>,
+        taskBuildRecords: MutableList<BuildRecordTask>
+    ) {
         // #4518 Model中的container.containerId转移至container.containerHashId，进行新字段值补充
         container.containerHashId = container.containerHashId ?: container.containerId
         container.containerId = container.id
 
         val buildNoObj = container.buildNo
         if (buildNoObj != null && context.actionType == ActionType.START) {
-//            val buildNoObj = container.buildNo
-//            if (buildNoObj != null && context.actionType == ActionType.START) {
-//                buildNoType = buildNoObj.buildNoType
-//                val buildNoLock = if (acquire != true) PipelineBuildNoLock(
-//                    redisOperation = redisOperation,
-//                    pipelineId = pipelineId
-//                ) else null
-//                try {
-//                    buildNoLock?.lock()
-//                    if (buildNoType == BuildNoType.CONSISTENT) {
-//                        if (currentBuildNo != null) {
-//                            // 只有用户勾选中"锁定构建号"这种类型才允许指定构建号
-//                            updateBuildNo(projectId, pipelineId, currentBuildNo!!)
-//                            logger.info("[$pipelineId] buildNo was changed to [$currentBuildNo]")
-//                        }
-//                    } else if (buildNoType == BuildNoType.EVERY_BUILD_INCREMENT) {
-//                        val buildSummary = getBuildSummaryRecord(pipelineInfo.projectId, pipelineId)
-//                        // buildNo根据数据库的记录值每次新增1
-//                        currentBuildNo = if (buildSummary == null || buildSummary.buildNo == null) {
-//                            1
-//                        } else buildSummary.buildNo + 1
-//                        updateBuildNo(projectId, pipelineId, currentBuildNo!!)
-//                    }
-//                    // 兼容buildNo为空的情况
-//                    if (currentBuildNo == null) {
-//                        currentBuildNo = getBuildSummaryRecord(pipelineInfo.projectId, pipelineId)?.buildNo
-//                            ?: buildNoObj.buildNo
-//                    }
-//                } finally {
-//                    buildNoLock?.unlock()
-//                }
-//            }
             context.buildNoType = buildNoObj.buildNoType
             var needUpdateBuildNoRecord = false
             var needAddCurrentBuildNo = false
@@ -895,21 +1183,24 @@ class PipelineContainerService @Autowired constructor(
             }
 
             if (needAddCurrentBuildNo || needUpdateBuildNoRecord || context.currentBuildNo == null) {
-                val projectId = context.projectId
-                val pipelineId = context.pipelineId
-
-                PipelineBuildNoLock(redisOperation = redisOperation, pipelineId = pipelineId).use { lock ->
+                PipelineBuildNoLock(redisOperation = redisOperation, pipelineId = context.pipelineId).use { lock ->
+                    context.watcher.start("${stage.id}.currentBuildNo_lock")
                     lock.lock()
+                    context.watcher.stop()
                     if (context.currentBuildNo == null) { // 兼容buildNo为空的情况
 
-                        context.currentBuildNo = pipelineBuildSummaryDao.getBuildNo(dslContext, projectId, pipelineId)
-                            ?: let {
-                                if (needAddCurrentBuildNo) {
-                                    0
-                                } else {
-                                    buildNoObj.buildNo
-                                }
+                        context.currentBuildNo = pipelineBuildSummaryDao.getBuildNo(
+                            dslContext = dslContext,
+                            projectId = context.projectId,
+                            pipelineId = context.pipelineId,
+                            debug = context.debug
+                        ) ?: let {
+                            if (needAddCurrentBuildNo) {
+                                0
+                            } else {
+                                buildNoObj.buildNo
                             }
+                        }
                     }
 
                     if (needAddCurrentBuildNo) { // buildNo根据数据库的记录值每次新增1
@@ -919,32 +1210,77 @@ class PipelineContainerService @Autowired constructor(
                     if (needUpdateBuildNoRecord) {
                         pipelineBuildSummaryDao.updateBuildNo(
                             dslContext = dslContext,
-                            projectId = projectId,
-                            pipelineId = pipelineId,
-                            buildNo = context.currentBuildNo!!
+                            projectId = context.projectId,
+                            pipelineId = context.pipelineId,
+                            buildNo = context.currentBuildNo!!,
+                            debug = context.debug
                         )
                     }
+                }
+
+                if (context.buildNoType != BuildNoType.SUCCESS_BUILD_INCREMENT) { // 成功才+1的构建只在真正启动时赋值,配合排队
+                    val buildParameters = BuildParameters(BUILD_NO, value = context.currentBuildNo!!, readOnly = true)
+                    context.pipelineParamMap[BUILD_NO] = buildParameters
+                    context.buildParameters.add(buildParameters)
                 }
             }
         }
 
-        ContainerUtils.setQueuingWaitName(container)
+        container.name = ContainerUtils.getQueuingWaitName(container.name, context.startBuildStatus)
         container.status = BuildStatus.RUNNING.name
         container.executeCount = context.executeCount
-        container.elements.forEach { atomElement ->
-            if (context.firstTaskId.isBlank() && atomElement.isElementEnable()) {
+
+        // TODO #7983 后续全换到record时保持同步刷新
+//        stageBuildRecords.add(
+//            BuildRecordStage(
+//                buildId = context.buildId, projectId = context.projectId, pipelineId = context.pipelineId,
+//                resourceVersion = resourceVersion, stageId = stage.id!!, status = BuildStatus.RUNNING.name,
+//                executeCount = context.executeCount, stageSeq = 0, stageVar = mutableMapOf(), timestamps = mapOf()
+//            )
+//        )
+//        containerBuildRecords.add(
+//            BuildRecordContainer(
+//                buildId = context.buildId, projectId = context.projectId, pipelineId = context.pipelineId,
+//                resourceVersion = resourceVersion, stageId = stage.id!!, containerId = container.containerId!!,
+//                executeCount = context.executeCount, matrixGroupFlag = null, matrixGroupId = null,
+//                containerType = container.getClassType(), status = BuildStatus.RUNNING.name, timestamps = mapOf(),
+//                containerVar = mutableMapOf(
+//                    // 名字刷新成非队列中
+//                    Container::name.name to container.name,
+//                    Container::startEpoch.name to System.currentTimeMillis()
+//                )
+//            )
+//        )
+        container.elements.forEachIndexed { index, atomElement ->
+            if (context.firstTaskId.isBlank() && atomElement.elementEnabled()) {
                 context.firstTaskId = atomElement.findFirstTaskIdByStartType(context.startType)
             }
 
             if (context.firstTaskId.isNotBlank() && context.firstTaskId == atomElement.id) {
                 atomElement.status = BuildStatus.SUCCEED.name
                 atomElement.executeCount = context.executeCount
+//                taskBuildRecords.add(
+//                    BuildRecordTask(
+//                        buildId = context.buildId, projectId = context.projectId,
+//                        pipelineId = context.pipelineId, resourceVersion = resourceVersion,
+//                        stageId = stage.id!!, containerId = container.containerId!!,
+//                        taskId = atomElement.id!!, taskSeq = index + 1,
+//                        executeCount = context.executeCount, taskVar = mutableMapOf(),
+//                        classType = atomElement.getClassType(), atomCode = atomElement.getAtomCode(),
+//                        status = BuildStatus.SUCCEED.name, timestamps = mapOf(), originClassType = null
+//                    )
+//                )
                 buildLogPrinter.addLine(
                     buildId = context.buildId,
-                    message = "触发人(trigger user): ${context.triggerUser}, 执行人(start user): ${context.userId}",
+                    message = "${I18nUtil.getCodeLanMessage(BK_TRIGGER_USER)}: ${context.triggerUser}," +
+                            " ${I18nUtil.getCodeLanMessage(BK_START_USER)}: ${context.userId}",
                     tag = context.firstTaskId,
-                    jobId = container.id,
-                    executeCount = context.executeCount
+                    containerHashId = container.id,
+                    executeCount = context.executeCount,
+                    jobId = container.jobId,
+                    stepId = atomElement.stepId,
+                    projectId = context.projectId,
+                    pipelineId = context.pipelineId
                 )
                 return
             }

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -26,11 +26,11 @@ module.exports = {
         '../.eslintrc.js'
     ],
     parserOptions: {
-        'parser': '@typescript-eslint/parser',
-        'ecmaVersion': 2019,
-        'sourceType': 'module',
-        'ecmaFeatures': {
-            'jsx': true
+        parser: '@typescript-eslint/parser',
+        ecmaVersion: 2019,
+        sourceType: 'module',
+        ecmaFeatures: {
+            jsx: true
         }
     },
     env: {
@@ -42,9 +42,9 @@ module.exports = {
         'vue'
     ],
     globals: {
-        'LOGOUT_SERVICE_URL': false,
-        'DEVOPS_LS_VERSION': false,
-        'BK_CI_VERSION': false
+        LOGOUT_SERVICE_URL: false,
+        DEVOPS_LS_VERSION: false,
+        BK_CI_VERSION: false
     },
     overrides: [
         {

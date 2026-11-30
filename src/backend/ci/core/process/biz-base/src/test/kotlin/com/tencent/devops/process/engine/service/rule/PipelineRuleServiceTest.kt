@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,19 +27,24 @@
 
 package com.tencent.devops.process.engine.service.rule
 
-import com.nhaarman.mockito_kotlin.mock
 import com.tencent.devops.common.api.util.JsonUtil
 import com.tencent.devops.common.redis.RedisOperation
 import com.tencent.devops.process.engine.dao.PipelineRuleDao
+import io.mockk.mockk
 import org.jooq.DSLContext
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 
 class PipelineRuleServiceTest {
 
-    private val dslContext: DSLContext = mock()
-    private val pipelineRuleDao: PipelineRuleDao = mock()
-    private val redisOperation: RedisOperation = RedisOperation(mock())
+    private val dslContext: DSLContext = mockk()
+    private val pipelineRuleDao: PipelineRuleDao = mockk()
+    private val redisOperation: RedisOperation = RedisOperation(
+        masterRedisTemplate = mockk(),
+        slaveRedisTemplate = mockk(),
+        lockRedisTemplate = mockk(),
+        splitMode = mockk()
+    )
 
     private val pipelineRuleService = PipelineRuleService(
         dslContext = dslContext,

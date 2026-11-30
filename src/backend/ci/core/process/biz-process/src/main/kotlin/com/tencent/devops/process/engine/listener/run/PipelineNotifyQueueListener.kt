@@ -1,10 +1,11 @@
 package com.tencent.devops.process.engine.listener.run
 
-import com.tencent.devops.common.event.dispatcher.pipeline.PipelineEventDispatcher
-import com.tencent.devops.common.event.listener.pipeline.BaseListener
+import com.tencent.devops.common.api.context.ChannelContext
+import com.tencent.devops.common.event.listener.pipeline.PipelineEventListener
 import com.tencent.devops.common.event.pojo.pipeline.PipelineBuildFinishBroadCastEvent
 import com.tencent.devops.common.pipeline.enums.BuildStatus
 import com.tencent.devops.common.service.trace.TraceTag
+import com.tencent.devops.common.event.dispatcher.pipeline.PipelineEventDispatcher
 import com.tencent.devops.process.engine.service.PipelineNotifyService
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
@@ -14,7 +15,7 @@ import org.springframework.stereotype.Component
 class PipelineNotifyQueueListener(
     private val pipelineNotifyService: PipelineNotifyService,
     pipelineEventDispatcher: PipelineEventDispatcher
-) : BaseListener<PipelineBuildFinishBroadCastEvent>(pipelineEventDispatcher) {
+) : PipelineEventListener<PipelineBuildFinishBroadCastEvent>(pipelineEventDispatcher) {
 
     override fun execute(event: PipelineBuildFinishBroadCastEvent) {
         try {
@@ -26,8 +27,11 @@ class PipelineNotifyQueueListener(
                     MDC.put(TraceTag.BIZID, TraceTag.buildBiz())
                 }
             }
+            // 恢复渠道上下文，确保后续Feign调用能正确传递渠道信息（如CREATIVE_STREAM）
+            ChannelContext.setChannel(event.channelCode)
             this.onPipelineShutdown(event)
         } finally {
+            ChannelContext.clear()
             MDC.remove(TraceTag.BIZID)
         }
     }

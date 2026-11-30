@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -18,21 +18,28 @@
  */
 
 import actions from './actions'
-import mutations from './mutations'
 import getters from './getters'
+import mutations from './mutations'
 
 export default {
     namespaced: true,
     state: {
         showAtomSelectorPopup: false,
+        showVariable: false,
         pipeline: null,
+        pipelineWithoutTrigger: null,
+        pipelineYaml: '',
+        pipelineSetting: null,
+        concurrencyArrivalPolicy: null,
         template: null,
+        pipelineInfo: null,
         fetchingAtmoModal: false,
         fetchingContainer: false,
         commendAtomCount: 0,
         isCommendAtomPageOver: false,
         isAtomPageOver: false,
         atomList: [],
+        atomsOutputMap: {},
         requestAtomData: {
             recommendFlag: true,
             keyword: '',
@@ -59,17 +66,16 @@ export default {
         isAddParallelStage: false,
         insertStageIndex: null,
         insertStageIsFinally: false,
-        buildParamsMap: {},
         execDetail: null,
+        hideSkipExecTask: false,
         globalEnvs: null,
-        executeStatus: false,
+        commonParams: [],
         saveStatus: false,
         stageTagList: [],
         defaultStageTags: [],
         showReviewDialog: false,
         reviewInfo: null,
         showStageReviewPanel: {},
-        importedPipelineJson: null,
         atomVersionChangedKeys: [],
         pipelineLimit: {
             stageLimit: 20,
@@ -77,7 +83,18 @@ export default {
             atomLimit: 50
         },
         pipelineCommonSetting: {},
-        editfromImport: false
+        editfromImport: false,
+        isPipelineEditing: false,
+        activePipelineVersion: null,
+        yamlHighlightBlockMap: {},
+        switchingVersion: false,
+        isElementModified: false,
+        isGetPluginHeadTab: false,
+        paramSets: [],
+        tempParamSet: null,
+        originalPipelineSnapshot: null, // 流水线快照（用于比对是否有实际修改）
+        execInfo: null, // 执行详情的 info 接口数据
+        storeStatus: '',
     },
     mutations,
     actions,

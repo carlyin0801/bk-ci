@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -43,7 +43,9 @@ class assetsPlugin {
                     // Manipulate the content
                     const assetsPos = data.html.indexOf('<!-- end devops:assets -->')
                     if (assetsPos > -1) {
-                        data.html = `${data.html.slice(0, assetsPos)} <script type='text/javascript' src='${assets.js[0]}'></script><script type='text/javascript'>window.jsAssets = ${JSON.stringify(assets.js.slice(1))};</script>\n${data.html.slice(assetsPos)}`
+                        data.html = `${data.html.slice(0, assetsPos)} 
+                        <script type='text/javascript' src='${assets.js[0]}'></script>
+                        <script type='text/javascript'>window.jsAssets = ${JSON.stringify(assets.js.slice(1))};</script>\n${data.html.slice(assetsPos)}`
                     }
                     // Tell webpack to move on
                     cb(null, data)

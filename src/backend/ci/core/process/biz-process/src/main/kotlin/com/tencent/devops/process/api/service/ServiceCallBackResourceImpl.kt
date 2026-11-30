@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -34,11 +34,11 @@ import com.tencent.devops.common.api.util.PageUtil
 import com.tencent.devops.common.pipeline.event.CallBackEvent
 import com.tencent.devops.common.pipeline.event.CallBackNetWorkRegionType
 import com.tencent.devops.common.pipeline.event.PipelineCallbackEvent
+import com.tencent.devops.common.pipeline.event.ProjectPipelineCallBack
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.process.constant.ProcessMessageCode.ERROR_CALLBACK_SAVE_FAIL
 import com.tencent.devops.process.engine.service.ProjectPipelineCallBackService
 import com.tencent.devops.process.pojo.CreateCallBackResult
-import com.tencent.devops.common.pipeline.event.ProjectPipelineCallBack
 import com.tencent.devops.process.pojo.ProjectPipelineCallBackHistory
 import org.springframework.beans.factory.annotation.Autowired
 
@@ -67,7 +67,6 @@ class ServiceCallBackResourceImpl @Autowired constructor(
         return if (result.failureEvents.isNotEmpty()) {
             throw ErrorCodeException(
                 errorCode = ERROR_CALLBACK_SAVE_FAIL,
-                defaultMessage = "创建callback失败",
                 params = arrayOf(result.failureEvents[event.name] ?: "")
             )
         } else {
@@ -161,13 +160,43 @@ class ServiceCallBackResourceImpl @Autowired constructor(
         userId: String,
         projectId: String,
         pipelineId: String,
-        callbackInfo: PipelineCallbackEvent
+        callbackInfoList: List<PipelineCallbackEvent>
     ): Result<Boolean> {
         projectPipelineCallBackService.bindPipelineCallBack(
             userId = userId,
             projectId = projectId,
             pipelineId = pipelineId,
-            callbackInfo = callbackInfo
+            callbackInfoList = callbackInfoList
+        )
+        return Result(true)
+    }
+
+    override fun listPipelineCallBack(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        event: CallBackEvent?
+    ): Result<List<PipelineCallbackEvent>> {
+        return Result(
+            projectPipelineCallBackService.listPipelineCallbackEvent(
+                projectId = projectId,
+                pipelineId = pipelineId,
+                event = event?.name
+            )
+        )
+    }
+
+    override fun deletePipelineCallBack(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        callbackName: String
+    ): Result<Boolean> {
+        projectPipelineCallBackService.deletePipelineCallBack(
+            userId = userId,
+            projectId = projectId,
+            pipelineId = pipelineId,
+            callbackName = callbackName
         )
         return Result(true)
     }

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -31,9 +31,11 @@ import com.github.dockerjava.api.DockerClient
 import com.github.dockerjava.api.async.ResultCallback
 import com.github.dockerjava.api.model.PullResponseItem
 import com.github.dockerjava.core.DefaultDockerClientConfig
-import com.github.dockerjava.core.DockerClientBuilder
+import com.github.dockerjava.core.DockerClientImpl
 import com.github.dockerjava.okhttp.OkDockerHttpClient
 import com.github.dockerjava.transport.DockerHttpClient
+import com.tencent.devops.common.api.constant.BK_PULLING_IMAGE
+import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.dockerhost.config.DockerHostConfig
 import com.tencent.devops.dockerhost.dispatch.DockerHostBuildResourceApi
 import org.slf4j.LoggerFactory
@@ -65,15 +67,9 @@ abstract class Handler<T : HandlerContext> constructor(
         .readTimeout(300000)
         .build()
 
-    val httpDockerCli: DockerClient = DockerClientBuilder
-        .getInstance(config)
-        .withDockerHttpClient(httpClient)
-        .build()
+    val httpDockerCli: DockerClient = DockerClientImpl.getInstance(config, httpClient)
 
-    val httpLongDockerCli: DockerClient = DockerClientBuilder
-        .getInstance(config)
-        .withDockerHttpClient(longHttpClient)
-        .build()
+    val httpLongDockerCli: DockerClient = DockerClientImpl.getInstance(config, longHttpClient)
 
     abstract fun handlerRequest(handlerContext: T)
 
@@ -133,7 +129,10 @@ abstract class Handler<T : HandlerContext> constructor(
                     dockerHostBuildApi.postLog(
                         buildId = buildId,
                         red = false,
-                        message = "正在拉取镜像,第${lays}层，进度：$currentProgress%",
+                        message = I18nUtil.getCodeLanMessage(
+                            messageCode = BK_PULLING_IMAGE,
+                            params = arrayOf("$lays", "$currentProgress")
+                        ),
                         tag = startTaskId,
                         jobId = containerHashId
                     )

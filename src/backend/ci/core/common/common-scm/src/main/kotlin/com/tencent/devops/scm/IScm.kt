@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,12 +27,19 @@
 
 package com.tencent.devops.scm
 
+import com.tencent.devops.common.api.pojo.CommitCheckApproval
+import com.tencent.devops.scm.code.git.api.GitHook
 import com.tencent.devops.scm.pojo.GitCommit
+import com.tencent.devops.scm.pojo.GitCommitReviewInfo
 import com.tencent.devops.scm.pojo.GitDiff
 import com.tencent.devops.scm.pojo.GitMrChangeInfo
 import com.tencent.devops.scm.pojo.GitMrInfo
 import com.tencent.devops.scm.pojo.GitMrReviewInfo
+import com.tencent.devops.scm.pojo.GitProjectInfo
+import com.tencent.devops.scm.pojo.GitTagInfo
+import com.tencent.devops.scm.pojo.LoginSession
 import com.tencent.devops.scm.pojo.RevisionInfo
+import com.tencent.devops.scm.pojo.TapdWorkItem
 
 @Suppress("ALL")
 interface IScm {
@@ -56,6 +63,10 @@ interface IScm {
 
     fun addWebHook(hookUrl: String)
 
+    fun getWebHooks(): List<GitHook> = emptyList()
+
+    fun updateWebHook(hookId: Long, hookUrl: String) = Unit
+
     fun createBranch(branch: String, ref: String) {}
     fun deleteBranch(branch: String) {}
 
@@ -65,7 +76,9 @@ interface IScm {
         targetUrl: String,
         context: String,
         description: String,
-        block: Boolean
+        block: Boolean,
+        targetBranch: List<String>?,
+        approvals: List<CommitCheckApproval>? = null
     )
 
     fun addMRComment(mrId: Long, comment: String)
@@ -83,4 +96,14 @@ interface IScm {
     fun getMrReviewInfo(mrId: Long): GitMrReviewInfo? = null
 
     fun getMrCommitList(mrId: Long, page: Int, size: Int) = emptyList<GitCommit>()
+
+    fun getProjectInfo(projectName: String): GitProjectInfo? = null
+
+    fun getCommitReviewInfo(crId: Long): GitCommitReviewInfo? = null
+
+    fun getLoginSession(): LoginSession? = null
+
+    fun getTag(tagName: String): GitTagInfo? = null
+
+    fun getTapdWorkItems(refType: String, iid: Long): List<TapdWorkItem> = listOf()
 }

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,11 +27,17 @@
 
 package com.tencent.devops.process.api
 
+import com.tencent.bk.audit.annotations.AuditEntry
+import com.tencent.devops.common.api.context.ChannelContext
 import com.tencent.devops.common.api.exception.ParamBlankException
+import com.tencent.devops.common.api.pojo.Page
 import com.tencent.devops.common.api.pojo.Result
+import com.tencent.devops.common.auth.api.ActionId
+import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.process.api.user.UserPipelineInfoResource
 import com.tencent.devops.process.service.PipelineListFacadeService
+import com.tencent.devops.process.pojo.Permission
 import com.tencent.devops.process.pojo.Pipeline
 import com.tencent.devops.process.pojo.PipelineIdAndName
 import com.tencent.devops.process.pojo.PipelineDetailInfo
@@ -48,23 +54,102 @@ class UserPipelineInfoResourceImpl @Autowired constructor(
         return Result(result)
     }
 
+    override fun paginationGetIdAndName(
+        userId: String,
+        projectId: String,
+        channelCodes: String,
+        keyword: String?,
+        page: Int,
+        pageSize: Int
+    ): Result<Page<PipelineIdAndName>> {
+        checkParam(userId, projectId)
+        val result = pipelineListFacadeService.searchByProjectIdAndName(
+            projectId = projectId,
+            keyword = keyword,
+            page = page,
+            pageSize = pageSize,
+            channelCodes = channelCodes.split(",").map { ChannelCode.getChannel(it)!! }
+        )
+        return Result(result)
+    }
+
     override fun searchByName(
         userId: String,
         projectId: String,
-        pipelineName: String?
+        pipelineName: String?,
+        archiveFlag: Boolean?
     ): Result<List<PipelineIdAndName>> {
         checkParam(userId, projectId)
         val pipelineInfos = pipelineListFacadeService.searchIdAndName(
             projectId = projectId,
             pipelineName = pipelineName,
             page = null,
-            pageSize = null
+            pageSize = null,
+            archiveFlag = archiveFlag
         )
         return Result(pipelineInfos)
     }
 
-    override fun getPipelineInfo(userId: String, projectId: String, pipelineId: String): Result<PipelineDetailInfo?> {
-        return Result(pipelineListFacadeService.getPipelineDetail(userId, projectId, pipelineId))
+    override fun searchByPipelineName(
+        userId: String,
+        projectId: String,
+        pipelineId: String
+    ): Result<PipelineIdAndName?> {
+        checkParam(userId, projectId)
+        return Result(
+            pipelineListFacadeService.searchByPipeline(projectId, pipelineId)
+        )
+    }
+
+    @AuditEntry(actionId = ActionId.PIPELINE_VIEW)
+    override fun getPipelineInfo(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        archiveFlag: Boolean?
+    ): Result<PipelineDetailInfo?> {
+        return Result(
+            pipelineListFacadeService.getPipelineDetail(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                archiveFlag = archiveFlag
+            )
+        )
+    }
+
+    override fun listPipelineIdAndName(
+        userId: String,
+        projectId: String,
+        permission: Permission,
+        excludePipelineId: String?,
+        page: Int?,
+        pageSize: Int?,
+        channelCode: ChannelCode?,
+        pipelineName: String?,
+        selectedPipelineId: String?
+    ): Result<Page<PipelineIdAndName>> {
+        checkParam(userId, projectId)
+        val result = ChannelContext.withChannel(channelCode?.name ?: ChannelContext.getChannel()) {
+            pipelineListFacadeService.listPipelineIdAndName(
+                userId = userId,
+                projectId = projectId,
+                permission = permission,
+                excludePipelineId = excludePipelineId,
+                page = page,
+                pageSize = pageSize,
+                pipelineName = pipelineName,
+                selectedPipelineId = selectedPipelineId
+            )
+        }
+        return Result(
+            data = Page(
+                page = page ?: 0,
+                pageSize = pageSize ?: -1,
+                count = result.count,
+                records = result.records
+            )
+        )
     }
 
     fun checkParam(userId: String, projectId: String) {

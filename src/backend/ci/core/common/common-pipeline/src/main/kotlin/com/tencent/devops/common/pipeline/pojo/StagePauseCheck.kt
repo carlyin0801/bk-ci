@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,35 +27,41 @@
 
 package com.tencent.devops.common.pipeline.pojo
 
-import com.tencent.devops.common.api.util.EnvUtils
 import com.tencent.devops.common.api.util.UUIDUtil
 import com.tencent.devops.common.api.util.timestampmilli
+import com.tencent.devops.common.pipeline.EnvReplacementParser
+import com.tencent.devops.common.pipeline.dialect.IPipelineDialect
 import com.tencent.devops.common.pipeline.enums.BuildStatus
 import com.tencent.devops.common.pipeline.enums.ManualReviewAction
 import com.tencent.devops.common.pipeline.option.StageControlOption
 import com.tencent.devops.common.pipeline.pojo.element.atom.ManualReviewParam
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import io.swagger.v3.oas.annotations.media.Schema
 import java.time.LocalDateTime
 
-@ApiModel("stage准入/准出配置模型")
+@Schema(title = "stage准入准出配置模型")
 data class StagePauseCheck(
-    @ApiModelProperty("是否人工触发", required = false)
+    @get:Schema(title = "是否人工触发", required = false)
     var manualTrigger: Boolean? = false,
-    @ApiModelProperty("状态", required = false)
+    @get:Schema(title = "状态", required = false)
     var status: String? = null,
-    @ApiModelProperty("审核说明", required = false)
+    @get:Schema(title = "审核说明", required = false)
     var reviewDesc: String? = null,
-    @ApiModelProperty("审核流配置", required = false)
+    @get:Schema(title = "审核流配置", required = false)
     var reviewGroups: MutableList<StageReviewGroup>? = null, // 审核流配置
-    @ApiModelProperty("审核变量", required = false)
+    @get:Schema(title = "审核变量", required = false)
     var reviewParams: List<ManualReviewParam>? = null, // 审核变量
-    @ApiModelProperty("等待审核的超时时间，默认24小时兜底", required = false)
+    @get:Schema(title = "等待审核的超时时间，默认24小时兜底", required = false)
     var timeout: Int? = 24, // 等待审核的超时时间，默认24小时兜底
-    @ApiModelProperty("质量红线规则ID集合", required = false)
+    @get:Schema(title = "质量红线规则ID集合", required = false)
     var ruleIds: List<String>? = null, // 质量红线规则ID集合
-    @ApiModelProperty("记录本次构建质量红线规则的检查次数", required = false)
-    var checkTimes: Int? = null // 记录本次构建质量红线规则的检查次数
+    @get:Schema(title = "记录本次构建质量红线规则的检查次数", required = false)
+    var checkTimes: Int? = null, // 记录本次构建质量红线规则的检查次数
+    @get:Schema(title = "是否以markdown格式发送审核说明", required = false)
+    var markdownContent: Boolean? = false, // 是否以markdown格式发送审核说明
+    @get:Schema(title = "发送的通知类型", required = false)
+    var notifyType: MutableList<String>? = mutableListOf("RTX"), // 通知类型[企业微信群消息]
+    @get:Schema(title = "企业微信群id", required = false)
+    var notifyGroup: MutableList<String>? = null
 ) {
 
     /**
@@ -91,7 +97,7 @@ data class StagePauseCheck(
         groupId: String? = null,
         params: List<ManualReviewParam>? = null,
         suggest: String? = null
-    ): Boolean {
+    ): StageReviewGroup? {
         val group = getReviewGroupById(groupId)
         if (group != null && group.status == null) {
             group.status = action.name
@@ -105,9 +111,9 @@ data class StagePauseCheck(
             } else if (action == ManualReviewAction.ABORT) {
                 status = BuildStatus.REVIEW_ABORT.name
             }
-            return true
+            return group
         }
-        return false
+        return null
     }
 
     /**
@@ -175,16 +181,46 @@ data class StagePauseCheck(
     /**
      *  进入审核流程前完成所有审核人变量替换
      */
-    fun parseReviewVariables(variables: Map<String, String>) {
+    fun parseReviewVariables(variables: Map<String, String>, dialect: IPipelineDialect) {
+        val contextPair = EnvReplacementParser.getCustomExecutionContextByMap(variables)
         reviewGroups?.forEach { group ->
-            if (group.status == null) {
+            if (group.status != null) return@forEach
+            if (group.reviewers.isNotEmpty()) {
                 val reviewers = group.reviewers.joinToString(",")
-                val realReviewers = EnvUtils.parseEnv(reviewers, variables)
-                    .split(",").toList()
-                group.reviewers = realReviewers
+                val realReviewers = EnvReplacementParser.parse(
+                    value = reviewers,
+                    contextMap = variables,
+                    onlyExpression = dialect.supportUseExpression(),
+                    contextPair = contextPair
+                )
+                // 变量替换后可能引入换行/空格（如「\nuser」），会破坏企微 markdown 渲染，需清洗
+                group.reviewers = splitAndSanitizeIds(realReviewers)
+            }
+            if (group.groups.isNotEmpty()) {
+                val groups = group.groups.joinToString(",")
+                val realGroups = EnvReplacementParser.parse(
+                    value = groups,
+                    contextMap = variables,
+                    onlyExpression = dialect.supportUseExpression(),
+                    contextPair = contextPair
+                )
+                group.groups = splitAndSanitizeIds(realGroups)
             }
         }
-        reviewDesc = EnvUtils.parseEnv(reviewDesc, variables)
+        reviewDesc = EnvReplacementParser.parse(
+            value = reviewDesc,
+            contextMap = variables,
+            onlyExpression = dialect.supportUseExpression(),
+            contextPair = contextPair
+        )
+        notifyGroup = notifyGroup?.map {
+            EnvReplacementParser.parse(
+                value = it,
+                contextMap = variables,
+                onlyExpression = dialect.supportUseExpression(),
+                contextPair = contextPair
+            ).trim()
+        }?.filter { it.isNotEmpty() }?.toMutableList()
         reviewParams?.forEach { it.parseValueWithType(variables) }
     }
 
@@ -203,6 +239,20 @@ data class StagePauseCheck(
     }
 
     companion object {
+        /**
+         * 将逗号分隔的用户/角色 ID 列表做 trim，并过滤空串。
+         * 避免变量替换或粘贴引入的 \n/\r/空格进入审核通知正文，导致企微 markdown 整段降级为纯文本。
+         */
+        fun splitAndSanitizeIds(raw: String): List<String> {
+            return raw.split(",")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+        }
+
+        fun sanitizeIds(ids: Collection<String>): List<String> {
+            return ids.map { it.trim() }.filter { it.isNotEmpty() }
+        }
+
         fun convertControlOption(stageControlOption: StageControlOption): StagePauseCheck {
             return StagePauseCheck(
                 manualTrigger = stageControlOption.manualTrigger,

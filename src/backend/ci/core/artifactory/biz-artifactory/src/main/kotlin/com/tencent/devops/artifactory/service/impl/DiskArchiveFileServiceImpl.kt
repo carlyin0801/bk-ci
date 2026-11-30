@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,6 +27,8 @@
 
 package com.tencent.devops.artifactory.service.impl
 
+import com.tencent.devops.artifactory.constant.BK_CI_ATOM_DIR
+import com.tencent.devops.artifactory.constant.REPO_NAME_PLUGIN
 import com.tencent.devops.artifactory.pojo.Count
 import com.tencent.devops.artifactory.pojo.FileChecksums
 import com.tencent.devops.artifactory.pojo.FileDetail
@@ -38,8 +40,10 @@ import com.tencent.devops.artifactory.pojo.enums.FileChannelTypeEnum
 import com.tencent.devops.artifactory.pojo.enums.FileTypeEnum
 import com.tencent.devops.artifactory.util.DefaultPathUtils
 import com.tencent.devops.common.api.constant.CommonMessageCode
+import com.tencent.devops.common.api.constant.KEY_SHA_CONTENT
 import com.tencent.devops.common.api.exception.ErrorCodeException
 import com.tencent.devops.common.api.pojo.Page
+import com.tencent.devops.common.api.util.FileUtil
 import com.tencent.devops.common.api.util.PageUtil
 import com.tencent.devops.common.api.util.ShaUtils
 import com.tencent.devops.common.api.util.UUIDUtil
@@ -49,6 +53,16 @@ import com.tencent.devops.common.archive.FileDigestUtils
 import com.tencent.devops.common.archive.util.MimeUtil
 import com.tencent.devops.common.auth.api.AuthPermission
 import com.tencent.devops.common.auth.api.AuthResourceType
+import com.tencent.devops.common.service.utils.HomeHostUtil
+import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.time.LocalDateTime
+import jakarta.servlet.http.HttpServletResponse
+import jakarta.ws.rs.NotFoundException
 import org.jooq.impl.DSL
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -59,15 +73,6 @@ import org.springframework.util.FileCopyUtils
 import org.springframework.util.FileSystemUtils
 import org.springframework.web.context.request.RequestContextHolder
 import org.springframework.web.context.request.ServletRequestAttributes
-import java.io.File
-import java.io.FileInputStream
-import java.io.InputStream
-import java.io.OutputStream
-import java.net.URLDecoder
-import java.net.URLEncoder
-import java.time.LocalDateTime
-import javax.servlet.http.HttpServletResponse
-import javax.ws.rs.NotFoundException
 
 @Service
 @Suppress("UNUSED", "TooManyFunctions", "UnusedPrivateMember", "NestedBlockDepth", "MagicNumber")
@@ -89,7 +94,7 @@ class DiskArchiveFileServiceImpl : ArchiveFileServiceImpl() {
                 size = 0,
                 createdTime = 0,
                 modifiedTime = 0,
-                checksums = FileChecksums(sha256 = "", sha1 = "", md5 = ""),
+                checksums = FileChecksums(sha256 = "", sha1 = "", md5 = "", crc64ecma = ""),
                 meta = emptyMap()
             )
         } else {
@@ -107,7 +112,8 @@ class DiskArchiveFileServiceImpl : ArchiveFileServiceImpl() {
                 checksums = FileChecksums(
                     sha256 = FileDigestUtils.fileSha256(inputFiles) ?: "",
                     sha1 = FileDigestUtils.fileSha1(inputFiles) ?: "",
-                    md5 = FileDigestUtils.fileMD5(inputFiles) ?: ""
+                    md5 = FileDigestUtils.fileMD5(inputFiles) ?: "",
+                    crc64ecma = ""
                 ),
                 meta = fileDao.getFileMeta(dslContext, infoRecord.id)
             )
@@ -200,15 +206,13 @@ class DiskArchiveFileServiceImpl : ArchiveFileServiceImpl() {
 
     override fun downloadFile(userId: String, filePath: String, outputStream: OutputStream) {
         logger.info("downloadFile, filePath: $filePath")
-        if (filePath.contains("..")) {
-            throw ErrorCodeException(errorCode = CommonMessageCode.PARAMETER_IS_INVALID, params = arrayOf("filePath"))
-        }
         val inputStream = getInputStreamByFilePath(filePath)
         FileCopyUtils.copy(inputStream, outputStream)
     }
 
     private fun getInputStreamByFilePath(filePath: String): InputStream {
-        val file = File("${getBasePath()}$fileSeparator${URLDecoder.decode(filePath, "UTF-8")}")
+        // filePath 来自客户端，先解码再 canonical 前缀校验，禁止读出 archive 根目录
+        val file = FileUtil.resolveSafeDecodedChildFile(getBasePath(), filePath)
         return FileInputStream(file)
     }
 
@@ -273,44 +277,49 @@ class DiskArchiveFileServiceImpl : ArchiveFileServiceImpl() {
             destPathBuilder.append(projectId).append(fileSeparator)
         }
 
-        if (FileTypeEnum.BK_CUSTOM == fileType) {
+        // customFilePath 由客户端指定，禁止再用 contains("..") 黑名单（可被 URL 编码绕过）。
+        // 先圈定 fileType/projectId（及 pipeline/build）作为根，再 canonical 校验落点仍在根下。
+        val scopedBase = File(destPathBuilder.toString())
+        val destPath = if (FileTypeEnum.BK_CUSTOM == fileType) {
             if (customFilePath == null) {
                 throw ErrorCodeException(
                     errorCode = CommonMessageCode.PARAMETER_IS_NULL,
                     params = arrayOf("customFilePath")
                 )
             }
-            if (customFilePath.contains("..")) {
-                throw ErrorCodeException(
-                    errorCode = CommonMessageCode.PARAMETER_IS_INVALID,
-                    params = arrayOf("customFilePath")
-                )
-            }
-            destPathBuilder.append(customFilePath.removePrefix(fileSeparator)) // 自定义方式归档文件
+            FileUtil.resolveSafeDecodedChildFile(scopedBase, customFilePath.removePrefix(fileSeparator)).path
         } else {
-            destPathBuilder.append(pipelineId).append(fileSeparator).append(buildId)
-            if (!customFilePath.isNullOrBlank()) {
-                destPathBuilder.append(fileSeparator).append(customFilePath.removePrefix(fileSeparator))
+            // 先锁定 pipelineId/buildId 目录，再解析 customFilePath。
+            // 不能把三段拼成一次相对路径：foo/bar/../.. 会逃到同项目其它流水线。
+            val pipelineBase = FileUtil.resolveSafeChildFile(
+                scopedBase,
+                "${pipelineId ?: "null"}$fileSeparator${buildId ?: "null"}"
+            )
+            if (customFilePath.isNullOrBlank()) {
+                pipelineBase.path
+            } else {
+                FileUtil.resolveSafeDecodedChildFile(
+                    pipelineBase,
+                    customFilePath.removePrefix(fileSeparator)
+                ).path
             }
         }
-        val destPath = destPathBuilder.toString()
         logger.info("[$buildId]|archiveFile destPath=$destPath")
         return destPath
     }
 
     override fun downloadFile(userId: String, filePath: String, response: HttpServletResponse, logo: Boolean?) {
         logger.info("downloadFile, filePath: $filePath")
-        if (filePath.contains("..")) {
-            throw ErrorCodeException(errorCode = CommonMessageCode.PARAMETER_IS_INVALID, params = arrayOf(filePath))
-        }
-        val file = File("${getBasePath()}$fileSeparator${URLDecoder.decode(filePath, "UTF-8")}")
+        // 与 getFileContent 相同：解码后再做根目录前缀校验，防止本地任意文件读取
+        val file = FileUtil.resolveSafeDecodedChildFile(getBasePath(), filePath)
         response.contentType = MimeUtil.mediaType(filePath)
         FileCopyUtils.copy(FileInputStream(file), response.outputStream)
     }
 
     override fun downloadFileToLocal(userId: String, filePath: String, response: HttpServletResponse) {
         logger.info("downloadFileToLocal, filePath: $filePath")
-        val file = File("${getBasePath()}$fileSeparator${URLDecoder.decode(filePath, "UTF-8")}")
+        // 原先无任何路径校验，filePath 可直接拼到 archiveLocalBasePath 下读任意本地文件
+        val file = FileUtil.resolveSafeDecodedChildFile(getBasePath(), filePath)
         // 如果文件不存在，提示404
         if (!file.exists()) {
             logger.info("file($filePath) not found")
@@ -354,13 +363,20 @@ class DiskArchiveFileServiceImpl : ArchiveFileServiceImpl() {
         fileType: FileTypeEnum?,
         props: Map<String, String?>?,
         fileChannelType: FileChannelTypeEnum,
-        logo: Boolean?
+        staticFlag: Boolean?
     ): String {
         logger.info("uploadFile|filePath=$filePath|fileName=$fileName|props=$props")
         val uploadFileName = fileName ?: file.name
         val fileTypeStr = fileType?.fileType ?: "file"
+        val fileTypeName = file.name.substring(file.name.indexOf(".") + 1)
         val destPath = if (null == filePath) {
-            "${getBasePath()}$fileSeparator$fileTypeStr$fileSeparator$${DefaultPathUtils.randomFileName()}"
+            "${getBasePath()}$fileSeparator$${
+                DefaultPathUtils.getUploadPathByTime(
+                    filePath = filePath,
+                    fileType = fileType?.fileType,
+                    type = fileTypeName
+                )
+            }"
         } else {
             // #5176 修正未对上传类型来决定存放路径的问题，统一在此生成归档路径，而不是由外部指定会存在内部路径泄露风险
             if (fileType != null && !projectId.isNullOrBlank()) {
@@ -372,14 +388,15 @@ class DiskArchiveFileServiceImpl : ArchiveFileServiceImpl() {
                     buildId = props?.get("buildId")
                 )
             } else {
-                "${getBasePath()}$fileSeparator$filePath"
+                // fileType/projectId 缺失时仍不能把客户端 filePath 原样拼到本地根目录
+                FileUtil.resolveSafeDecodedChildFile(getBasePath(), filePath).path
             }
         }
         logger.info("uploadFile|$uploadFileName destPath is:$destPath")
         uploadFileToRepo(destPath, file)
         val shaContent = file.inputStream().use { ShaUtils.sha1InputStream(it) }
         var fileProps: Map<String, String?> = props ?: mapOf()
-        fileProps = fileProps.plus("shaContent" to shaContent)
+        fileProps = fileProps.plus(KEY_SHA_CONTENT to shaContent)
         val path = destPath.substring(getBasePath().length)
         val fileId = UUIDUtil.generate()
         dslContext.transaction { t ->
@@ -418,11 +435,12 @@ class DiskArchiveFileServiceImpl : ArchiveFileServiceImpl() {
             pipelineId = pipelineId,
             buildId = buildId
         )
-        return getFileDownloadUrls(userId, filePath, artifactoryType, fileChannelType, fullUrl = fullUrl)
+        return getFileDownloadUrls(userId, projectId, filePath, artifactoryType, fileChannelType, fullUrl = fullUrl)
     }
 
     override fun getFileDownloadUrls(
         userId: String,
+        projectId: String,
         filePath: String,
         artifactoryType: ArtifactoryType,
         fileChannelType: FileChannelTypeEnum,
@@ -602,8 +620,49 @@ class DiskArchiveFileServiceImpl : ArchiveFileServiceImpl() {
         return flag
     }
 
+    override fun generateFileDownloadUrl(
+        fileChannelType: FileChannelTypeEnum,
+        destPath: String,
+        fullUrl: Boolean
+    ): String {
+        val urlPrefix = StringBuilder()
+        when (fileChannelType) {
+            FileChannelTypeEnum.WEB_SHOW -> {
+                if (fullUrl) {
+                    urlPrefix.append(HomeHostUtil.getHost(commonConfig.devopsHostGateway!!))
+                }
+                urlPrefix.append("/ms/artifactory/api/user/artifactories/file/download")
+            }
+            FileChannelTypeEnum.WEB_DOWNLOAD -> {
+                if (fullUrl) {
+                    urlPrefix.append(HomeHostUtil.getHost(commonConfig.devopsHostGateway!!))
+                }
+                urlPrefix.append("/ms/artifactory/api/user/artifactories/file/download/local")
+            }
+            FileChannelTypeEnum.SERVICE -> {
+                if (fullUrl) {
+                    urlPrefix.append(HomeHostUtil.getHost(commonConfig.devopsApiGateway!!))
+                }
+                urlPrefix.append("/ms/artifactory/api/service/artifactories/file/download")
+            }
+            FileChannelTypeEnum.BUILD -> {
+                if (fullUrl) {
+                    urlPrefix.append(HomeHostUtil.getHost(commonConfig.devopsBuildGateway!!))
+                }
+                urlPrefix.append("/ms/artifactory/api/build/artifactories/file/download")
+            }
+        }
+        val filePath = URLEncoder.encode("/$destPath", "UTF-8")
+        return if (fileChannelType == FileChannelTypeEnum.WEB_SHOW) {
+            "$urlPrefix/${URLEncoder.encode(filePath, "UTF-8")}"
+        } else {
+            "$urlPrefix?filePath=$filePath"
+        }
+    }
+
     override fun deleteFile(userId: String, filePath: String) {
-        FileSystemUtils.deleteRecursively(File("$archiveLocalBasePath/$filePath"))
+        val file = FileUtil.resolveSafeDecodedChildFile(getBasePath(), filePath)
+        FileSystemUtils.deleteRecursively(file)
     }
 
     override fun listCustomFiles(
@@ -613,9 +672,51 @@ class DiskArchiveFileServiceImpl : ArchiveFileServiceImpl() {
         includeFolder: Boolean?,
         deep: Boolean?,
         page: Int?,
-        pageSize: Int?
+        pageSize: Int?,
+        modifiedTime: Boolean?
     ): Page<FileInfo> {
         TODO("Not yet implemented")
+    }
+
+    override fun copyFile(
+        userId: String,
+        srcProjectId: String,
+        srcArtifactoryType: ArtifactoryType,
+        srcFullPath: String,
+        dstProjectId: String,
+        dstArtifactoryType: ArtifactoryType,
+        dstFullPath: String
+    ) {
+        TODO("Not yet implemented")
+    }
+
+    override fun getFileContent(
+        projectId: String,
+        repoName: String,
+        filePath: String
+    ): String {
+        val bkRepoName = if (repoName == REPO_NAME_PLUGIN) BK_CI_ATOM_DIR else repoName
+        // 原逻辑先 contains("../") 再 URLDecoder.decode，%2e%2e%2f 可绕过黑名单后读任意本地文件。
+        // 必须先解码，再用 canonical path 确认仍位于 $archiveLocalBasePath/$bkRepoName 之下。
+        val file = FileUtil.resolveSafeDecodedChildFile("$archiveLocalBasePath/$bkRepoName", filePath)
+        return if (file.exists()) file.readText((Charsets.UTF_8)) else ""
+    }
+
+    override fun listFileNamesByPath(
+        projectId: String,
+        repoName: String,
+        filePath: String
+    ): List<String> {
+        val bkRepoName = if (repoName == REPO_NAME_PLUGIN) BK_CI_ATOM_DIR else repoName
+        // 与 getFileContent 相同：原先完全没有路径校验，解码后直接 File(...).listFiles()
+        val file = FileUtil.resolveSafeDecodedChildFile("$archiveLocalBasePath/$bkRepoName", filePath)
+        val fileNames = mutableListOf<String>()
+        file.listFiles()?.forEach { tmpFile ->
+            if (tmpFile.isFile) {
+                fileNames.add(tmpFile.name)
+            }
+        }
+        return fileNames
     }
 
     companion object {

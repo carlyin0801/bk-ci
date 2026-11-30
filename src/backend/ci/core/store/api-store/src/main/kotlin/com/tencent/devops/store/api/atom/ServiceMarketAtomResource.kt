@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,127 +27,194 @@
 
 package com.tencent.devops.store.api.atom
 
+import com.tencent.devops.common.api.annotation.BkInterfaceI18n
 import com.tencent.devops.common.api.auth.AUTH_HEADER_USER_ID
 import com.tencent.devops.common.api.pojo.Page
 import com.tencent.devops.common.api.pojo.Result
 import com.tencent.devops.common.pipeline.enums.ChannelCode
+import com.tencent.devops.common.web.annotation.BkField
+import com.tencent.devops.common.web.constant.BkStyleEnum
 import com.tencent.devops.store.pojo.atom.AtomPipeline
 import com.tencent.devops.store.pojo.atom.AtomPostReqItem
 import com.tencent.devops.store.pojo.atom.AtomPostResp
 import com.tencent.devops.store.pojo.atom.AtomVersion
+import com.tencent.devops.store.pojo.atom.ElementThirdPartySearchParam
+import com.tencent.devops.store.pojo.atom.GetAtomInputPropsRequest
 import com.tencent.devops.store.pojo.atom.GetRelyAtom
 import com.tencent.devops.store.pojo.atom.InstallAtomReq
+import com.tencent.devops.store.pojo.atom.MyAtomResp
 import com.tencent.devops.store.pojo.atom.enums.AtomStatusEnum
-import io.swagger.annotations.Api
-import io.swagger.annotations.ApiOperation
-import io.swagger.annotations.ApiParam
-import javax.ws.rs.Consumes
-import javax.ws.rs.GET
-import javax.ws.rs.HeaderParam
-import javax.ws.rs.POST
-import javax.ws.rs.PUT
-import javax.ws.rs.Path
-import javax.ws.rs.PathParam
-import javax.ws.rs.Produces
-import javax.ws.rs.QueryParam
-import javax.ws.rs.core.MediaType
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.tags.Tag
+import jakarta.ws.rs.Consumes
+import jakarta.ws.rs.GET
+import jakarta.ws.rs.HeaderParam
+import jakarta.ws.rs.POST
+import jakarta.ws.rs.PUT
+import jakarta.ws.rs.Path
+import jakarta.ws.rs.PathParam
+import jakarta.ws.rs.Produces
+import jakarta.ws.rs.QueryParam
+import jakarta.ws.rs.core.MediaType
 
-@Api(tags = ["SERVICE_MARKET_ATOM"], description = "插件市场-插件")
+@Tag(name = "SERVICE_MARKET_ATOM", description = "插件市场-插件")
 @Path("/service/market/atom/")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 interface ServiceMarketAtomResource {
 
-    @ApiOperation("设置插件构建结果状态")
+    @Operation(summary = "设置插件构建结果状态")
     @PUT
     @Path("/atomCodes/{atomCode}/versions/{version}")
     fun setAtomBuildStatusByAtomCode(
-        @ApiParam("插件代码", required = true)
+        @Parameter(description = "插件代码", required = true)
         @PathParam("atomCode")
         atomCode: String,
-        @ApiParam("版本号", required = true)
+        @Parameter(description = "版本号", required = true)
         @PathParam("version")
         version: String,
-        @ApiParam("用户Id", required = true)
+        @Parameter(description = "用户Id", required = true)
         @QueryParam("userId")
         userId: String,
-        @ApiParam("插件状态", required = true)
+        @Parameter(description = "插件状态", required = true)
         @QueryParam("atomStatus")
         atomStatus: AtomStatusEnum,
-        @ApiParam("状态描述", required = false)
+        @Parameter(description = "状态描述", required = false)
         @QueryParam("msg")
         msg: String?
     ): Result<Boolean>
 
-    @ApiOperation("获取所有流水线插件信息")
+    @Operation(summary = "获取所有流水线插件信息")
     @GET
     @Path("/project/{projectCode}/projectElement")
     fun getProjectElements(
-        @ApiParam("项目编码", required = true)
+        @Parameter(description = "项目编码", required = true)
         @PathParam("projectCode")
         projectCode: String
     ): Result<Map<String/* atomCode */, String/* cnName */>>
 
-    @ApiOperation("根据插件代码获取插件详细信息")
+    @Operation(summary = "获取所有默认插件和自定义插件信息")
+    @GET
+    @Path("/project/{projectCode}/projectElementInfo")
+    fun getProjectElementsInfo(
+        @Parameter(description = "项目编码", required = true)
+        @PathParam("projectCode")
+        projectCode: String
+    ): Result<Map<String/* atomCode */, String/* installType */>>
+
+    @Operation(summary = "根据插件代码获取插件详细信息")
     @GET
     @Path("/{atomCode}")
+    @BkInterfaceI18n(
+        keyPrefixNames = ["ATOM", "{data.atomCode}", "{data.version}", "releaseInfo"]
+    )
     fun getAtomByCode(
-        @ApiParam("插件代码", required = true)
+        @Parameter(description = "插件代码", required = true)
         @PathParam("atomCode")
         atomCode: String,
-        @ApiParam("用户名", required = true)
+        @Parameter(description = "用户名", required = true)
         @QueryParam("username")
         username: String
     ): Result<AtomVersion?>
 
-    @ApiOperation("根据插件代码获取使用的流水线详情")
+    @Operation(summary = "根据插件代码获取使用的流水线详情")
     @GET
     @Path("/{atomCode}/pipelines")
     fun getAtomPipelinesByCode(
-        @ApiParam("插件代码", required = true)
+        @Parameter(description = "插件代码", required = true)
         @PathParam("atomCode")
         atomCode: String,
-        @ApiParam("用户名", required = true)
+        @Parameter(description = "用户名", required = true)
         @QueryParam("username")
         username: String,
-        @ApiParam("第几页", required = false, defaultValue = "1")
+        @Parameter(description = "第几页", required = false, example = "1")
         @QueryParam("page")
         page: Int?,
-        @ApiParam("每页多少条", required = false, defaultValue = "20")
+        @Parameter(description = "每页多少条", required = false, example = "20")
         @QueryParam("pageSize")
         pageSize: Int?
     ): Result<Page<AtomPipeline>>
 
-    @ApiOperation("安装插件到项目")
+    @Operation(summary = "安装插件到项目")
     @POST
     @Path("/atom/install")
     fun installAtom(
-        @ApiParam("userId", required = true)
+        @Parameter(description = "userId", required = true)
         @HeaderParam(AUTH_HEADER_USER_ID)
         userId: String,
-        @ApiParam("渠道类型", required = false)
+        @Parameter(description = "渠道类型", required = false)
         @QueryParam("channelCode")
-        channelCode: ChannelCode? = ChannelCode.BS,
-        @ApiParam("安装插件到项目请求报文体", required = true)
+        channelCode: ChannelCode? = ChannelCode.getRequestChannelCode(),
+        @Parameter(description = "安装插件到项目请求报文体", required = true)
         installAtomReq: InstallAtomReq
     ): Result<Boolean>
 
-    @ApiOperation("获取带post属性的插件")
+    @Operation(summary = "查看插件的yml 2.0信息")
+    @GET
+    @Path("/atoms/{atomCode}/yml/2.0/detail")
+    fun getAtomYmlV2Info(
+        @Parameter(description = "atomCode", required = true)
+        @PathParam("atomCode")
+        atomCode: String,
+        @Parameter(description = "是否展示系统自带的yml信息", required = false)
+        @QueryParam("defaultShowFlag")
+        defaultShowFlag: Boolean?
+    ): Result<String?>
+
+    @Operation(summary = "获取带post属性的插件")
     @POST
     @Path("/project/{projectCode}/getPostAtoms")
     fun getPostAtoms(
-        @ApiParam("项目编码", required = true)
+        @Parameter(description = "项目编码", required = true)
         @PathParam("projectCode")
         projectCode: String,
-        @ApiParam("查询插件信息", required = true)
+        @Parameter(description = "查询插件信息", required = true)
         atomItems: Set<AtomPostReqItem>
     ): Result<AtomPostResp>
 
-    @ApiOperation("查看插件参数的依赖关系")
+    @Operation(summary = "查看插件参数的依赖关系")
     @POST
     @Path("/atoms/rely")
     fun getAtomRely(
-        @ApiParam("getRelyAtom", required = false)
+        @Parameter(description = "getRelyAtom", required = false)
         getRelyAtom: GetRelyAtom
+    ): Result<Map<String, Map<String, Any>>?>
+
+    @Operation(summary = "查看插件参数的依赖关系")
+    @POST
+    @Path("/atom/default_value")
+    fun getAtomsDefaultValue(
+        atom: ElementThirdPartySearchParam
+    ): Result<Map<String, Any>>
+
+    @Operation(summary = "根据用户获取插件工作台插件列表")
+    @GET
+    @Path("/desk/atom/list/")
+    @BkInterfaceI18n(
+        keyPrefixNames = ["ATOM", "{data.records[*].atomCode}", "{data.records[*].version}", "releaseInfo"]
+    )
+    fun listMyAtoms(
+        @Parameter(description = "userId", required = true)
+        @HeaderParam(AUTH_HEADER_USER_ID)
+        userId: String,
+        @Parameter(description = "插件名称", required = false)
+        @QueryParam("atomName")
+        atomName: String?,
+        @Parameter(description = "页码", required = true)
+        @QueryParam("page")
+        page: Int = 1,
+        @Parameter(description = "每页数量", required = true)
+        @QueryParam("pageSize")
+        @BkField(patternStyle = BkStyleEnum.PAGE_SIZE_STYLE, required = true)
+        pageSize: Int = 10
+    ): Result<MyAtomResp?>
+
+    @Operation(summary = "批量查看插件参数定义（task.json 的 input 部分）")
+    @POST
+    @Path("/atoms/input/props")
+    fun getAtomInputProps(
+        @Parameter(description = "getAtomInputPropsRequest", required = true)
+        getAtomInputPropsRequest: GetAtomInputPropsRequest
     ): Result<Map<String, Map<String, Any>>?>
 }

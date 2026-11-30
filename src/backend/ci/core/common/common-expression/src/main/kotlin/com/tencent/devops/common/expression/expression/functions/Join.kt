@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -34,8 +34,12 @@ import com.tencent.devops.common.expression.expression.sdk.IReadOnlyArray
 import com.tencent.devops.common.expression.expression.sdk.MemoryCounter
 import com.tencent.devops.common.expression.expression.sdk.ResultMemory
 
-@Suppress("NestedBlockDepth")
+@Suppress("NestedBlockDepth", "ReturnCount")
 class Join : Function() {
+    companion object {
+        const val name = "join"
+    }
+
     override fun createNode(): Function = Join()
 
     override val traceFullyRealized: Boolean
@@ -67,7 +71,7 @@ class Join : Function() {
                     }
                 }
 
-                (1 until collection.count).forEach { i ->
+                for (i in 1 until collection.count()) {
                     // Append the separator
                     memory.add(separator)
                     result.append(separator)
@@ -91,5 +95,14 @@ class Join : Function() {
         else {
             return Pair(null, "")
         }
+    }
+
+    override fun subNameValueEvaluateCore(context: EvaluationContext): Pair<Any?, Boolean> {
+        val left = parameters[0].subNameValueEvaluate(context).parseSubNameValueEvaluateResult()
+        if (parameters.size == 1) {
+            return Pair("$name($left)", false)
+        }
+        val right = parameters[1].subNameValueEvaluate(context).parseSubNameValueEvaluateResult()
+        return Pair("$name($left, $right)", false)
     }
 }

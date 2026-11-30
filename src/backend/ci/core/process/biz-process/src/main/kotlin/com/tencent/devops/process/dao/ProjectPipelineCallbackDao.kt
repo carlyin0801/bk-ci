@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -48,7 +48,9 @@ class ProjectPipelineCallbackDao {
         userId: String,
         callbackUrl: String,
         secretToken: String?,
-        id: Long? = null
+        id: Long? = null,
+        secretParam: String?,
+        aesKeySha: String
     ) {
         with(TProjectPipelineCallback.T_PROJECT_PIPELINE_CALLBACK) {
             val now = LocalDateTime.now()
@@ -62,7 +64,9 @@ class ProjectPipelineCallbackDao {
                 UPDATOR,
                 CALLBACK_URL,
                 SECRET_TOKEN,
-                ID
+                ID,
+                SECRET_PARAM,
+                AES_KEY_SHA
             ).values(
                 projectId,
                 events,
@@ -72,12 +76,17 @@ class ProjectPipelineCallbackDao {
                 userId,
                 callbackUrl,
                 secretToken,
-                id
+                id,
+                secretParam,
+                aesKeySha
             ).onDuplicateKeyUpdate()
                 .set(UPDATED_TIME, now)
                 .set(UPDATOR, userId)
                 .set(CALLBACK_URL, callbackUrl)
-                .set(SECRET_TOKEN, secretToken).execute()
+                .set(SECRET_TOKEN, secretToken)
+                .set(SECRET_PARAM, secretParam)
+                .set(AES_KEY_SHA, aesKeySha)
+                .execute()
         }
     }
 
@@ -151,6 +160,99 @@ class ProjectPipelineCallbackDao {
     ) {
         with(TProjectPipelineCallback.T_PROJECT_PIPELINE_CALLBACK) {
             dslContext.deleteFrom(this).where(PROJECT_ID.eq(projectId)).execute()
+        }
+    }
+
+    fun disable(
+        dslContext: DSLContext,
+        projectId: String,
+        id: Long
+    ) {
+        val now = LocalDateTime.now()
+        with(TProjectPipelineCallback.T_PROJECT_PIPELINE_CALLBACK) {
+            dslContext.update(this)
+                .set(ENABLE, false)
+                .set(UPDATED_TIME, now)
+                .where(ID.eq(id).and(PROJECT_ID.eq(projectId)))
+                .execute()
+        }
+    }
+
+    fun enable(
+        dslContext: DSLContext,
+        projectId: String,
+        id: Long
+    ) {
+        val now = LocalDateTime.now()
+        with(TProjectPipelineCallback.T_PROJECT_PIPELINE_CALLBACK) {
+            dslContext.update(this)
+                .set(ENABLE, true)
+                .set(UPDATED_TIME, now)
+                .setNull(FAILURE_TIME)
+                .where(ID.eq(id).and(PROJECT_ID.eq(projectId)))
+                .execute()
+        }
+    }
+
+    fun getDisableCallbackList(
+        dslContext: DSLContext,
+        projectId: String?,
+        url: String?,
+        offset: Int,
+        limit: Int
+    ): Result<TProjectPipelineCallbackRecord> {
+        return with(TProjectPipelineCallback.T_PROJECT_PIPELINE_CALLBACK) {
+            val conditions = mutableListOf(
+                ENABLE.eq(false)
+            )
+            if (!projectId.isNullOrEmpty()) {
+                conditions.add(PROJECT_ID.eq(projectId))
+            }
+            if (!url.isNullOrEmpty()) {
+                conditions.add(CALLBACK_URL.eq(url))
+            }
+            dslContext.selectFrom(this)
+                .where(conditions)
+                .limit(offset, limit)
+                .fetch()
+        }
+    }
+
+    fun enableByIds(
+        dslContext: DSLContext,
+        projectId: String,
+        ids: List<Int>
+    ) {
+        with(TProjectPipelineCallback.T_PROJECT_PIPELINE_CALLBACK) {
+            val conditions = mutableListOf(
+                ENABLE.eq(false),
+                PROJECT_ID.eq(projectId),
+                ID.`in`(ids)
+            )
+            dslContext.update(this)
+                .set(ENABLE, true)
+                .where(conditions)
+                .execute()
+        }
+    }
+
+    fun updateFailureTime(
+        dslContext: DSLContext,
+        projectId: String,
+        id: Long,
+        failureTime: LocalDateTime?
+    ) {
+        with(TProjectPipelineCallback.T_PROJECT_PIPELINE_CALLBACK) {
+            dslContext.update(this).let {
+                if (failureTime == null) {
+                    it.setNull(FAILURE_TIME)
+                } else {
+                    it.set(FAILURE_TIME, failureTime)
+                }
+            }
+                .where(ID.eq(id))
+                .and(PROJECT_ID.eq(projectId))
+                .execute()
         }
     }
 }

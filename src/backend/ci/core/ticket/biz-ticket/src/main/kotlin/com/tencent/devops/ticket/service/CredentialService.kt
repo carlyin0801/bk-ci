@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -31,8 +31,10 @@ import com.tencent.devops.common.api.model.SQLPage
 import com.tencent.devops.common.auth.api.AuthPermission
 import com.tencent.devops.common.auth.api.pojo.BkAuthGroup
 import com.tencent.devops.ticket.pojo.Credential
+import com.tencent.devops.ticket.pojo.CredentialBasicInfo
 import com.tencent.devops.ticket.pojo.CredentialCreate
 import com.tencent.devops.ticket.pojo.CredentialInfo
+import com.tencent.devops.ticket.pojo.CredentialItemVo
 import com.tencent.devops.ticket.pojo.CredentialSettingUpdate
 import com.tencent.devops.ticket.pojo.CredentialUpdate
 import com.tencent.devops.ticket.pojo.CredentialWithPermission
@@ -86,7 +88,8 @@ interface CredentialService {
         buildId: String,
         credentialId: String,
         publicKey: String,
-        taskId: String? = null
+        taskId: String? = null,
+        padding: Boolean
     ): CredentialInfo?
 
     fun buildGetAcrossProject(
@@ -94,16 +97,29 @@ interface CredentialService {
         targetProjectId: String,
         buildId: String,
         credentialId: String,
-        publicKey: String
+        publicKey: String,
+        padding: Boolean
     ): CredentialInfo?
 
     fun buildGetDetail(projectId: String, buildId: String, taskId: String?, credentialId: String): Map<String, String>
 
-    fun serviceGet(projectId: String, credentialId: String, publicKey: String): CredentialInfo?
+    fun serviceGet(
+        projectId: String,
+        credentialId: String,
+        publicKey: String,
+        padding: Boolean
+    ): CredentialInfo?
 
-    fun serviceGetAcrossProject(targetProjectId: String, credentialId: String, publicKey: String): CredentialInfo?
+    fun serviceGetAcrossProject(
+        targetProjectId: String,
+        credentialId: String,
+        publicKey: String,
+        padding: Boolean
+    ): CredentialInfo?
 
     fun serviceGet(projectId: String, credentialId: String): Credential
+
+    fun serviceGetBasicInfo(projectId: String, credentialId: String): CredentialBasicInfo
 
     /**
      * 修改凭证的服务接口
@@ -113,4 +129,11 @@ interface CredentialService {
     fun getCredentialByIds(projectId: String?, credentialIds: Set<String>): List<Credential>?
 
     fun searchByCredentialId(projectId: String, offset: Int, limit: Int, credentialId: String): SQLPage<Credential>
+
+    fun getCredentialItem(
+        projectId: String,
+        credentialId: String,
+        publicKey: String,
+        padding: Boolean
+    ): CredentialItemVo?
 }

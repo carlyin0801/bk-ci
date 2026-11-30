@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -31,6 +31,7 @@ const val GIT_COMMIT_CHECK_STATE_PENDING = "pending"
 const val GIT_COMMIT_CHECK_STATE_SUCCESS = "success"
 const val GIT_COMMIT_CHECK_STATE_ERROR = "error"
 const val GIT_COMMIT_CHECK_STATE_FAILURE = "failure"
+const val GIT_COMMIT_CHECK_STATE_NEED_APPROVE = "need_approve"
 
 const val GITHUB_CHECK_RUNS_STATUS_QUEUED = "queued" // default
 const val GITHUB_CHECK_RUNS_STATUS_IN_PROGRESS = "in_progress"

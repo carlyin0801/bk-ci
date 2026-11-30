@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,23 +27,30 @@
 
 package com.tencent.devops.environment.pojo
 
+import com.tencent.devops.common.api.pojo.OS
+import com.tencent.devops.environment.pojo.enums.EnvNodeType
 import com.tencent.devops.environment.pojo.enums.EnvType
 import com.tencent.devops.environment.pojo.enums.NodeSource
-import io.swagger.annotations.ApiModel
-import io.swagger.annotations.ApiModelProperty
+import io.swagger.v3.oas.annotations.media.Schema
 
-@ApiModel("环境信息")
+@Schema(title = "环境信息")
 data class EnvCreateInfo(
-    @ApiModelProperty("环境名称", required = true)
+    @get:Schema(title = "环境名称", required = true)
     val name: String,
-    @ApiModelProperty("环境描述", required = true)
+    @get:Schema(title = "环境描述", required = true)
     val desc: String,
-    @ApiModelProperty("环境类型（开发环境{DEV}|测试环境{TEST}|构建环境{BUILD}）", required = true)
+    @get:Schema(title = "环境类型（开发环境{DEV}|测试环境{TEST}|构建环境{BUILD}|创作流环境{CREATE}）", required = true)
     val envType: EnvType,
-    @ApiModelProperty("环境变量", required = false)
+    @get:Schema(title = "环境节点类型（节点环境{NODE}|标签环境{TAG}）", required = false)
+    val envNodeType: EnvNodeType = EnvNodeType.NODE,
+    @get:Schema(title = "环境变量", required = false)
     val envVars: List<EnvVar>?,
-    @ApiModelProperty("节点来源（已有节点{EXISTING}|快速生成{CREATE}）", required = true)
+    @get:Schema(title = "节点来源（已有节点{EXISTING}|快速生成{CREATE}）", required = false)
     val source: NodeSource,
-    @ApiModelProperty("节点 HashId 列表", required = false)
-    val nodeHashIds: List<String>?
+    @get:Schema(title = "节点 HashId 列表", required = false)
+    val nodeHashIds: List<String>?,
+    @get:Schema(title = "节点标签列表", required = false)
+    val nodeTags: List<NodeTagAddOrDeleteTagItem>?,
+    @get:Schema(title = "环境系统，创作流环境必填", required = false)
+    val os: OS?
 )

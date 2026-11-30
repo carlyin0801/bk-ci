@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -39,6 +39,19 @@ interface QualityPermissionService {
         message: String
     )
 
+    fun validateGroupPermission(
+        userId: String,
+        projectId: String,
+        authPermission: AuthPermission
+    ): Boolean
+
+    fun validateGroupPermission(
+        userId: String,
+        projectId: String,
+        authPermission: AuthPermission,
+        message: String
+    )
+
     fun createGroupResource(userId: String, projectId: String, groupId: Long, groupName: String)
 
     fun modifyGroupResource(projectId: String, groupId: Long, groupName: String)
@@ -51,6 +64,12 @@ interface QualityPermissionService {
         authPermissions: Set<AuthPermission>
     ): Map<AuthPermission, List<Long>>
 
+    fun filterListPermissionGroups(
+        userId: String,
+        projectId: String,
+        allGroupIds: List<Long>
+    ): List<Long>
+
     fun validateRulePermission(userId: String, projectId: String, authPermission: AuthPermission): Boolean
 
     fun validateRulePermission(userId: String, projectId: String, authPermission: AuthPermission, message: String)
@@ -59,6 +78,17 @@ interface QualityPermissionService {
         userId: String,
         projectId: String,
         ruleId: Long,
+        authPermission: AuthPermission,
+        message: String
+    )
+
+    /**
+     * 校验用户在项目中对质量红线规则的操作权限。
+     * 供指标编辑、删除复用，不绑定某条规则实例。
+     */
+    fun validateProjectRuleOperatePermission(
+        userId: String,
+        projectId: String,
         authPermission: AuthPermission,
         message: String
     )
@@ -74,4 +104,10 @@ interface QualityPermissionService {
         projectId: String,
         bkAuthPermissionSet: Set<AuthPermission>
     ): Map<AuthPermission, List<Long>>
+
+    fun filterListPermissionRules(
+        userId: String,
+        projectId: String,
+        allRulesIds: List<Long>
+    ): List<Long>
 }

@@ -1,5 +1,6 @@
+import store from '@/store'
+import { showLoginPopup } from '@/utils/util'
 import eventBus from './eventBus'
-
 interface UrlParam {
     url: string
     refresh: boolean
@@ -16,6 +17,12 @@ function iframeUtil (router: any) {
     }
 
     function onMessage (e) {
+        if (![
+            location.origin
+        ].includes(e.origin)) {
+            console.warn(`Untrusted origin: ${e.origin}`)
+            return
+        }
         parseMessage(e.data)
     }
 
@@ -25,9 +32,29 @@ function iframeUtil (router: any) {
             params
         }, '*')
     }
+    utilMap.updateTabTitle = function (title: string): void {
+        const { platformInfo } = (store.state as any).platFormConfig
+        if (title) {
+            document.title = title
+        } else if (!title && platformInfo) {
+            const currentPage = window.currentPage
+            const platformName = platformInfo.i18n.name || platformInfo.name
+            const brandName = platformInfo.i18n.brandName || platformInfo.brandName
+            let platformTitle = `${platformName} | ${brandName}`
+            if (currentPage) {
+                platformTitle = `${currentPage.name} | ${platformTitle}`
+            }
+            document.title = platformTitle
+        }
+    }
 
     utilMap.syncUrl = function ({ url, refresh = false }: UrlParam): void {
-        const pathname = `${location.pathname.replace(/^\/(\w+)\/(\w+)\/(\S+)$/, '/$1/$2')}${url}`
+        const prefix = window.PUBLIC_URL_PREFIX || ''
+        const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        // 归一到 /{prefix?}/{console}/{service}，再拼接子应用 fullPath。
+        // 旧正则要求至少 4 段路径，/console/platform/convention 这种 3 段无法剥离，
+        // 会拼出 /console/platform/convention/convention。
+        const pathname = `${location.pathname.replace(new RegExp(`^${escapedPrefix}/([\\w\\-]+)/([\\w\\-]+)(?:/.*)?$`), `${prefix}/$1/$2`)}${url}`
         if (refresh) {
             location.pathname = pathname
         } else {
@@ -35,13 +62,7 @@ function iframeUtil (router: any) {
         }
     }
 
-    utilMap.showAskPermissionDialog = function (params) {
-        eventBus.$showAskPermissionDialog(params)
-    }
-
-    utilMap.toggleLoginDialog = function () {
-        location.href = window.getLoginUrl()
-    }
+    utilMap.toggleLoginDialog = showLoginPopup
 
     utilMap.popProjectDialog = function (project: Project): void {
         eventBus.$emit('show-project-dialog', project)
@@ -95,14 +116,14 @@ function iframeUtil (router: any) {
         send(target, 'leaveCancelOrder', '')
     }
 
-    utilMap.leaveConfirm = function ({ title, content = '离开后，新编辑的数据将丢失', type, subHeader, theme }):void {
+    utilMap.leaveConfirm = function ({ content = '离开后，新编辑的数据将丢失', type, subHeader, theme, ...restConf }):void {
         const iframeBox: any = document.getElementById('iframe-box')
         eventBus.$bkInfo({
             type: type || theme,
             theme: theme || type,
-            title,
             subTitle: content,
             subHeader: subHeader ? eventBus.$createElement('p', {}, subHeader) : null,
+            ...restConf,
             confirmFn: () => {
                 utilMap.leaveConfirmOrder(iframeBox.contentWindow)
             },

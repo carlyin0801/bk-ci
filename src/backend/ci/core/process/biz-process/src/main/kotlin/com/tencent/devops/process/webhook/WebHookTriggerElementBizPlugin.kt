@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,13 +27,9 @@
 
 package com.tencent.devops.process.webhook
 
-import com.tencent.devops.common.api.constant.CommonMessageCode
-import com.tencent.devops.common.api.enums.RepositoryTypeNew
-import com.tencent.devops.common.api.exception.ErrorCodeException
 import com.tencent.devops.common.pipeline.container.Container
 import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.common.pipeline.pojo.element.atom.BeforeDeleteParam
-import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeGitGenericWebHookTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeGitWebHookTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeGithubWebHookTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeGitlabWebHookTriggerElement
@@ -41,9 +37,10 @@ import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeP4WebHookTrig
 import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeSVNWebHookTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.CodeTGitWebHookTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.WebHookTriggerElement
-import com.tencent.devops.process.engine.service.PipelineWebhookService
 import com.tencent.devops.process.plugin.ElementBizPlugin
 import com.tencent.devops.process.plugin.annotation.ElementBiz
+import com.tencent.devops.process.pojo.pipeline.PipelineYamlFileInfo
+import com.tencent.devops.process.trigger.scm.PipelineWebhookService
 
 abstract class WebHookTriggerElementBizPlugin<T : WebHookTriggerElement> constructor(
     private val pipelineWebhookService: PipelineWebhookService
@@ -56,7 +53,8 @@ abstract class WebHookTriggerElementBizPlugin<T : WebHookTriggerElement> constru
         userId: String,
         channelCode: ChannelCode,
         create: Boolean,
-        container: Container
+        container: Container,
+        yamlFileInfo: PipelineYamlFileInfo?
     ) = Unit
 
     override fun beforeDelete(element: T, param: BeforeDeleteParam) {
@@ -117,42 +115,6 @@ class CodeTGitWebHookTriggerElementBizPlugin constructor(
 
     override fun elementClass(): Class<CodeTGitWebHookTriggerElement> {
         return CodeTGitWebHookTriggerElement::class.java
-    }
-}
-
-@ElementBiz
-class CodeGitGenericWebHookTriggerElementBizPlugin constructor(
-    pipelineWebhookService: PipelineWebhookService
-) : WebHookTriggerElementBizPlugin<CodeGitGenericWebHookTriggerElement>(pipelineWebhookService) {
-    override fun elementClass(): Class<CodeGitGenericWebHookTriggerElement> {
-        return CodeGitGenericWebHookTriggerElement::class.java
-    }
-
-    override fun check(element: CodeGitGenericWebHookTriggerElement, appearedCnt: Int) {
-        with(element.data.input) {
-            if (repositoryType == RepositoryTypeNew.URL &&
-                credentialId.isNullOrBlank() &&
-                token.isNullOrBlank()
-            ) {
-                throw ErrorCodeException(defaultMessage = "凭证不能为空", errorCode = CommonMessageCode.PARAMETER_IS_NULL)
-            }
-        }
-    }
-
-    override fun afterCreate(
-        element: CodeGitGenericWebHookTriggerElement,
-        projectId: String,
-        pipelineId: String,
-        pipelineName: String,
-        userId: String,
-        channelCode: ChannelCode,
-        create: Boolean,
-        container: Container
-    ) {
-        // 只支持codecc才能自定义hookUrl
-        if (channelCode != ChannelCode.CODECC && !element.data.input.hookUrl.isNullOrBlank()) {
-            element.data.input.hookUrl = null
-        }
     }
 }
 

@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,8 +27,9 @@
 
 package com.tencent.devops.ticket.service
 
-import com.tencent.devops.common.api.util.AESUtil
 import com.tencent.devops.common.api.util.DHUtil
+import com.tencent.devops.common.api.util.ShaUtils
+import com.tencent.devops.common.security.util.BkCryptoUtil
 import com.tencent.devops.ticket.pojo.CredentialCreate
 import com.tencent.devops.ticket.pojo.CredentialUpdate
 import com.tencent.devops.ticket.pojo.enums.CredentialType
@@ -40,15 +41,22 @@ import java.util.Base64
 @Component
 class CredentialHelper {
     companion object {
-        private val SSH_PRIVATE_REGEX = Regex("^(-----BEGIN (RSA|OPENSSH) PRIVATE KEY-----)[\\s\\S]*" +
-            "(-----END (RSA|OPENSSH) PRIVATE KEY-----)\$")
+        private val SSH_PRIVATE_REGEX = Regex(
+            "^(-----BEGIN (RSA|OPENSSH) PRIVATE KEY-----)[\\s\\S]*" +
+                    "(-----END (RSA|OPENSSH) PRIVATE KEY-----)\$"
+        )
     }
 
     @Value("\${credential.mixer}")
     val credentialMixer = "******"
 
     @Value("\${credential.aes-key}")
-    private val aesKey = "C/R%3{?OS}IeGT21"
+    private lateinit var aesKey: String
+
+    @Value("\${credential.used-aes-keys:}")
+    private var usedAesKeys: String = ""
+
+    fun currentKeySha(): String = ShaUtils.sha256Fingerprint(aesKey)
 
     fun isValid(credentialCreate: CredentialCreate): Boolean {
         return isValid(
@@ -72,19 +80,28 @@ class CredentialHelper {
             CredentialType.PASSWORD -> {
                 true
             }
+
             CredentialType.ACCESSTOKEN -> {
                 true
             }
+
+            CredentialType.OAUTHTOKEN -> {
+                true
+            }
+
             CredentialType.USERNAME_PASSWORD -> {
                 true
             }
+
             CredentialType.SECRETKEY -> {
                 true
             }
+
             CredentialType.APPID_SECRETKEY -> {
                 v2 ?: return false
                 true
             }
+
             CredentialType.SSH_PRIVATEKEY -> {
                 if (!SSH_PRIVATE_REGEX.matches(v1)) {
                     update && v1 == credentialMixer
@@ -92,6 +109,7 @@ class CredentialHelper {
                     true
                 }
             }
+
             CredentialType.TOKEN_SSH_PRIVATEKEY -> {
                 v2 ?: return false
                 if (!SSH_PRIVATE_REGEX.matches(v2)) {
@@ -100,12 +118,15 @@ class CredentialHelper {
                     true
                 }
             }
+
             CredentialType.TOKEN_USERNAME_PASSWORD -> {
                 true
             }
+
             CredentialType.COS_APPID_SECRETID_SECRETKEY_REGION -> {
                 true
             }
+
             CredentialType.MULTI_LINE_PASSWORD -> {
                 true
             }
@@ -115,16 +136,26 @@ class CredentialHelper {
     fun encryptCredential(
         aesEncryptedCredential: String?,
         publicKeyByteArray: ByteArray,
-        serverPrivateKeyByteArray: ByteArray
+        serverPrivateKeyByteArray: ByteArray,
+        padding: Boolean
     ): String? {
 
         if (aesEncryptedCredential.isNullOrBlank()) {
             return null
         }
         try {
-            val credential = AESUtil.decrypt(aesKey, aesEncryptedCredential!!)
+            val credential = BkCryptoUtil.decryptSm4OrAes(
+                aesKey = aesKey,
+                usedAesKeys = BkCryptoUtil.parseAesKeys(usedAesKeys),
+                content = aesEncryptedCredential
+            )
             val credentialEncryptedContent =
-                DHUtil.encrypt(credential.toByteArray(), publicKeyByteArray, serverPrivateKeyByteArray)
+                DHUtil.encrypt(
+                    data = credential.toByteArray(),
+                    partAPublicKey = publicKeyByteArray,
+                    partBPrivateKey = serverPrivateKeyByteArray,
+                    padding = padding
+                )
             return String(Base64.getEncoder().encode(credentialEncryptedContent))
         } catch (ignored: Throwable) {
             throw ignored
@@ -135,13 +166,32 @@ class CredentialHelper {
         if (aesCredential.isNullOrBlank()) {
             return null
         }
-        return AESUtil.decrypt(aesKey, aesCredential!!)
+        return BkCryptoUtil.decryptSm4OrAes(
+            aesKey = aesKey,
+            usedAesKeys = BkCryptoUtil.parseAesKeys(usedAesKeys),
+            content = aesCredential
+        )
     }
 
     fun encryptCredential(credential: String?): String? {
         if (credential.isNullOrBlank() || credential == credentialMixer) {
             return null
         }
-        return AESUtil.encrypt(aesKey, credential!!)
+        return BkCryptoUtil.encryptSm4ButAes(aesKey, credential)
+    }
+
+    /**
+     * 密钥轮换时使用：优先用历史密钥解密旧数据，再用当前密钥重新加密。
+     */
+    fun refreshCredential(aesCredential: String?): String? {
+        if (aesCredential.isNullOrBlank()) {
+            return aesCredential
+        }
+        val credential = BkCryptoUtil.decryptSm4OrAesForRefresh(
+            aesKey,
+            BkCryptoUtil.parseAesKeys(usedAesKeys),
+            aesCredential
+        )
+        return BkCryptoUtil.encryptSm4ButAes(aesKey, credential)
     }
 }

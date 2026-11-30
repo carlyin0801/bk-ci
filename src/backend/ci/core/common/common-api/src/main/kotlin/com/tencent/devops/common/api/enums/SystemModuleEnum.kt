@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -50,7 +50,18 @@ enum class SystemModuleEnum(val code: String) {
     TICKET("18"), // 证书凭据
     PROJECT("19"), // 项目管理
     STORE("20"), // 商店
-    LAMBDA("21"); // lambda
+    AUTH("21"), // 权限
+    SIGN("22"), // 签名服务
+    METRICS("23"), // 度量服务
+    EXTERNAL("24"), // 外部扩展
+    PREBUILD("25"), // 预构建
+    // DISPATCH-KUBERNETES("26"), // k8s分发服务
+    BUILDLESS("27"), // buildless服务
+    LAMBDA("28"), // lambda服务
+    STREAM("29"), // stream服务
+    WORKER("30"), // 度量服务
+    // DISPATCH-DOCKER("31"), // docker分发服务
+    REMOTEDEV("32"); // 远程开发服务
 
     companion object {
         fun getSystemModule(code: String): String {

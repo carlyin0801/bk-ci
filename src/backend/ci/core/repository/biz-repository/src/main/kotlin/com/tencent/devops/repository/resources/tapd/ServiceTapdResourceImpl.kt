@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -28,18 +28,40 @@
 package com.tencent.devops.repository.resources.tapd
 
 import com.tencent.devops.common.api.pojo.Result
-import com.tencent.devops.common.sdk.tapd.request.StatusMapRequest
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.repository.api.tapd.ServiceTapdResource
-import com.tencent.devops.repository.tapd.service.ITapdWorkflowService
+import com.tencent.devops.repository.sdk.tapd.request.StatusMapRequest
+import com.tencent.devops.scm.pojo.tapd.TapdBug
+import com.tencent.devops.scm.pojo.tapd.TapdStory
+import com.tencent.devops.repository.sdk.tapd.service.ITapdItemService
+import com.tencent.devops.repository.sdk.tapd.service.ITapdWorkflowService
+import com.tencent.devops.scm.pojo.tapd.TapdBugFieldConfig
+import com.tencent.devops.scm.pojo.tapd.TapdWorkspace
 import org.springframework.beans.factory.annotation.Autowired
 
 @RestResource
 class ServiceTapdResourceImpl @Autowired constructor(
-    private val tapdWorkflowService: ITapdWorkflowService
+    private val tapdWorkflowService: ITapdWorkflowService,
+    private val tapdItemService: ITapdItemService
 ) : ServiceTapdResource {
 
     override fun getWorkflowStatusMap(request: StatusMapRequest): Result<Map<String, String>> {
         return Result(tapdWorkflowService.getWorkflowStatusMap(request = request).data!!)
+    }
+
+    override fun getStoryInfo(workspaceId: String, storyId: String): Result<TapdStory?> {
+        return Result(tapdItemService.getStoryInfo(workspaceId = workspaceId, storyId = storyId))
+    }
+
+    override fun getBugInfo(workspaceId: String, bugId: String): Result<TapdBug?> {
+        return Result(tapdItemService.getBugInfo(workspaceId = workspaceId, bugId = bugId))
+    }
+
+    override fun getBugFieldsInfo(workspaceId: String): Result<TapdBugFieldConfig?> {
+        return Result(tapdItemService.getBugFieldsInfo(workspaceId = workspaceId))
+    }
+
+    override fun getWorkspaceInfo(workspaceId: String): Result<TapdWorkspace?> {
+        return Result(tapdItemService.getWorkspaceInfo(workspaceId = workspaceId))
     }
 }

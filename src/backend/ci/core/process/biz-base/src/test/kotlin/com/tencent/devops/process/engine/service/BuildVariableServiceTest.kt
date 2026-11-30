@@ -1,7 +1,7 @@
 /*
  * Tencent is pleased to support the open source community by making BK-CI 蓝鲸持续集成平台 available.
  *
- * Copyright (C) 2019 THL A29 Limited, a Tencent company.  All rights reserved.
+ * Copyright (C) 2019 Tencent.  All rights reserved.
  *
  * BK-CI 蓝鲸持续集成平台 is licensed under the MIT license.
  *
@@ -27,11 +27,10 @@
 
 package com.tencent.devops.process.engine.service
 
-import com.nhaarman.mockito_kotlin.mock
-import com.nhaarman.mockito_kotlin.whenever
 import com.tencent.devops.common.redis.RedisOperation
 import com.tencent.devops.process.engine.dao.PipelineBuildVarDao
 import com.tencent.devops.process.service.BuildVariableService
+import com.tencent.devops.process.service.PipelineAsCodeService
 import com.tencent.devops.process.utils.PIPELINE_BUILD_NUM
 import com.tencent.devops.process.utils.PIPELINE_NAME
 import com.tencent.devops.process.utils.PIPELINE_START_CHANNEL
@@ -40,26 +39,36 @@ import com.tencent.devops.process.utils.PIPELINE_START_TYPE
 import com.tencent.devops.process.utils.PIPELINE_START_USER_ID
 import com.tencent.devops.process.utils.PIPELINE_START_USER_NAME
 import com.tencent.devops.process.utils.PIPELINE_VERSION
+import io.mockk.every
+import io.mockk.mockk
 import org.jooq.DSLContext
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 
 class BuildVariableServiceTest {
 
-    private val dslContext: DSLContext = mock()
-    private val pipelineBuildVarDao: PipelineBuildVarDao = mock()
-    private val redisOperation: RedisOperation = RedisOperation(mock())
+    private val dslContext: DSLContext = mockk()
+    private val pipelineBuildVarDao: PipelineBuildVarDao = mockk()
+    private val redisOperation: RedisOperation = RedisOperation(
+        masterRedisTemplate = mockk(),
+        slaveRedisTemplate = mockk(),
+        lockRedisTemplate = mockk(),
+        splitMode = mockk()
+    )
+    private val pipelineAsCodeService: PipelineAsCodeService = mockk(relaxed = true)
 
     private val buildVariableService = BuildVariableService(
         commonDslContext = dslContext,
         pipelineBuildVarDao = pipelineBuildVarDao,
-        redisOperation = redisOperation
+        redisOperation = redisOperation,
+        pipelineAsCodeService = pipelineAsCodeService
     )
 
     @Test
     fun getAllVariable() {
         val projectId = "devops"
         val buildId = "b-1234567890"
+        val pipelineId = "p-1234567890"
 
         val mockVars = mutableMapOf(
             "pipeline.start.channel" to "BS",
@@ -72,8 +81,8 @@ class BuildVariableServiceTest {
             "pipeline.version" to "34"
         )
 
-        whenever(pipelineBuildVarDao.getVars(dslContext, projectId, buildId)).thenReturn(mockVars)
-        val allVariable = buildVariableService.getAllVariable(projectId, buildId)
+        every { pipelineBuildVarDao.getVars(dslContext, projectId, buildId) } returns (mockVars)
+        val allVariable = buildVariableService.getAllVariable(projectId, pipelineId, buildId)
 
         Assertions.assertEquals(mockVars["pipeline.start.channel"], allVariable[PIPELINE_START_CHANNEL])
         Assertions.assertEquals(allVariable["pipeline.start.channel"], allVariable[PIPELINE_START_CHANNEL])
