@@ -37,12 +37,17 @@ import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.common.pipeline.enums.PipelineVersionAction
 import com.tencent.devops.common.pipeline.pojo.element.trigger.TimerTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.enums.TimerNodeType
+import com.tencent.devops.common.pipeline.Model
 import com.tencent.devops.common.pipeline.utils.ModelVarRefValidator
+import com.tencent.devops.common.pipeline.utils.JobRuntimeResourceUtils
+import com.tencent.devops.common.pipeline.type.agent.CreateAgentIdDispatchType
+import com.tencent.devops.common.pipeline.pojo.setting.RuntimeResource
 import com.tencent.devops.common.pipeline.extend.ModelCheckPlugin
 import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.process.constant.ProcessMessageCode
 import com.tencent.devops.process.constant.ProcessMessageCode.ERROR_MAX_PIPELINE_COUNT_PER_PROJECT
 import com.tencent.devops.process.constant.ProcessMessageCode.ERROR_PIPELINE_MODEL_VAR_REF_INVALID
+import com.tencent.devops.process.engine.atom.AtomUtils
 import com.tencent.devops.process.engine.service.PipelineRepositoryService
 import com.tencent.devops.process.permission.PipelinePermissionService
 import com.tencent.devops.process.service.ProjectCacheService
@@ -67,7 +72,40 @@ class PipelineVersionValidator @Autowired constructor(
             validateModelBasicInfo()
             validatePermission()
             validateSetting()
+            validateJobRuntimeResources()
             validateRuntimeResource()
+        }
+    }
+
+    /**
+     * Job 上的运行资源必须填写完整：选了类型就要有对象，写成变量就必须恰好是一条变量引用。
+     * 草稿也要拦，不完整的数据保存下去，执行时只能在派发阶段失败。
+     */
+    private fun PipelineVersionCreateContext.validateJobRuntimeResources() {
+        if (!AtomUtils.isRunEnvSpecifiedBySetting(pipelineBasicInfo.channelCode)) return
+        val (job, reason) = JobRuntimeResourceUtils.invalidJobResources(
+            pipelineResourceWithoutVersion.model
+        ).firstOrNull() ?: return
+        when (reason) {
+            JobRuntimeResourceUtils.InvalidReason.EMPTY -> {
+                val type = (job.dispatchType as CreateAgentIdDispatchType).runtimeResourceType
+                throw ErrorCodeException(
+                    errorCode = ProcessMessageCode.ERROR_JOB_RUNTIME_RESOURCE_EMPTY,
+                    params = arrayOf(
+                        job.name,
+                        if (type?.group == true) {
+                            runtimeResourceResolver.envTypeLabel(type)
+                        } else {
+                            runtimeResourceResolver.singleTypeLabel(type)
+                        }
+                    )
+                )
+            }
+
+            JobRuntimeResourceUtils.InvalidReason.BAD_VARIABLE -> throw ErrorCodeException(
+                errorCode = ProcessMessageCode.ERROR_JOB_RUNTIME_RESOURCE_BAD_VARIABLE,
+                params = arrayOf(job.name)
+            )
         }
     }
 
@@ -82,8 +120,13 @@ class PipelineVersionValidator @Autowired constructor(
      */
     private fun PipelineVersionCreateContext.validateRuntimeResource() {
         if (versionAction != PipelineVersionAction.RELEASE_DRAFT) return
-        if (pipelineBasicInfo.channelCode != ChannelCode.CREATIVE_STREAM) return
-        val resource = pipelineSettingWithoutVersion.runtimeResource() ?: return
+        if (!AtomUtils.isRunEnvSpecifiedBySetting(pipelineBasicInfo.channelCode)) return
+        val model = pipelineResourceWithoutVersion.model
+        // 每个将要运行的 Job 都自己指定了运行资源时，设置上的运行资源用不上，填没填、能不能用都不挡发布
+        if (!JobRuntimeResourceUtils.needPipelineResource(model)) return
+        val resource = pipelineSettingWithoutVersion.runtimeResource()
+            ?: throw ErrorCodeException(errorCode = ProcessMessageCode.ERROR_JOB_NO_RUNTIME_RESOURCE)
+        if (resource.group) validateTimerMembers(model, resource)
         // 查询身份与定时触发一致：用流水线授权人，没有授权人时才退回操作人。
         // 节点归属按不过滤权限的接口判定，避免把「授权人没有该节点使用权」误判成「节点已被移出环境」
         val authUserId = pipelineInfo?.let {
@@ -124,20 +167,22 @@ class PipelineVersionValidator @Autowired constructor(
                 params = arrayOf(envName)
             )
         }
-        // 定时触发勾选的节点必须还在环境里，否则到点触发会逐个失败
-        val invalidAgentId = pipelineResourceWithoutVersion.model.getTriggerContainer().elements
+    }
+
+    /**
+     * 启用中的定时选了「指定」却没有成员，到点一次也起不来。只看编排，不查环境，查询失败时也要拦。
+     * 已选成员后来离开环境不挡发布：到点时这一位不启动，其余照常，见启动流程。未启用的定时不检查
+     */
+    private fun validateTimerMembers(model: Model, resource: RuntimeResource) {
+        val emptyTimer = model.getTriggerContainer().elements
             .filterIsInstance<TimerTriggerElement>()
-            .filter { it.elementEnabled() && it.nodeType == TimerNodeType.NODE_LIST }
-            .flatMap { it.nodes.orEmpty() }
-            .distinct()
-            .firstOrNull { it.isNotBlank() && !envAgentIds.contains(it) }
-            ?: return
+            .firstOrNull {
+                it.elementEnabled() && it.nodeType == TimerNodeType.NODE_LIST &&
+                    it.nodes.orEmpty().none(String::isNotBlank)
+            } ?: return
         throw ErrorCodeException(
-            errorCode = ProcessMessageCode.ERROR_TIMER_TRIGGER_NODE_NOT_IN_ENV,
-            params = arrayOf(
-                runtimeResourceResolver.getNodeName(projectId, authUserId, invalidAgentId) ?: invalidAgentId,
-                envName
-            )
+            errorCode = ProcessMessageCode.ERROR_TIMER_TRIGGER_MEMBER_EMPTY,
+            params = arrayOf(emptyTimer.name, runtimeResourceResolver.singleTypeLabel(resource.type?.memberType))
         )
     }
 

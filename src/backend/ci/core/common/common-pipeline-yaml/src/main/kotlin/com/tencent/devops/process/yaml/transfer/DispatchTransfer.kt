@@ -33,6 +33,8 @@ import com.tencent.devops.common.client.Client
 import com.tencent.devops.common.pipeline.container.VMBuildContainer
 import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.common.pipeline.enums.VMBaseOS
+import com.tencent.devops.common.pipeline.pojo.setting.RuntimeResourceType
+import com.tencent.devops.common.pipeline.utils.JobRuntimeResourceUtils
 import com.tencent.devops.common.pipeline.type.DispatchType
 import com.tencent.devops.common.pipeline.type.agent.CreateAgentIdDispatchType
 import com.tencent.devops.common.pipeline.type.agent.Credential
@@ -49,6 +51,7 @@ import com.tencent.devops.process.yaml.v3.models.image.Pool
 import com.tencent.devops.process.yaml.v3.models.image.PoolImage
 import com.tencent.devops.process.yaml.v3.models.image.PoolType
 import com.tencent.devops.process.yaml.v3.models.job.Job
+import com.tencent.devops.process.yaml.v3.models.job.JobRunsOnType
 import com.tencent.devops.process.yaml.v3.models.job.RunsOn
 import com.tencent.devops.process.yaml.v3.utils.StreamDispatchUtils
 import com.tencent.devops.process.utils.NODE_AGENT_ID
@@ -68,6 +71,8 @@ class DispatchTransfer @Autowired(required = false) constructor(
         val LINUX_TYPE = setOf("docker", "linux")
         val MACOS_TYPE = setOf("macos-11.4", "macos-12.4", "macos-latest", "macos")
         val WINDOWS_TYPE = setOf("windows-2016", "windows")
+        private val RESERVED_POOL_NAMES = LINUX_TYPE + MACOS_TYPE + WINDOWS_TYPE + setOf("self") +
+            JobRunsOnType.entries.map { it.type }
     }
 
     fun makeDispatchType(
@@ -192,12 +197,47 @@ class DispatchTransfer @Autowired(required = false) constructor(
         job: Job,
         buildTemplateAcrossInfo: BuildTemplateAcrossInfo?
     ): DispatchType {
+        val jobResource = jobRuntimeResource(job.runsOn)
         return with(job.runsOn) {
             CreateAgentIdDispatchType(
                 value = "\${{variables.$NODE_AGENT_ID}}",
                 workspace = workspace,
                 dockerInfo = getDockerInfo(job, buildTemplateAcrossInfo),
+                runtimeResourceType = jobResource?.first,
+                runtimeResourceId = jobResource?.second,
+                runtimeResourceName = jobResource?.third
             )
+        }
+    }
+
+    /**
+     * Job `runs-on` 下自己指定的运行资源：类型、标识、环境名。不写表示使用流水线设置上的运行资源。
+     *
+     * 只写 `pool-name` 时标识为空、类型暂按数字分身环境，由 [ContainerTransfer] 按环境记录补全。
+     * `pool-name` 的历史缺省值（docker、操作系统名、self）不算指定。
+     */
+    private fun jobRuntimeResource(runsOn: RunsOn): Triple<RuntimeResourceType, String?, String?>? {
+        val poolName = runsOn.poolName?.trim()?.takeIf { it.isNotEmpty() && it !in RESERVED_POOL_NAMES }
+        val specified = listOfNotNull(
+            runsOn.avatarId?.trim()?.takeIf { it.isNotEmpty() }?.let { "avatar-id" },
+            runsOn.desktopId?.trim()?.takeIf { it.isNotEmpty() }?.let { "desktop-id" },
+            runsOn.poolId?.trim()?.takeIf { it.isNotEmpty() }?.let { "pool-id" },
+            poolName?.let { "pool-name" }
+        )
+        if (specified.size > 1) {
+            throw PipelineTransferException(
+                CommonMessageCode.RUNTIME_RESOURCE_NOT_UNIQUE,
+                arrayOf(specified.joinToString(", "))
+            )
+        }
+        return when {
+            !runsOn.avatarId.isNullOrBlank() -> Triple(RuntimeResourceType.AVATAR, runsOn.avatarId.trim(), null)
+            !runsOn.desktopId.isNullOrBlank() -> Triple(RuntimeResourceType.DESKTOP, runsOn.desktopId.trim(), null)
+            !runsOn.poolId.isNullOrBlank() -> Triple(RuntimeResourceType.AVATAR_GROUP, runsOn.poolId.trim(), null)
+            poolName != null && JobRuntimeResourceUtils.isVariable(poolName) ->
+                Triple(RuntimeResourceType.AVATAR_GROUP, poolName, null)
+            poolName != null -> Triple(RuntimeResourceType.AVATAR_GROUP, null, poolName)
+            else -> null
         }
     }
 

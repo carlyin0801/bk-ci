@@ -34,6 +34,7 @@ import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.environment.pojo.NodeBaseInfo
 import com.tencent.devops.environment.pojo.enums.NodeStatus
 import com.tencent.devops.process.pojo.pipeline.PipelineBuildParamFormProp
+import com.tencent.devops.process.pojo.pipeline.RuntimeNodeRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
@@ -103,4 +104,22 @@ interface UserSubPipelineInfoResource {
         @QueryParam("nodeStatus")
         nodeStatus: NodeStatus?
     ): Result<List<NodeBaseInfo>>
+
+    @Operation(summary = "获取子流水线启动时是否需要指定运行节点")
+    @GET
+    @Path("/runtimeNodeRequirement")
+    fun runtimeNodeRequirement(
+        @Parameter(description = "用户ID", required = true, example = AUTH_HEADER_USER_ID_DEFAULT_VALUE)
+        @HeaderParam(AUTH_HEADER_USER_ID)
+        userId: String,
+        @Parameter(description = "项目ID", required = true)
+        @QueryParam("projectId")
+        projectId: String,
+        @Parameter(description = "流水线ID", required = true)
+        @QueryParam("subPip")
+        pipelineId: String,
+        @Parameter(description = "版本号，不传为最新已发布版本", required = false)
+        @QueryParam("version")
+        version: Int?
+    ): Result<RuntimeNodeRequirement?>
 }

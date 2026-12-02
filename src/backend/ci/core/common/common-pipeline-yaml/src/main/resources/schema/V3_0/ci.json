@@ -3017,6 +3017,15 @@
                   "pool-name" : {
                     "type" : "string"
                   },
+                  "avatar-id" : {
+                    "type" : "string"
+                  },
+                  "desktop-id" : {
+                    "type" : "string"
+                  },
+                  "pool-id" : {
+                    "type" : "string"
+                  },
                   "lock-resource-with" : {
                     "type" : "string"
                   },
@@ -3526,6 +3535,15 @@
                     "type" : "boolean"
                   },
                   "pool-name" : {
+                    "type" : "string"
+                  },
+                  "avatar-id" : {
+                    "type" : "string"
+                  },
+                  "desktop-id" : {
+                    "type" : "string"
+                  },
+                  "pool-id" : {
                     "type" : "string"
                   },
                   "lock-resource-with" : {

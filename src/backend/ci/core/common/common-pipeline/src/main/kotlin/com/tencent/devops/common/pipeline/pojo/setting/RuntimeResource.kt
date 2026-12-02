@@ -52,6 +52,14 @@ enum class RuntimeResourceType(@get:JsonValue val code: String) {
     /** 环境类资源：执行节点由触发方从环境下选定 */
     val group: Boolean get() = this == AVATAR_GROUP || this == DESKTOP_GROUP
 
+    /** 环境里成员的类型；单台机器为它自己 */
+    val memberType: RuntimeResourceType
+        get() = when (this) {
+            AVATAR_GROUP -> AVATAR
+            DESKTOP_GROUP -> DESKTOP
+            else -> this
+        }
+
     companion object {
         /** 同时兼容枚举名与 yaml/前端使用的短横线编码 */
         fun parse(code: String?): RuntimeResourceType? = code?.takeIf { it.isNotBlank() }?.let { raw ->

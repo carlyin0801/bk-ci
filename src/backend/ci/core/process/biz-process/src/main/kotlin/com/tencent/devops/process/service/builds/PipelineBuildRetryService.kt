@@ -63,6 +63,7 @@ import com.tencent.devops.process.service.PipelineTaskPauseService
 import com.tencent.devops.process.service.pipeline.PipelineBuildService
 import com.tencent.devops.process.service.pipeline.RuntimeResourceResolver
 import com.tencent.devops.process.utils.NODE_AGENT_ID
+import com.tencent.devops.common.pipeline.utils.JobRuntimeResourceUtils
 import com.tencent.devops.process.utils.NODE_ENV_HASH_ID
 import com.tencent.devops.process.utils.PIPELINE_RETRY_ALL_FAILED_CONTAINER
 import com.tencent.devops.process.utils.PIPELINE_RETRY_BUILD_ID
@@ -307,11 +308,15 @@ class PipelineBuildRetryService @Autowired constructor(
         val startParameters = buildInfo.buildParameters
             ?.associate { it.key to it.value.toString() }?.toMutableMap() ?: mutableMapOf()
         // 启动参数里没有节点、环境时以构建变量为准，与 reusePreviousRuntimeNode 同口径
-        listOf(NODE_AGENT_ID, NODE_ENV_HASH_ID).forEach { key ->
+        listOf(NODE_AGENT_ID, NODE_ENV_HASH_ID, JobRuntimeResourceUtils.JOB_RUNTIME_NODES).forEach { key ->
             if (!startParameters[key].isNullOrBlank()) return@forEach
             buildVariableService.getVariable(projectId, pipelineId, buildInfo.buildId, key)
                 ?.takeIf { it.isNotBlank() }?.let { startParameters[key] = it }
         }
+        // 原构建每个 Job 都用自己的运行资源，没用过设置上的运行资源，设置换没换都与这次重跑无关
+        if (startParameters[NODE_AGENT_ID].isNullOrBlank() &&
+            !startParameters[JobRuntimeResourceUtils.JOB_RUNTIME_NODES].isNullOrBlank()
+        ) return
         runtimeResourceResolver.checkRerunRuntimeResource(
             projectId = projectId,
             userId = pipelineRepositoryService.getPipelineOauthUser(projectId, pipelineId) ?: userId,
@@ -340,7 +345,7 @@ class PipelineBuildRetryService @Autowired constructor(
         if (channelCode != ChannelCode.CREATIVE_STREAM) return
         // 节点和它所属的环境要一起沿用：只带节点的话，启动时拿不到原构建认定的环境，
         // 就无从判断这个节点是不是已经被移出环境了
-        listOf(NODE_AGENT_ID, NODE_ENV_HASH_ID).forEach { key ->
+        listOf(NODE_AGENT_ID, NODE_ENV_HASH_ID, JobRuntimeResourceUtils.JOB_RUNTIME_NODES).forEach { key ->
             if (!paramMap[key]?.value?.toString().isNullOrBlank()) return@forEach
             val previous = webHookStartParam[key]?.takeIf { it.value.toString().isNotBlank() }
                 ?: buildVariableService.getVariable(projectId, pipelineId, buildId, key)

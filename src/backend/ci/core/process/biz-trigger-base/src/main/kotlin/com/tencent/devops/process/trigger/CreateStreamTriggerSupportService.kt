@@ -6,6 +6,7 @@ import com.tencent.devops.common.pipeline.enums.BuildFormPropertyType
 import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.common.pipeline.pojo.BuildParameters
 import com.tencent.devops.common.pipeline.pojo.setting.PipelineSetting
+import com.tencent.devops.common.pipeline.utils.JobRuntimeResourceUtils
 import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.environment.api.ServiceEnvironmentResource
 import com.tencent.devops.environment.pojo.EnvData
@@ -233,6 +234,10 @@ class CreateStreamTriggerSupportService constructor(
             projectId = projectId,
             pipelineId = pipelineId
         )?.let {
+            // 每个将要运行的 Job 都自己指定了运行资源时，设置上的节点用不上，不必解析
+            val needPipelineResource = pipelineRepositoryService.getModel(projectId, pipelineId)
+                ?.let { model -> JobRuntimeResourceUtils.needPipelineResource(model) } ?: true
+            if (!needPipelineResource) return externalStartParams
             val resource = it.runtimeResource()
             // 环境资源现阶段取环境下的第一个节点，后续根据实际需求进行调整
             val agentHashId = resolveOneRuntimeResourceNode(

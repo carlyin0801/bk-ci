@@ -64,6 +64,8 @@ import com.tencent.devops.process.permission.PipelinePermissionService
 import com.tencent.devops.process.pojo.BuildId
 import com.tencent.devops.process.pojo.PipelineId
 import com.tencent.devops.process.pojo.pipeline.PipelineBuildParamFormProp
+import com.tencent.devops.process.pojo.pipeline.RuntimeNodeRequirement
+import com.tencent.devops.common.pipeline.utils.JobRuntimeResourceUtils
 import com.tencent.devops.process.pojo.pipeline.PipelineResourceVersion
 import com.tencent.devops.process.pojo.pipeline.ProjectBuildId
 import com.tencent.devops.process.pojo.pipeline.SubPipelineStatus
@@ -577,10 +579,57 @@ class SubPipelineStartUpService @Autowired constructor(
     }
 
     /**
+     * 子流水线启动时要不要指定运行节点，判定见 [JobRuntimeResourceUtils.runtimeNodeStatus]。默认看最新已发布的版本。
+     */
+    fun runtimeNodeRequirement(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        version: Int?
+    ): RuntimeNodeRequirement? {
+        if (!pipelinePermissionService.checkPipelinePermission(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                permission = AuthPermission.VIEW
+            )
+        ) {
+            throw ErrorCodeException(
+                statusCode = Response.Status.FORBIDDEN.statusCode,
+                errorCode = ProcessMessageCode.USER_NEED_PIPELINE_X_PERMISSION,
+                params = arrayOf(AuthPermission.VIEW.getI18n(I18nUtil.getLanguage(userId)))
+            )
+        }
+        val resource = pipelineRepositoryService.getPipelineResourceVersion(
+            projectId = projectId,
+            pipelineId = pipelineId,
+            version = version,
+            includeDraft = version != null
+        ) ?: return null
+        val pipelineResource = pipelineRepositoryService.getSettingByPipelineVersion(
+            projectId = projectId,
+            pipelineId = pipelineId,
+            pipelineVersion = resource.version
+        )?.runtimeResource()
+        val model = resource.model
+        val status = JobRuntimeResourceUtils.runtimeNodeStatus(model, pipelineResource)
+        return RuntimeNodeRequirement(
+            version = resource.version,
+            resourceType = pipelineResource?.type,
+            resourceId = pipelineResource?.resourceId,
+            resourceName = pipelineResource?.resourceName,
+            status = status,
+            nodeRequired = status.nodeRequired,
+            jobsUsingPipelineResource = JobRuntimeResourceUtils.jobsUsingPipelineResource(model).map { it.name }
+        )
+    }
+
+    /**
      * 获取流水线的手动启动参数，返回至前端渲染界面。
      * @param projectId 流水线所在项目ID
      * @param pipelineId 流水线ID
      */
+
     fun subStreamManualStartupNodeList(
         userId: String,
         projectId: String,

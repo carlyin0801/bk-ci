@@ -36,6 +36,7 @@ import com.tencent.devops.environment.pojo.NodeBaseInfo
 import com.tencent.devops.environment.pojo.enums.NodeStatus
 import com.tencent.devops.process.api.user.UserSubPipelineInfoResource
 import com.tencent.devops.process.pojo.pipeline.PipelineBuildParamFormProp
+import com.tencent.devops.process.pojo.pipeline.RuntimeNodeRequirement
 import com.tencent.devops.process.service.SubPipelineStartUpService
 import org.springframework.beans.factory.annotation.Autowired
 
@@ -91,6 +92,26 @@ class UserSubPipelineInfoResourceImpl @Autowired constructor (
             displayName = displayName,
             createdUser = createdUser,
             nodeStatus = nodeStatus
+        )
+    }
+
+    override fun runtimeNodeRequirement(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        version: Int?
+    ): Result<RuntimeNodeRequirement?> {
+        checkParam(userId)
+        if (pipelineId.isBlank() || projectId.isBlank()) {
+            return Result(null)
+        }
+        return Result(
+            subPipeService.runtimeNodeRequirement(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                version = version
+            )
         )
     }
 

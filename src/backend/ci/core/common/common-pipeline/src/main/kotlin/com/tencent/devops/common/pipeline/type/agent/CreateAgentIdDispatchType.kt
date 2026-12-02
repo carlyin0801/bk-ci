@@ -27,18 +27,32 @@
 
 package com.tencent.devops.common.pipeline.type.agent
 
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.tencent.devops.common.api.util.EnvUtils
+import com.tencent.devops.common.pipeline.pojo.setting.RuntimeResource
+import com.tencent.devops.common.pipeline.pojo.setting.RuntimeResourceType
 import com.tencent.devops.common.pipeline.type.BuildType
 import com.tencent.devops.common.pipeline.type.DispatchType
+import io.swagger.v3.oas.annotations.media.Schema
 
 data class CreateAgentIdDispatchType(
     override var value: String,
     var envHashId: String? = "\${{variables.BK_CI_NODE_ENV_HASH_ID}}",
     var workspace: String?,
     val dockerInfo: ThirdPartyAgentDockerInfo?,
+    @get:Schema(title = "Job 自己指定的运行资源类型，为空表示使用流水线设置上的运行资源", required = false)
+    var runtimeResourceType: RuntimeResourceType? = null,
+    @get:Schema(
+        title = "Job 自己指定的运行资源标识：单台机器为工作空间名，环境为环境hashId，可写成变量",
+        required = false
+    )
+    var runtimeResourceId: String? = null,
+    @get:Schema(title = "Job 自己指定的运行资源名称，仅用于展示", required = false)
+    var runtimeResourceName: String? = null
 ) : DispatchType(value) {
     override fun cleanDataBeforeSave() {
         this.value = this.value.trim()
+        this.runtimeResourceId = this.runtimeResourceId?.trim()
     }
 
     override fun replaceField(variables: Map<String, String>) {
@@ -50,4 +64,19 @@ data class CreateAgentIdDispatchType(
     }
 
     override fun buildType() = BuildType.valueOf(BuildType.CREATE_AGENT_ID.name)
+
+    /** Job 是否自己指定了运行资源。只选了类型、没填对象的不算，保存时会被拦下 */
+    @JsonIgnore
+    fun hasJobRuntimeResource(): Boolean = runtimeResourceType != null && !runtimeResourceId.isNullOrBlank()
+
+    /** Job 自己指定的运行资源，未指定时为 null */
+    fun jobRuntimeResource(): RuntimeResource? = if (hasJobRuntimeResource()) {
+        RuntimeResource(
+            type = runtimeResourceType,
+            resourceId = runtimeResourceId,
+            resourceName = runtimeResourceName
+        )
+    } else {
+        null
+    }
 }

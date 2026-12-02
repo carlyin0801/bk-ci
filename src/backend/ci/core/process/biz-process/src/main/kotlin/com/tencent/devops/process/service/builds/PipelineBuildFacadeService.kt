@@ -174,6 +174,7 @@ import com.tencent.devops.process.utils.FIXVERSION
 import com.tencent.devops.process.utils.MAJORVERSION
 import com.tencent.devops.process.utils.MINORVERSION
 import com.tencent.devops.process.utils.NODE_AGENT_ID
+import com.tencent.devops.common.pipeline.utils.JobRuntimeResourceUtils
 import com.tencent.devops.process.utils.NODE_ENV_HASH_ID
 import com.tencent.devops.process.utils.PIPELINE_BUILD_MSG
 import com.tencent.devops.process.utils.PIPELINE_NAME
@@ -385,7 +386,8 @@ class PipelineBuildFacadeService(
             checkPermission = false, // 已校验权限
             debug = debug,
             manualBuildMsg = manualBuildMsg,
-            channelCode = channelCode
+            channelCode = channelCode,
+            model = resource.model
         )
 
         val currentBuildNo = triggerContainer.buildNo?.apply {
@@ -3338,11 +3340,15 @@ class PipelineBuildFacadeService(
         startParameters: MutableMap<String, String>
     ) {
         if (buildInfo.channelCode != ChannelCode.CREATIVE_STREAM) return
-        listOf(NODE_AGENT_ID, NODE_ENV_HASH_ID).forEach { key ->
+        listOf(NODE_AGENT_ID, NODE_ENV_HASH_ID, JobRuntimeResourceUtils.JOB_RUNTIME_NODES).forEach { key ->
             if (!startParameters[key].isNullOrBlank()) return@forEach
             buildVariableService.getVariable(projectId, pipelineId, buildInfo.buildId, key)
                 ?.takeIf { it.isNotBlank() }?.let { startParameters[key] = it }
         }
+        // 原构建每个 Job 都用自己的运行资源，没用过设置上的运行资源，设置换没换都与这次重跑无关
+        if (startParameters[NODE_AGENT_ID].isNullOrBlank() &&
+            !startParameters[JobRuntimeResourceUtils.JOB_RUNTIME_NODES].isNullOrBlank()
+        ) return
         val originGroup = runtimeResourceResolver.checkRerunRuntimeResource(
             projectId = projectId,
             userId = pipelineRepositoryService.getPipelineOauthUser(projectId, pipelineId) ?: userId,
@@ -3494,7 +3500,8 @@ class PipelineBuildFacadeService(
             checkPermission = true,
             triggerParams = triggerContainer.params,
             isTemplate = isTemplate,
-            channelCode = ChannelCode.getRequestChannelCode()
+            channelCode = ChannelCode.getRequestChannelCode(),
+            model = model
         ).toMutableList()
         // 推荐版本号需额外处理
         handleVersionParam(properties, triggerContainer.buildNo)
@@ -3684,7 +3691,9 @@ class PipelineBuildFacadeService(
         triggerParams: List<BuildFormProperty>,
         manualBuildMsg: String? = null,
         isTemplate: Boolean? = false,
-        channelCode: ChannelCode = ChannelCode.getRequestChannelCode()
+        channelCode: ChannelCode = ChannelCode.getRequestChannelCode(),
+        // 已加载的编排，用来判断运行节点是否必填；不传时按 version 查
+        model: Model? = null
     ): List<BuildFormProperty> {
         if (checkPermission) {
             if (isTemplate == true) {
@@ -3745,6 +3754,15 @@ class PipelineBuildFacadeService(
                 pipelineVersion = version
             )?.runtimeResource()?.envHashId
             envHashId?.let {
+                // 每个将要运行的 Job 都自己指定了运行资源时仍展示，但不必填写
+                val needNode = (
+                    model ?: pipelineRepositoryService.getPipelineResourceVersion(
+                        projectId = projectId,
+                        pipelineId = pipelineId,
+                        version = version,
+                        includeDraft = true
+                    )?.model
+                    )?.let { JobRuntimeResourceUtils.needPipelineResource(it) } ?: true
                 val payload = mapOf(
                     "type" to "remote",
                     "url" to "/environment/api/user/environment/$projectId/$envHashId/listNodesNew?page=-1",
@@ -3755,7 +3773,7 @@ class PipelineBuildFacadeService(
                 params.add(
                     BuildFormProperty(
                         id = NODE_AGENT_ID,
-                        required = true,
+                        required = needNode,
                         type = BuildFormPropertyType.ENUM,
                         defaultValue = "",
                         value = "",
@@ -3769,7 +3787,7 @@ class PipelineBuildFacadeService(
                         properties = null,
                         label = I18nUtil.getCodeLanMessage(ProcessMessageCode.BK_CREATIVE_STREAM_NODE_LABEL),
                         propertyType = BuildPropertyType.BUILD.name,
-                        valueNotEmpty = true,
+                        valueNotEmpty = needNode,
                         payload = payload
                     )
                 )

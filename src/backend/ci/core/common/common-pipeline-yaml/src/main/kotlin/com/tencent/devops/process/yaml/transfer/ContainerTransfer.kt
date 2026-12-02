@@ -53,7 +53,10 @@ import com.tencent.devops.common.pipeline.type.StoreDispatchType
 import com.tencent.devops.common.pipeline.type.agent.CreateAgentIdDispatchType
 import com.tencent.devops.common.pipeline.type.agent.ThirdPartyAgentDispatch
 import com.tencent.devops.common.pipeline.type.docker.ImageType
+import com.tencent.devops.common.pipeline.pojo.setting.RuntimeResourceType
+import com.tencent.devops.common.pipeline.utils.JobRuntimeResourceUtils
 import com.tencent.devops.common.web.utils.I18nUtil
+import com.tencent.devops.environment.pojo.enums.CreateEnvType
 import com.tencent.devops.process.pojo.BuildTemplateAcrossInfo
 import com.tencent.devops.process.yaml.transfer.VariableDefault.DEFAULT_CONTINUE_WHEN_FAILED
 import com.tencent.devops.process.yaml.transfer.VariableDefault.DEFAULT_JOB_MAX_QUEUE_MINUTES
@@ -128,6 +131,9 @@ class ContainerTransfer @Autowired(required = false) constructor(
                 )
             }
         }.getOrThrow()
+        if (dispatchType is CreateAgentIdDispatchType) {
+            resolveJobPool(dispatchType, userId = userId, projectId = projectCode)
+        }
         // 获取imageName展示用
         if (dispatchType is StoreDispatchType && dispatchType.imageType == ImageType.BKSTORE) {
             val imageName = transferCache.getStoreImageDetail(
@@ -252,10 +258,9 @@ class ContainerTransfer @Autowired(required = false) constructor(
         channelCode: ChannelCode = ChannelCode.BS
     ): IPreJob {
         val runsOnValue = if (channelCode == ChannelCode.CREATIVE_STREAM) {
-            // 运行资源配在根级 runs-on 上，Job 级只保留工作空间，避免转 YAML 时丢失。
+            // Job 级只写工作空间和 Job 自己指定的运行资源，不写表示使用流水线设置上的运行资源。
             // self-hosted 显式置空，否则会多序列化出一个此处无意义的 `self-hosted: false`
-            (job.dispatchType as? CreateAgentIdDispatchType)?.workspace?.takeIf { it.isNotBlank() }
-                ?.let { RunsOn(selfHosted = null, workspace = it) }
+            (job.dispatchType as? CreateAgentIdDispatchType)?.toResourceRunsOn()
         } else {
             dispatchTransfer.makeRunsOn(job)?.fix(
                 jobId = job.jobId.toString(),
@@ -288,6 +293,42 @@ class ContainerTransfer @Autowired(required = false) constructor(
                 else -> null
             }
         )
+    }
+
+    private fun CreateAgentIdDispatchType.toResourceRunsOn(): RunsOn? {
+        val ws = workspace?.takeIf { it.isNotBlank() }
+        val resource = jobRuntimeResource()
+            ?: return ws?.let { RunsOn(selfHosted = null, workspace = it) }
+        val id = resource.resourceId
+        return when (resource.type) {
+            RuntimeResourceType.AVATAR -> RunsOn(selfHosted = null, workspace = ws, avatarId = id)
+            RuntimeResourceType.DESKTOP -> RunsOn(selfHosted = null, workspace = ws, desktopId = id)
+            else -> RunsOn(selfHosted = null, workspace = ws, poolId = id)
+        }
+    }
+
+    /**
+     * Job 上的 `pool-id` / `pool-name` 不带类型，按环境记录补上 hashId、名称和类型，与流水线级 runs-on 相同。
+     * 只写了环境名却查不到时拒绝保存；写了 pool-id 暂时查不到时保留 id。变量到启动时再解析，这里不查。
+     */
+    private fun resolveJobPool(dispatchType: CreateAgentIdDispatchType, userId: String, projectId: String) {
+        val type = dispatchType.runtimeResourceType?.takeIf { it.group } ?: return
+        val envHashId = dispatchType.runtimeResourceId?.takeIf { it.isNotBlank() }
+        val envName = dispatchType.runtimeResourceName?.takeIf { it.isNotBlank() }
+        if (JobRuntimeResourceUtils.isVariable(envHashId ?: envName)) return
+        val env = when {
+            envHashId != null -> transferCache.findEnvByHashId(userId, projectId, envHashId) ?: return
+            envName != null -> transferCache.findEnvByName(userId, projectId, envName)
+                ?: throw PipelineTransferException(CommonMessageCode.DISPATCH_NOT_SUPPORT_TRANSFER, arrayOf(envName))
+            else -> return
+        }
+        dispatchType.runtimeResourceId = env.envHashId
+        dispatchType.runtimeResourceName = env.name
+        dispatchType.runtimeResourceType = when (env.nodeSource) {
+            CreateEnvType.IEG_IMATE -> RuntimeResourceType.AVATAR_GROUP
+            CreateEnvType.CLOUD_DESKTOP_NODE -> RuntimeResourceType.DESKTOP_GROUP
+            null -> type
+        }
     }
 
     private fun RunsOn.fix(jobId: String, userId: String, projectId: String, buildType: BuildType?): RunsOn? {

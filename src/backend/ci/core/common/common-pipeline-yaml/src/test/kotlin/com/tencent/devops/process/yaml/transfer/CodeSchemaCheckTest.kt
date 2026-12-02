@@ -8,6 +8,7 @@ import java.io.InputStreamReader
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -364,7 +365,7 @@ class CodeSchemaCheckTest {
     }
 
     @Test
-    fun `test root runs-on still rejects unknown keys and job runs-on does not accept avatar-id`() {
+    fun `test root runs-on still rejects unknown keys and job runs-on accepts creative resource keys`() {
         assertThrows<PipelineTransferException> {
             codeSchemaCheck.check(
                 """
@@ -374,22 +375,28 @@ class CodeSchemaCheckTest {
                 """.trimIndent()
             )
         }
-        assertThrows<PipelineTransferException> {
-            codeSchemaCheck.check(
-                """
-                version: v3.0
-                stages:
-                  - name: stage-1
-                    jobs:
-                      job1:
-                        runs-on:
-                          avatar-id: ins-9e3e4c439b23b96a
-                        steps:
-                          - uses: linuxScript@1.*
-                            with:
-                              script: echo hi
-                """.trimIndent()
-            )
+        listOf(
+            "avatar-id: ins-9e3e4c439b23b96a",
+            "desktop-id: ${'$'}{{desktop}}",
+            "pool-id: env-hash-1"
+        ).forEach { line ->
+            assertDoesNotThrow {
+                codeSchemaCheck.check(
+                    """
+                    version: v3.0
+                    stages:
+                      - name: stage-1
+                        jobs:
+                          job1:
+                            runs-on:
+                              $line
+                            steps:
+                              - uses: linuxScript@1.*
+                                with:
+                                  script: echo hi
+                    """.trimIndent()
+                )
+            }
         }
     }
 

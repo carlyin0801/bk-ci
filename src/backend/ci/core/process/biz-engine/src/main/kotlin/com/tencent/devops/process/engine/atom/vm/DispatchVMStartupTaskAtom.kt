@@ -298,7 +298,7 @@ class DispatchVMStartupTaskAtom @Autowired constructor(
             stageName = stageName
         )
 
-        val dispatchType = dispatchTypeBuilder.getDispatchType(task, param)
+        val dispatchType = dispatchTypeBuilder.getDispatchType(task, param, requireJobNode = true)
         val customBuildEnv = mutableMapOf<String, String>()
         param.customEnv?.forEach {
             if (!it.key.isNullOrBlank()) customBuildEnv[it.key!!] = it.value ?: ""

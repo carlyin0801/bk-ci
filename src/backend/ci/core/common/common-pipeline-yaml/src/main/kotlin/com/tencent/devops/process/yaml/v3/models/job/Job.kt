@@ -196,6 +196,18 @@ data class RunsOn(
     @JsonProperty("agent-selector")
     var agentSelector: List<String>? = null,
     val workspace: String? = null,
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @get:Schema(title = "avatar-id，按运行资源派发的 Job 使用")
+    @JsonProperty("avatar-id")
+    val avatarId: String? = null,
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @get:Schema(title = "desktop-id，按运行资源派发的 Job 使用")
+    @JsonProperty("desktop-id")
+    val desktopId: String? = null,
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @get:Schema(title = "pool-id，按运行资源派发的 Job 使用")
+    @JsonProperty("pool-id")
+    val poolId: String? = null,
     val xcode: String? = null,
     @get:Schema(title = "queue-timeout-minutes")
     @JsonProperty("queue-timeout-minutes")

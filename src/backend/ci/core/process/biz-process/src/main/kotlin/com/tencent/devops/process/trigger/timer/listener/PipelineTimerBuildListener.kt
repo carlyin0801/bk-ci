@@ -40,6 +40,7 @@ import com.tencent.devops.common.event.listener.pipeline.PipelineEventListener
 import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.common.pipeline.pojo.element.trigger.TimerTriggerElement
 import com.tencent.devops.common.pipeline.pojo.element.trigger.enums.TimerNodeType
+import com.tencent.devops.common.pipeline.utils.JobRuntimeResourceUtils
 import com.tencent.devops.common.redis.RedisOperation
 import com.tencent.devops.common.service.trace.TraceTag
 import com.tencent.devops.common.web.utils.I18nUtil
@@ -345,19 +346,21 @@ class PipelineTimerBuildListener @Autowired constructor(
         params: Map<String, String> = emptyMap(),
         taskId: String
     ) {
-        val triggerElement = checkTriggerExist(
-            projectId = projectId,
-            pipelineId = pipelineId,
-            taskId = taskId
-        ) as? TimerTriggerElement ?: return
+        val model = pipelineRepositoryService.getModel(projectId = projectId, pipelineId = pipelineId) ?: return
+        val triggerElement = model.getTriggerContainer().elements.find {
+            it is TimerTriggerElement && it.id == taskId
+        } as? TimerTriggerElement ?: return
         val pipelineInfo = pipelineRepositoryService.getPipelineInfo(projectId, pipelineId) ?: return
         val setting = pipelineRepositoryService.getSetting(projectId, pipelineId) ?: return
         val resource = setting.runtimeResource()
         // 绑定单台机器：不存在「选节点」的概念，到点按当前运行资源启动一次。
         // 类型本身已经是单体时就要走这条，不能只看 runtimeResource()：标识没还原出来时它是 null，
         // 掉进下面的环境分支会因为没有环境节点而直接返回，定时触发看起来像没生效。
-        // 机器已释放等解析不出来的情况由启动流程报错，这里不提前拦
-        if (resource?.group == false || setting.runtimeResourceType?.group == false) {
+        // 机器已释放等解析不出来的情况由启动流程报错，这里不提前拦。
+        // 每个将要运行的 Job 都自己指定了运行资源时不必填启动范围，同样到点启动一次。看的是已发布的版本
+        if (resource?.group == false || setting.runtimeResourceType?.group == false ||
+            !JobRuntimeResourceUtils.needPipelineResource(model)
+        ) {
             try {
                 val buildId = timerTriggerPipeline(
                     userId = userId,

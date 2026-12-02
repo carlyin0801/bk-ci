@@ -42,6 +42,10 @@ import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.common.pipeline.enums.StartType
 import com.tencent.devops.common.pipeline.pojo.BuildParameters
 import com.tencent.devops.common.pipeline.pojo.setting.RuntimeResource
+import com.tencent.devops.common.pipeline.Model
+import com.tencent.devops.common.pipeline.type.agent.CreateAgentIdDispatchType
+import com.tencent.devops.common.pipeline.utils.JobRuntimeResourceUtils
+import com.tencent.devops.common.api.util.EnvUtils
 import com.tencent.devops.common.redis.concurrent.SimpleRateLimiter
 import com.tencent.devops.common.service.trace.TraceTag
 import com.tencent.devops.environment.api.ServiceNodeResource
@@ -157,8 +161,15 @@ class PipelineBuildService(
         val envHashId: String? = null,
         val runtimeResource: RuntimeResource? = null,
         // 重新执行时原构建的触发人。局部重试不会带回原构建的启动参数，没有它触发人会回落成操作人
-        val originTriggerUser: String? = null
-    )
+        val originTriggerUser: String? = null,
+        // 本次要执行的编排，用来判断还有没有 Job 使用流水线设置上的运行资源
+        val model: Model? = null
+    ) {
+        /** 仍有将要运行的 Job 使用流水线设置上的运行资源。拿不到编排时按旧逻辑，视为都在用 */
+        val needPipelineResource: Boolean by lazy {
+            model?.let { JobRuntimeResourceUtils.needPipelineResource(it) } ?: true
+        }
+    }
 
     @ActionAuditRecord(
         actionId = ActionId.PIPELINE_EXECUTE,
@@ -299,7 +310,8 @@ class PipelineBuildService(
                 // 重新执行经常不带创作流渠道，按请求渠道判断会把「节点已不在环境内」整段校验跳掉
                 runtimeResource = setting.runtimeResource()
                     ?.takeIf { AtomUtils.isRunEnvSpecifiedBySetting(pipeline.channelCode) },
-                originTriggerUser = originTriggerUser
+                originTriggerUser = originTriggerUser,
+                model = resource.model
             )
             initPipelineParamMap(initContext)
 
@@ -338,6 +350,7 @@ class PipelineBuildService(
                             it.add(NODE_AGENT_ID)
                             it.add(NODE_ENV_HASH_ID)
                             it.add(NODE_WORKSPACE)
+                            it.add(JobRuntimeResourceUtils.JOB_RUNTIME_NODES)
                         }
                         it
                     },
@@ -386,6 +399,7 @@ class PipelineBuildService(
         initMaterialParams(ctx)
         initAuthorizerParam(ctx)
         initNodeAgentParams(ctx)
+        initJobRuntimeNodes(ctx)
         initImateSessionParam(ctx)
         initTraceParams(ctx.pipelineParamMap)
     }
@@ -540,7 +554,14 @@ class PipelineBuildService(
         val startedEnvHashId = (
             ctx.startValues?.get(NODE_ENV_HASH_ID) ?: ctx.pipelineParamMap[NODE_ENV_HASH_ID]?.value?.toString()
             )?.takeIf(String::isNotBlank)
+        val runEnvBySetting = AtomUtils.isRunEnvSpecifiedBySetting(ctx.pipeline.channelCode)
+        // 每个将要运行的 Job 都自己指定了运行资源：设置上的运行资源用不上，不要求、也不解析运行节点。
+        // 设置上的资源已释放、或触发方带来的节点已不在环境内，都不影响这次执行
+        if (runEnvBySetting && ctx.model != null && !ctx.needPipelineResource) return
         val agentIdValue = when {
+            // 没有运行资源、也没有带节点，却仍有 Job 要用设置上的运行资源：这些 Job 没有节点，整次不开始
+            resource == null && startedAgentId == null && runEnvBySetting && ctx.model != null ->
+                throw ErrorCodeException(errorCode = ProcessMessageCode.ERROR_JOB_NO_RUNTIME_RESOURCE)
             // 没有绑定运行资源：沿用启动方传入的节点
             resource == null -> startedAgentId
             // 绑定环境只圈定了范围，到底在哪台机器上执行由触发方选定；触发方没传就是接入方的问题，直接拒绝启动，
@@ -606,6 +627,130 @@ class PipelineBuildService(
             // 补齐节点内置变量
             fillNodeBuiltinParams(ctx, agentId, agentInfo)
         }
+    }
+
+    /**
+     * 为自己指定了运行资源的 Job 确定这一次使用的节点，写入 [JobRuntimeResourceUtils.JOB_RUNTIME_NODES]。
+     *
+     * - 单台机器：换出这台机器
+     * - 环境：从环境里自动取一台，不按成员展开，不承诺是哪一台
+     * - 变量：按本次启动参数解析后再按上面两条处理
+     *
+     * 任意一个 Job 确定不了节点，整次不开始，不改用设置上的运行资源。
+     * 重新执行、重放沿用该次记录上这个 Job 实际使用的节点，不重新取；那台机器已不在当时的环境内时报错，不改派。
+     */
+    private fun initJobRuntimeNodes(ctx: InitParamContext) {
+        if (!AtomUtils.isRunEnvSpecifiedBySetting(ctx.pipeline.channelCode)) return
+        val model = ctx.model ?: return
+        val paramMap = ctx.pipelineParamMap
+        val jobs = JobRuntimeResourceUtils.jobsWithOwnResource(model)
+        if (jobs.isEmpty()) {
+            paramMap.remove(JobRuntimeResourceUtils.JOB_RUNTIME_NODES)
+            return
+        }
+        val rerun = !paramMap[PIPELINE_REPLAY_ORIGIN_BUILD_ID]?.value?.toString().isNullOrBlank() ||
+            !paramMap[PIPELINE_RETRY_BUILD_ID]?.value?.toString().isNullOrBlank()
+        val previous = if (rerun) {
+            JobRuntimeResourceUtils.parseJobRuntimeNodes(
+                ctx.startValues?.get(JobRuntimeResourceUtils.JOB_RUNTIME_NODES)
+                    ?: paramMap[JobRuntimeResourceUtils.JOB_RUNTIME_NODES]?.value?.toString()
+            )
+        } else {
+            emptyMap()
+        }
+        val variables by lazy { jobResourceVariables(ctx) }
+        val authUserId = ctx.pipelineAuthorizer ?: ctx.userId
+        // 多个 Job 指向同一个资源时只解析一次，环境里取到的也是同一台
+        val resolved = mutableMapOf<RuntimeResource, JobRuntimeResourceUtils.JobRuntimeNode>()
+        val nodes = linkedMapOf<String, JobRuntimeResourceUtils.JobRuntimeNode>()
+        jobs.forEach { job ->
+            val key = JobRuntimeResourceUtils.jobKey(job) ?: return@forEach
+            val jobName = job.name
+            val raw = (job.dispatchType as CreateAgentIdDispatchType).jobRuntimeResource() ?: return@forEach
+            val resolvedId = raw.resourceId?.let { id ->
+                if (JobRuntimeResourceUtils.isVariable(id)) EnvUtils.parseEnv(id, variables) else id
+            }?.trim()
+            if (resolvedId.isNullOrBlank() || JobRuntimeResourceUtils.isVariable(resolvedId)) {
+                throw ErrorCodeException(
+                    errorCode = ProcessMessageCode.ERROR_JOB_RUNTIME_RESOURCE_UNRESOLVED,
+                    params = arrayOf(jobName)
+                )
+            }
+            val resource = raw.copy(resourceId = resolvedId)
+            nodes[key] = previous[key]?.let { origin -> reuseJobOriginNode(ctx, origin, resource, jobName) }
+                ?: resolved.getOrPut(resource) { resolveJobNode(ctx, resource, jobName, authUserId) }
+        }
+        paramMap[JobRuntimeResourceUtils.JOB_RUNTIME_NODES] = BuildParameters(
+            key = JobRuntimeResourceUtils.JOB_RUNTIME_NODES,
+            value = JobRuntimeResourceUtils.toJson(nodes),
+            readOnly = true
+        )
+    }
+
+    /** Job 运行资源里的变量按本次启动参数解析，`${{x}}` 与 `${{variables.x}}` 都可以引用 */
+    private fun jobResourceVariables(ctx: InitParamContext): Map<String, String> {
+        val vars = HashMap<String, String>()
+        ctx.pipelineParamMap.forEach { (k, v) -> v.value?.toString()?.let { vars[k] = it } }
+        ctx.startValues?.let { vars.putAll(it) }
+        return vars + vars.mapKeys { "variables.${it.key}" }
+    }
+
+    private fun resolveJobNode(
+        ctx: InitParamContext,
+        resource: RuntimeResource,
+        jobName: String,
+        authUserId: String
+    ): JobRuntimeResourceUtils.JobRuntimeNode {
+        val projectId = ctx.pipeline.projectId
+        if (!resource.group) {
+            val agentId = runtimeResourceResolver.resolveAgentHashId(projectId, authUserId, resource)
+                ?.takeIf(String::isNotBlank)
+                ?: throw ErrorCodeException(
+                    errorCode = ProcessMessageCode.ERROR_RUNTIME_RESOURCE_NODE_UNRESOLVED,
+                    params = arrayOf(
+                        runtimeResourceResolver.singleTypeLabel(resource.type),
+                        resource.resourceName ?: resource.resourceId ?: ""
+                    )
+                )
+            return JobRuntimeResourceUtils.JobRuntimeNode(agentHashId = agentId)
+        }
+        val envHashId = resource.envHashId ?: throw ErrorCodeException(
+            errorCode = ProcessMessageCode.ERROR_JOB_RUNTIME_RESOURCE_UNRESOLVED,
+            params = arrayOf(jobName)
+        )
+        val agentId = runtimeResourceResolver.resolveFirstEnvAgentHashId(projectId, authUserId, envHashId)
+            ?: throw ErrorCodeException(
+                errorCode = ProcessMessageCode.ERROR_JOB_RUNTIME_ENV_NO_NODE,
+                params = arrayOf(
+                    jobName,
+                    runtimeResourceResolver.envTypeLabel(resource.type),
+                    resource.resourceName ?: runtimeResourceResolver.getEnvName(projectId, authUserId, envHashId)
+                        ?: envHashId
+                )
+            )
+        return JobRuntimeResourceUtils.JobRuntimeNode(agentHashId = agentId, envHashId = envHashId)
+    }
+
+    /**
+     * 重跑时沿用该 Job 原来使用的节点。原节点来自环境时，必须仍在当时的那个环境内；
+     * 原来是单台、或这次指定的已换成别的资源时，按当前指定重新确定，与设置上的单台资源处理方式相同。
+     */
+    private fun reuseJobOriginNode(
+        ctx: InitParamContext,
+        origin: JobRuntimeResourceUtils.JobRuntimeNode,
+        resource: RuntimeResource,
+        jobName: String
+    ): JobRuntimeResourceUtils.JobRuntimeNode? {
+        val originEnv = origin.envHashId ?: return null
+        if (!resource.group || resource.envHashId != originEnv) return null
+        checkAgentInEnv(
+            ctx = ctx,
+            envHashId = originEnv,
+            resourceName = resource.resourceName,
+            agentId = origin.agentHashId
+        )
+        logger.info("[${ctx.buildId}]|reuse job runtime node|$jobName|${origin.agentHashId}")
+        return origin
     }
 
     /**

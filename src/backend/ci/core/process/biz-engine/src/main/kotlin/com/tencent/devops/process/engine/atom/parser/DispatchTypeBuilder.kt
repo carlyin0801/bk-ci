@@ -27,7 +27,12 @@
 
 package com.tencent.devops.process.engine.atom.parser
 
+import com.tencent.devops.common.api.exception.ErrorCodeException
 import com.tencent.devops.common.pipeline.container.VMBuildContainer
+import com.tencent.devops.common.pipeline.utils.JobRuntimeResourceUtils
+import com.tencent.devops.process.constant.ProcessMessageCode
+import com.tencent.devops.process.engine.service.PipelineContainerService
+import org.slf4j.LoggerFactory
 import com.tencent.devops.common.pipeline.type.DispatchType
 import com.tencent.devops.common.pipeline.type.agent.AgentDispatchType
 import com.tencent.devops.common.pipeline.type.agent.CreateAgentIdDispatchType
@@ -44,9 +49,18 @@ import org.springframework.stereotype.Component
 @Component
 class DispatchTypeBuilder @Autowired constructor(
     private val dispatchTypeParser: DispatchTypeParser,
-    private val buildVariableService: BuildVariableService
+    private val buildVariableService: BuildVariableService,
+    private val pipelineContainerService: PipelineContainerService
 ) {
-    fun getDispatchType(task: PipelineBuildTask, param: VMBuildContainer): DispatchType {
+    /**
+     * @param requireJobNode Job 自己指定了运行资源却找不到启动时记录的节点时是否报错。
+     * 只在申请构建机时要求；关机、强制终止时仍要能组装出派发信息去回收
+     */
+    fun getDispatchType(
+        task: PipelineBuildTask,
+        param: VMBuildContainer,
+        requireJobNode: Boolean = false
+    ): DispatchType {
         val dispatchType: DispatchType
         /**
          * 新版的构建环境直接传入指定的构建机方式
@@ -96,7 +110,24 @@ class DispatchTypeBuilder @Autowired constructor(
             buildId = task.buildId
         )
         dispatchType.replaceVariable(variables)
-        if (dispatchType is CreateAgentIdDispatchType) {
+        if (dispatchType is CreateAgentIdDispatchType && dispatchType.hasJobRuntimeResource()) {
+            // Job 自己指定了运行资源：使用启动时为它确定的节点，不用设置上的节点和工作空间。
+            // 工作空间未填写时为空，即这一次执行节点上的默认目录
+            val node = findJobRuntimeNode(task, param, variables)
+            if (node == null) {
+                if (requireJobNode) {
+                    throw ErrorCodeException(
+                        errorCode = ProcessMessageCode.ERROR_JOB_RUNTIME_RESOURCE_UNRESOLVED,
+                        params = arrayOf(param.name)
+                    )
+                }
+                logger.warn("[${task.buildId}]|${task.containerId}|job runtime node not found")
+            } else {
+                dispatchType.value = node.agentHashId
+                dispatchType.envHashId = node.envHashId?.takeIf { it.isNotBlank() }
+            }
+            dispatchType.workspace = dispatchType.workspace?.takeIf { it.isNotBlank() }
+        } else if (dispatchType is CreateAgentIdDispatchType) {
             // 工作空间两级优先级：Job 级未指定时回落到运行资源级，仍为空则使用 Agent 默认工作空间
             if (dispatchType.workspace.isNullOrBlank()) {
                 dispatchType.workspace = variables[NODE_WORKSPACE]?.takeIf { it.isNotBlank() }
@@ -106,5 +137,32 @@ class DispatchTypeBuilder @Autowired constructor(
             dispatchType.envHashId = variables[NODE_ENV_HASH_ID]?.takeIf { it.isNotBlank() }
         }
         return dispatchType
+    }
+
+    /**
+     * 启动时按编排里的 Job 记录节点。矩阵分裂出的子 Job 是新生成的容器，
+     * 按所属矩阵组的容器取记录，整组使用同一个节点。
+     */
+    private fun findJobRuntimeNode(
+        task: PipelineBuildTask,
+        param: VMBuildContainer,
+        variables: Map<String, String>
+    ): JobRuntimeResourceUtils.JobRuntimeNode? {
+        val nodes = JobRuntimeResourceUtils.parseJobRuntimeNodes(variables[JobRuntimeResourceUtils.JOB_RUNTIME_NODES])
+        if (nodes.isEmpty()) return null
+        val groupId = param.matrixGroupId?.takeIf { it.isNotBlank() }
+            ?: return JobRuntimeResourceUtils.jobKey(param)?.let { nodes[it] }
+        val group = pipelineContainerService.getContainer(
+            projectId = task.projectId,
+            buildId = task.buildId,
+            stageId = task.stageId,
+            containerId = groupId
+        ) ?: return null
+        return listOfNotNull(group.containerHashId, group.jobId)
+            .firstNotNullOfOrNull { key -> key.takeIf { it.isNotBlank() }?.let { nodes[it] } }
+    }
+
+    companion object {
+        private val logger = LoggerFactory.getLogger(DispatchTypeBuilder::class.java)
     }
 }
