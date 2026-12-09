@@ -70,6 +70,7 @@ class JobRuntimeResourceUtilsTest {
             listOf("c-2"),
             JobRuntimeResourceUtils.jobsUsingPipelineResource(oneUsingPipeline).map { it.name }
         )
+        Assertions.assertEquals("c-2", JobRuntimeResourceUtils.missingRuntimeResourceJobNames(oneUsingPipeline))
     }
 
     @Test

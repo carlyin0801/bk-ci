@@ -8,6 +8,7 @@ import com.tencent.devops.common.api.util.JsonUtil
 import com.tencent.devops.common.pipeline.pojo.setting.BuildCancelPolicy
 import com.tencent.devops.common.pipeline.pojo.setting.PipelineRunLockType
 import com.tencent.devops.common.pipeline.pojo.setting.PipelineSetting
+import com.tencent.devops.common.pipeline.pojo.setting.RuntimeResourceType
 import com.tencent.devops.common.pipeline.pojo.setting.Subscription
 import com.tencent.devops.model.process.Tables.T_PIPELINE_SETTING_DRAFT_VERSION
 import com.tencent.devops.model.process.tables.TPipelineSettingDraftVersion
@@ -52,7 +53,12 @@ class PipelineSettingDraftVersionDao {
                 MAX_CON_RUNNING_QUEUE_SIZE,
                 FAIL_IF_VARIABLE_INVALID,
                 BUILD_CANCEL_POLICY,
-                YAML_LOCKED
+                YAML_LOCKED,
+                RUNTIME_RESOURCE_TYPE,
+                RUNTIME_RESOURCE_ID,
+                ENV_HASH_ID,
+                ENV_NAME,
+                RUNTIME_RESOURCE_WORKSPACE
             ).values(
                 setting.projectId,
                 setting.pipelineId,
@@ -75,7 +81,12 @@ class PipelineSettingDraftVersionDao {
                 setting.maxConRunningQueueSize,
                 setting.failIfVariableInvalid,
                 setting.buildCancelPolicy.value,
-                setting.yamlLocked ?: false
+                setting.yamlLocked ?: false,
+                setting.runtimeResourceType.toRecordedCode(),
+                setting.runtimeResourceId,
+                setting.envHashId,
+                setting.envName,
+                setting.runtimeResourceWorkspace
             ).execute()
         }
     }
@@ -123,6 +134,11 @@ class PipelineSettingDraftVersionDao {
                 .set(MAX_CON_RUNNING_QUEUE_SIZE, setting.maxConRunningQueueSize)
                 .set(FAIL_IF_VARIABLE_INVALID, setting.failIfVariableInvalid)
                 .set(BUILD_CANCEL_POLICY, setting.buildCancelPolicy.value)
+                .set(RUNTIME_RESOURCE_TYPE, setting.runtimeResourceType.toRecordedCode())
+                .set(RUNTIME_RESOURCE_ID, setting.runtimeResourceId)
+                .set(ENV_HASH_ID, setting.envHashId)
+                .set(ENV_NAME, setting.envName)
+                .set(RUNTIME_RESOURCE_WORKSPACE, setting.runtimeResourceWorkspace)
             setting.yamlLocked?.let { yamlLocked ->
                 updateStep.set(YAML_LOCKED, yamlLocked)
             }
@@ -170,7 +186,13 @@ class PipelineSettingDraftVersionDao {
                     maxConRunningQueueSize = r.maxConRunningQueueSize,
                     failIfVariableInvalid = r.failIfVariableInvalid,
                     buildCancelPolicy = BuildCancelPolicy.parse(r.buildCancelPolicy),
-                    yamlLocked = r.yamlLocked
+                    yamlLocked = r.yamlLocked,
+                    runtimeResourceRecorded = r.runtimeResourceType != null,
+                    runtimeResourceType = RuntimeResourceType.parse(r.runtimeResourceType),
+                    runtimeResourceId = r.runtimeResourceId,
+                    envHashId = r.envHashId,
+                    envName = r.envName,
+                    runtimeResourceWorkspace = r.runtimeResourceWorkspace
                 )
             }
         }
@@ -178,5 +200,8 @@ class PipelineSettingDraftVersionDao {
 
     companion object {
         private val mapper = PipelineSettingDraftVersionJooqMapper()
+
+        /** 类型列兼作记录标记：NULL 是加列前的历史数据，空串表示当时没有运行资源 */
+        private fun RuntimeResourceType?.toRecordedCode(): String = this?.code ?: ""
     }
 }

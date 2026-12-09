@@ -118,6 +118,20 @@ BEGIN
             COMMENT '回调来源,MODEL-编排,API-接口';
     END IF;
 
+    -- 草稿历史记录当时的运行资源。RUNTIME_RESOURCE_TYPE 为 NULL 是加列前的记录，空串表示当时没有运行资源
+    IF NOT EXISTS(SELECT 1
+                  FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA = db
+                    AND TABLE_NAME = 'T_PIPELINE_SETTING_DRAFT_VERSION'
+                    AND COLUMN_NAME = 'RUNTIME_RESOURCE_TYPE') THEN
+        ALTER TABLE `T_PIPELINE_SETTING_DRAFT_VERSION`
+            ADD COLUMN `RUNTIME_RESOURCE_TYPE` varchar(32) DEFAULT NULL COMMENT '运行资源类型,空串表示无运行资源,NULL表示未记录',
+            ADD COLUMN `RUNTIME_RESOURCE_ID` varchar(256) DEFAULT NULL COMMENT '单体运行资源标识(avatar-id/desktop-id)',
+            ADD COLUMN `ENV_HASH_ID` varchar(256) DEFAULT NULL COMMENT '环境HashId',
+            ADD COLUMN `ENV_NAME` varchar(256) DEFAULT NULL COMMENT '环境名称',
+            ADD COLUMN `RUNTIME_RESOURCE_WORKSPACE` varchar(512) DEFAULT NULL COMMENT '运行资源级工作空间';
+    END IF;
+
     COMMIT;
 END <CI_UBF>
 DELIMITER ;

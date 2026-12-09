@@ -222,7 +222,9 @@ class PipelineSettingVersionService @Autowired constructor(
                 settingInfo = settingInfo,
                 settingVersion = draftSettingVersion,
                 labels = labels,
-                labelNames = labelNames
+                labelNames = labelNames,
+                // 加列前的草稿历史没记录运行资源，回放会整组清空，沿用当前设置
+                replayRuntimeResource = it.runtimeResourceRecorded
             )
         }
         return settingInfo
@@ -235,7 +237,8 @@ class PipelineSettingVersionService @Autowired constructor(
         settingInfo: PipelineSetting,
         settingVersion: PipelineSettingVersion,
         labels: List<String>,
-        labelNames: MutableList<String>
+        labelNames: MutableList<String>,
+        replayRuntimeResource: Boolean = true
     ) {
         settingInfo.version = settingVersion.version
         settingInfo.successSubscriptionList =
@@ -268,11 +271,13 @@ class PipelineSettingVersionService @Autowired constructor(
         settingInfo.failIfVariableInvalid = settingVersion.failIfVariableInvalid
         settingInfo.buildCancelPolicy = settingVersion.buildCancelPolicy ?: settingInfo.buildCancelPolicy
         // 运行资源四选一，整组回放，避免混用不同版本的类型与标识
-        settingInfo.envHashId = settingVersion.envHashId
-        settingInfo.envName = settingVersion.envName
-        settingInfo.runtimeResourceType = settingVersion.runtimeResourceType
-        settingInfo.runtimeResourceId = settingVersion.runtimeResourceId
-        settingInfo.runtimeResourceWorkspace = settingVersion.runtimeResourceWorkspace
+        if (replayRuntimeResource) {
+            settingInfo.envHashId = settingVersion.envHashId
+            settingInfo.envName = settingVersion.envName
+            settingInfo.runtimeResourceType = settingVersion.runtimeResourceType
+            settingInfo.runtimeResourceId = settingVersion.runtimeResourceId
+            settingInfo.runtimeResourceWorkspace = settingVersion.runtimeResourceWorkspace
+        }
         // YAML 禁用按版本生效，以版本自身的值为准
         settingInfo.yamlLocked = settingVersion.yamlLocked ?: settingInfo.yamlLocked
         if (settingInfo.labels.isNotEmpty() && settingInfo.labels != labels && userId != null) {

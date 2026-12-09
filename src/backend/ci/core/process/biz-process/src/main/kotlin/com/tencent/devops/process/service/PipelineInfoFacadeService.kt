@@ -71,6 +71,8 @@ import com.tencent.devops.common.pipeline.pojo.TemplateInstanceField
 import com.tencent.devops.common.pipeline.pojo.TemplateVariable
 import com.tencent.devops.common.pipeline.pojo.element.atom.BeforeDeleteParam
 import com.tencent.devops.common.pipeline.pojo.setting.PipelineSetting
+import com.tencent.devops.common.pipeline.type.agent.CreateAgentIdDispatchType
+import com.tencent.devops.common.pipeline.utils.JobRuntimeResourceUtils
 import com.tencent.devops.common.pipeline.pojo.transfer.TransferActionType
 import com.tencent.devops.common.pipeline.pojo.transfer.TransferBody
 import com.tencent.devops.common.pipeline.pojo.transfer.YamlWithVersion
@@ -85,6 +87,7 @@ import com.tencent.devops.process.constant.ProcessMessageCode.ERROR_MAX_PIPELINE
 import com.tencent.devops.process.constant.ProcessMessageCode.ERROR_NO_PERMISSION_PLUGIN_IN_TEMPLATE
 import com.tencent.devops.process.constant.ProcessMessageCode.ILLEGAL_PIPELINE_MODEL_JSON
 import com.tencent.devops.process.constant.ProcessMessageCode.USER_NEED_PIPELINE_X_PERMISSION
+import com.tencent.devops.process.engine.atom.AtomUtils
 import com.tencent.devops.process.engine.compatibility.BuildPropertyCompatibilityTools
 import com.tencent.devops.process.engine.dao.PipelineBuildSummaryDao
 import com.tencent.devops.process.engine.dao.PipelineInfoDao
@@ -109,6 +112,7 @@ import com.tencent.devops.process.pojo.template.TemplateType
 import com.tencent.devops.process.service.label.PipelineGroupService
 import com.tencent.devops.process.service.pipeline.MatrixConcurrencyCheckService
 import com.tencent.devops.process.service.pipeline.PipelineSettingFacadeService
+import com.tencent.devops.process.service.pipeline.RuntimeResourceResolver
 import com.tencent.devops.process.service.pipeline.PipelineTransferYamlService
 import com.tencent.devops.process.service.pipeline.version.PipelineRunEnvOsChangeResolver
 import com.tencent.devops.process.service.template.v2.PipelineTemplateInfoService
@@ -174,7 +178,8 @@ class PipelineInfoFacadeService @Autowired constructor(
     private val publicVarGroupService: PublicVarGroupService,
     private val pipelineRunEnvOsChangeResolver: PipelineRunEnvOsChangeResolver,
     private val pipelineYamlBranchTimerService: PipelineYamlBranchTimerService,
-    private val matrixConcurrencyCheckService: MatrixConcurrencyCheckService
+    private val matrixConcurrencyCheckService: MatrixConcurrencyCheckService,
+    private val runtimeResourceResolver: RuntimeResourceResolver
 ) {
 
     @Value("\${process.deletedPipelineStoreDays:30}")
@@ -574,14 +579,9 @@ class PipelineInfoFacadeService @Autowired constructor(
                 )
             }
 
-            // 创作流必须绑定运行资源：数字分身、数字分身环境、云桌面、云桌面环境四选一
-            if (channelCode == ChannelCode.CREATIVE_STREAM && setting?.runtimeResource() == null) {
-                throw ErrorCodeException(
-                    statusCode = Response.Status.BAD_REQUEST.statusCode,
-                    errorCode = CommonMessageCode.ERROR_NEED_PARAM_,
-                    params = arrayOf(PipelineSetting::runtimeResourceType.name)
-                )
-            }
+            // 流水线级运行资源可以不填。还有将要运行的 Job 没自己指定时必须填；
+            // Job 上选了类型却没选对象、或变量格式不对，同样不能创建
+            checkRuntimeResources(channelCode, model, setting)
 
             // 检查用户是否有插件的使用权限
             if (model.srcTemplateId != null) {
@@ -2012,6 +2012,45 @@ class PipelineInfoFacadeService @Autowired constructor(
         )
 
         return info
+    }
+
+    /**
+     * 流水线级运行资源和 Job 上的运行资源一起看。
+     * 每个将要运行的 Job 都自己指定了，或者这条流水线还没有这类 Job 时，流水线级可以不填。
+     */
+    private fun checkRuntimeResources(channelCode: ChannelCode, model: Model, setting: PipelineSetting?) {
+        if (!AtomUtils.isRunEnvSpecifiedBySetting(channelCode)) return
+        val invalid = JobRuntimeResourceUtils.invalidJobResources(model).firstOrNull()
+        if (invalid != null) {
+            val (job, reason) = invalid
+            when (reason) {
+                JobRuntimeResourceUtils.InvalidReason.EMPTY -> {
+                    val type = (job.dispatchType as CreateAgentIdDispatchType).runtimeResourceType
+                    throw ErrorCodeException(
+                        errorCode = ProcessMessageCode.ERROR_JOB_RUNTIME_RESOURCE_EMPTY,
+                        params = arrayOf(
+                            job.name,
+                            if (type?.group == true) {
+                                runtimeResourceResolver.envTypeLabel(type)
+                            } else {
+                                runtimeResourceResolver.singleTypeLabel(type)
+                            }
+                        )
+                    )
+                }
+
+                JobRuntimeResourceUtils.InvalidReason.BAD_VARIABLE -> throw ErrorCodeException(
+                    errorCode = ProcessMessageCode.ERROR_JOB_RUNTIME_RESOURCE_BAD_VARIABLE,
+                    params = arrayOf(job.name)
+                )
+            }
+        }
+        if (JobRuntimeResourceUtils.needPipelineResource(model) && setting?.runtimeResource() == null) {
+            throw ErrorCodeException(
+                errorCode = ProcessMessageCode.ERROR_JOB_NO_RUNTIME_RESOURCE,
+                params = arrayOf(JobRuntimeResourceUtils.missingRuntimeResourceJobNames(model))
+            )
+        }
     }
 
     companion object {

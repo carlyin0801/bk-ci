@@ -125,7 +125,10 @@ class PipelineVersionValidator @Autowired constructor(
         // 每个将要运行的 Job 都自己指定了运行资源时，设置上的运行资源用不上，填没填、能不能用都不挡发布
         if (!JobRuntimeResourceUtils.needPipelineResource(model)) return
         val resource = pipelineSettingWithoutVersion.runtimeResource()
-            ?: throw ErrorCodeException(errorCode = ProcessMessageCode.ERROR_JOB_NO_RUNTIME_RESOURCE)
+            ?: throw ErrorCodeException(
+                errorCode = ProcessMessageCode.ERROR_JOB_NO_RUNTIME_RESOURCE,
+                params = arrayOf(JobRuntimeResourceUtils.missingRuntimeResourceJobNames(model))
+            )
         if (resource.group) validateTimerMembers(model, resource)
         // 查询身份与定时触发一致：用流水线授权人，没有授权人时才退回操作人。
         // 节点归属按不过滤权限的接口判定，避免把「授权人没有该节点使用权」误判成「节点已被移出环境」

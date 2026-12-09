@@ -453,7 +453,8 @@ class PipelineVersionFacadeService @Autowired constructor(
             pipelineAsCodeSettings = pipelineAsCodeSettings,
             labels = request.labels
         ).also { setting ->
-            // 新建时必须选运行资源；旧入参只带 envHashId 时按环境资源兼容处理
+            // 运行资源可以不填，由创建时按 Job 是否都已自己指定来校验。
+            // 旧入参只带 envHashId 时按环境资源兼容处理
             val runtimeResource = request.runtimeResource
                 ?: request.envHashId?.takeIf { it.isNotBlank() }?.let { RuntimeResource(resourceId = it) }
             runtimeResource?.let(setting::applyRuntimeResource)

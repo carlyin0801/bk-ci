@@ -1759,6 +1759,11 @@ CREATE TABLE IF NOT EXISTS `T_PIPELINE_SETTING_DRAFT_VERSION`(
     `FAIL_IF_VARIABLE_INVALID`           bit(1)                 DEFAULT NULL COMMENT '是否配置流水线变量值超长时终止执行',
     `BUILD_CANCEL_POLICY`                varchar(32)            DEFAULT 'EXECUTE_PERMISSION' COMMENT '构建取消权限策略:EXECUTE_PERMISSION-执行权限用户可取消,RESTRICTED-仅触发人/拥有流水线管理权限可取消',
     `YAML_LOCKED`                        bit(1)                 DEFAULT b'0' COMMENT 'YAML是否禁用',
+    `RUNTIME_RESOURCE_TYPE`              varchar(32)            DEFAULT NULL COMMENT '运行资源类型,空串表示无运行资源,NULL表示未记录',
+    `RUNTIME_RESOURCE_ID`                varchar(256)           DEFAULT NULL COMMENT '单体运行资源标识(avatar-id/desktop-id)',
+    `ENV_HASH_ID`                        varchar(256)           DEFAULT NULL COMMENT '环境HashId',
+    `ENV_NAME`                           varchar(256)           DEFAULT NULL COMMENT '环境名称',
+    `RUNTIME_RESOURCE_WORKSPACE`         varchar(512)           DEFAULT NULL COMMENT '运行资源级工作空间',
     PRIMARY KEY (`PROJECT_ID`, `PIPELINE_ID`, `VERSION`, `DRAFT_VERSION`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_bin COMMENT ='流水线草稿基础配置版本表';
 

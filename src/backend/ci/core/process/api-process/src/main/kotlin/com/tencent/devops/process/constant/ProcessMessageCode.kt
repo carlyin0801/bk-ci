@@ -594,15 +594,15 @@ object ProcessMessageCode {
     const val ERROR_RUNTIME_RESOURCE_NODE_ENV_UNKNOWN = "2101514"
     // 原构建运行的{0}[{1}]不在当前绑定的{2}[{3}]内，无法重跑原构建，请直接执行流水线
     const val ERROR_RUNTIME_RESOURCE_ORIGIN_NODE_NOT_IN_ENV = "2101515"
-    // 存在创作任务没有运行资源。
+    // 以下 Job 没有运行资源：{0}。请在这些 Job 上指定，或在流水线设置中填写。
     const val ERROR_JOB_NO_RUNTIME_RESOURCE = "2101516"
-    // Job[{0}]的运行资源无法确定，这次不开始。
+    // Job[{0}]的运行资源无法确定，这次不开始。请检查填写是否正确，变量需能解析成具体资源。
     const val ERROR_JOB_RUNTIME_RESOURCE_UNRESOLVED = "2101517"
     // Job[{0}]：请选择{1}。
     const val ERROR_JOB_RUNTIME_RESOURCE_EMPTY = "2101518"
-    // Job[{0}]：请输入有效的变量格式
+    // Job[{0}]的运行资源变量格式不正确。请输入一整条变量引用，例如 ${{变量名}}。
     const val ERROR_JOB_RUNTIME_RESOURCE_BAD_VARIABLE = "2101519"
-    // Job[{0}]使用的{1}[{2}]内没有可用的运行节点，这次不开始。
+    // Job[{0}]使用的{1}[{2}]内没有可用的运行节点。请添加节点，或为该 Job 更换运行资源。
     const val ERROR_JOB_RUNTIME_ENV_NO_NODE = "2101520"
     // 定时触发[{0}]：请选择{1}。
     const val ERROR_TIMER_TRIGGER_MEMBER_EMPTY = "2101521"

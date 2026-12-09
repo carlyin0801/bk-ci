@@ -217,11 +217,14 @@ class DispatchTransfer @Autowired(required = false) constructor(
      * `pool-name` 的历史缺省值（docker、操作系统名、self）不算指定。
      */
     private fun jobRuntimeResource(runsOn: RunsOn): Triple<RuntimeResourceType, String?, String?>? {
+        val avatarId = runsOn.avatarId?.trim()?.takeIf { it.isNotEmpty() }
+        val desktopId = runsOn.desktopId?.trim()?.takeIf { it.isNotEmpty() }
+        val poolId = runsOn.poolId?.trim()?.takeIf { it.isNotEmpty() }
         val poolName = runsOn.poolName?.trim()?.takeIf { it.isNotEmpty() && it !in RESERVED_POOL_NAMES }
         val specified = listOfNotNull(
-            runsOn.avatarId?.trim()?.takeIf { it.isNotEmpty() }?.let { "avatar-id" },
-            runsOn.desktopId?.trim()?.takeIf { it.isNotEmpty() }?.let { "desktop-id" },
-            runsOn.poolId?.trim()?.takeIf { it.isNotEmpty() }?.let { "pool-id" },
+            avatarId?.let { "avatar-id" },
+            desktopId?.let { "desktop-id" },
+            poolId?.let { "pool-id" },
             poolName?.let { "pool-name" }
         )
         if (specified.size > 1) {
@@ -231,9 +234,9 @@ class DispatchTransfer @Autowired(required = false) constructor(
             )
         }
         return when {
-            !runsOn.avatarId.isNullOrBlank() -> Triple(RuntimeResourceType.AVATAR, runsOn.avatarId.trim(), null)
-            !runsOn.desktopId.isNullOrBlank() -> Triple(RuntimeResourceType.DESKTOP, runsOn.desktopId.trim(), null)
-            !runsOn.poolId.isNullOrBlank() -> Triple(RuntimeResourceType.AVATAR_GROUP, runsOn.poolId.trim(), null)
+            avatarId != null -> Triple(RuntimeResourceType.AVATAR, avatarId, null)
+            desktopId != null -> Triple(RuntimeResourceType.DESKTOP, desktopId, null)
+            poolId != null -> Triple(RuntimeResourceType.AVATAR_GROUP, poolId, null)
             poolName != null && JobRuntimeResourceUtils.isVariable(poolName) ->
                 Triple(RuntimeResourceType.AVATAR_GROUP, poolName, null)
             poolName != null -> Triple(RuntimeResourceType.AVATAR_GROUP, null, poolName)

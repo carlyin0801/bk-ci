@@ -3,6 +3,7 @@ package com.tencent.devops.process.pojo.setting
 import com.tencent.devops.common.api.pojo.PipelineAsCodeSettings
 import com.tencent.devops.common.pipeline.pojo.setting.BuildCancelPolicy
 import com.tencent.devops.common.pipeline.pojo.setting.PipelineRunLockType
+import com.tencent.devops.common.pipeline.pojo.setting.RuntimeResourceType
 import com.tencent.devops.common.pipeline.pojo.setting.Subscription
 import io.swagger.v3.oas.annotations.media.Schema
 
@@ -51,7 +52,19 @@ data class PipelineSettingDraftVersion(
     @get:Schema(title = "构建取消权限策略", required = false)
     val buildCancelPolicy: BuildCancelPolicy?,
     @get:Schema(title = "YAML是否禁用", required = false)
-    val yamlLocked: Boolean? = null
+    val yamlLocked: Boolean? = null,
+    @get:Schema(title = "是否记录了运行资源，加列前的草稿历史为 false", required = false)
+    val runtimeResourceRecorded: Boolean = false,
+    @get:Schema(title = "运行资源类型", required = false)
+    val runtimeResourceType: RuntimeResourceType? = null,
+    @get:Schema(title = "单体运行资源标识(avatar-id/desktop-id)", required = false)
+    val runtimeResourceId: String? = null,
+    @get:Schema(title = "环境hashId", required = false)
+    val envHashId: String? = null,
+    @get:Schema(title = "环境名称", required = false)
+    val envName: String? = null,
+    @get:Schema(title = "运行资源级工作空间", required = false)
+    val runtimeResourceWorkspace: String? = null
 ) {
     companion object {
         fun convertFromDraftVersion(draft: PipelineSettingDraftVersion): PipelineSettingVersion {
@@ -75,7 +88,12 @@ data class PipelineSettingDraftVersion(
                 pipelineAsCodeSettings = draft.pipelineAsCodeSettings,
                 failIfVariableInvalid = draft.failIfVariableInvalid,
                 buildCancelPolicy = draft.buildCancelPolicy,
-                yamlLocked = draft.yamlLocked
+                yamlLocked = draft.yamlLocked,
+                envHashId = draft.envHashId,
+                envName = draft.envName,
+                runtimeResourceType = draft.runtimeResourceType,
+                runtimeResourceId = draft.runtimeResourceId,
+                runtimeResourceWorkspace = draft.runtimeResourceWorkspace
             )
         }
     }

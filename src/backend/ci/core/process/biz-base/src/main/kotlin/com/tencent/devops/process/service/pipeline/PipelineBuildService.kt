@@ -561,7 +561,10 @@ class PipelineBuildService(
         val agentIdValue = when {
             // 没有运行资源、也没有带节点，却仍有 Job 要用设置上的运行资源：这些 Job 没有节点，整次不开始
             resource == null && startedAgentId == null && runEnvBySetting && ctx.model != null ->
-                throw ErrorCodeException(errorCode = ProcessMessageCode.ERROR_JOB_NO_RUNTIME_RESOURCE)
+                throw ErrorCodeException(
+                    errorCode = ProcessMessageCode.ERROR_JOB_NO_RUNTIME_RESOURCE,
+                    params = arrayOf(JobRuntimeResourceUtils.missingRuntimeResourceJobNames(ctx.model!!))
+                )
             // 没有绑定运行资源：沿用启动方传入的节点
             resource == null -> startedAgentId
             // 绑定环境只圈定了范围，到底在哪台机器上执行由触发方选定；触发方没传就是接入方的问题，直接拒绝启动，

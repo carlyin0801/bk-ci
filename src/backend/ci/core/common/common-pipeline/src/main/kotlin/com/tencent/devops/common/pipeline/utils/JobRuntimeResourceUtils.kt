@@ -77,6 +77,22 @@ object JobRuntimeResourceUtils {
         resourceJobs(model).any { it.containerEnabled() && it.ownResource() == null }
 
     /**
+     * 仍要使用流水线设置上运行资源的 Job 名称，只给错误提示用。
+     * 名称为空时依次用 jobId、容器 id。过多时只列出前面几个。
+     */
+    fun missingRuntimeResourceJobNames(model: Model, limit: Int = 8): String {
+        val names = jobsUsingPipelineResource(model).map { job ->
+            job.name.takeIf { it.isNotBlank() }
+                ?: job.jobId?.takeIf { it.isNotBlank() }
+                ?: job.id?.takeIf { it.isNotBlank() }
+                ?: "-"
+        }
+        if (names.isEmpty()) return "-"
+        val shown = names.take(limit).joinToString(", ")
+        return if (names.size > limit) "$shown..." else shown
+    }
+
+    /**
      * 启动时要不要指定运行节点。手动执行、定时启动范围、子流水线调用、发布用同一个判定。
      * [resource] 为流水线设置上的运行资源，未填写时为空。
      */

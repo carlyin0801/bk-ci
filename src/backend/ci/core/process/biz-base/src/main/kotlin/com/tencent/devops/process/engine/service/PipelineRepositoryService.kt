@@ -2305,9 +2305,9 @@ class PipelineRepositoryService constructor(
     }
 
     /**
-     * 本次保存没带运行资源时沿用库里已有的值。
-     * 主表在五个字段全空时本就不动；版本表每次新插一行，不补的话这一版快照里运行资源为空，
-     * 和主表对不上，之后按最新版本判断「变更前的运行资源」也会出错。
+     * 改名、通知这类入口的请求里没有运行资源，保存前把库里的值补回来。
+     * 存储按本次入参整组覆盖，不补就会把已经保存的运行资源清掉。
+     * 编排保存是另一条链路，请求里没带就表示用户清空了，不能走这里。
      * 原样拷贝存储字段，不经过 [PipelineSetting.applyRuntimeResource]，避免把存量数据补出类型。
      */
     private fun PipelineSetting.withRuntimeResourceOf(old: PipelineSetting?): PipelineSetting {

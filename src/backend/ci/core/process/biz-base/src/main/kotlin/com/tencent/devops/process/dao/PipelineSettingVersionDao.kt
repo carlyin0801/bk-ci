@@ -139,14 +139,12 @@ class PipelineSettingVersionDao {
                 .set(FAIL_IF_VARIABLE_INVALID, setting.failIfVariableInvalid)
                 .set(BUILD_CANCEL_POLICY, setting.buildCancelPolicy.value)
 
-            // 类型为空也要整组覆盖，五个字段都空时才不动
-            if (setting.runtimeResource() != null) {
-                insert.set(RUNTIME_RESOURCE_TYPE, setting.runtimeResourceType?.code)
-                    .set(RUNTIME_RESOURCE_ID, setting.runtimeResourceId)
-                    .set(ENV_HASH_ID, setting.envHashId)
-                    .set(ENV_NAME, setting.envName)
-                    .set(RUNTIME_RESOURCE_WORKSPACE, setting.runtimeResourceWorkspace)
-            }
+            // 按本次入参整组覆盖，五个字段都空就是清空。请求里没带时，调用前要先补上库里的值
+            insert.set(RUNTIME_RESOURCE_TYPE, setting.runtimeResourceType?.code)
+                .set(RUNTIME_RESOURCE_ID, setting.runtimeResourceId)
+                .set(ENV_HASH_ID, setting.envHashId)
+                .set(ENV_NAME, setting.envName)
+                .set(RUNTIME_RESOURCE_WORKSPACE, setting.runtimeResourceWorkspace)
             setting.yamlLocked?.let { yamlLocked ->
                 insert.set(YAML_LOCKED, yamlLocked)
             }
@@ -179,14 +177,12 @@ class PipelineSettingVersionDao {
                     JsonUtil.toJson(self, false)
                 })
                 .set(FAIL_IF_VARIABLE_INVALID, setting.failIfVariableInvalid)
-            // 类型为空也要整组覆盖，五个字段都空时才不动
-            if (setting.runtimeResource() != null) {
-                updateStep.set(RUNTIME_RESOURCE_TYPE, setting.runtimeResourceType?.code)
-                    .set(RUNTIME_RESOURCE_ID, setting.runtimeResourceId)
-                    .set(ENV_HASH_ID, setting.envHashId)
-                    .set(ENV_NAME, setting.envName)
-                    .set(RUNTIME_RESOURCE_WORKSPACE, setting.runtimeResourceWorkspace)
-            }
+            // 草稿反复保存走更新。没传运行资源就是清空，不能留着上一版的类型和标识
+            updateStep.set(RUNTIME_RESOURCE_TYPE, setting.runtimeResourceType?.code)
+                .set(RUNTIME_RESOURCE_ID, setting.runtimeResourceId)
+                .set(ENV_HASH_ID, setting.envHashId)
+                .set(ENV_NAME, setting.envName)
+                .set(RUNTIME_RESOURCE_WORKSPACE, setting.runtimeResourceWorkspace)
             setting.yamlLocked?.let { yamlLocked ->
                 updateStep.set(YAML_LOCKED, yamlLocked)
             }

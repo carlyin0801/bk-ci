@@ -103,15 +103,13 @@ class PipelineSettingDao {
             setting.pipelineAsCodeSettings?.let { self ->
                 insert.set(PIPELINE_AS_CODE_SETTINGS, JsonUtil.toJson(self, false))
             }
-            // 运行资源四选一，切换类型时必须整组覆盖，否则会残留上一次选择的标识。
-            // 五个字段都为空时不碰库里的值，避免通知、基础设置等入口保存时把运行资源抹掉。
-            if (setting.runtimeResource() != null) {
-                insert.set(RUNTIME_RESOURCE_TYPE, setting.runtimeResourceType?.code)
-                    .set(RUNTIME_RESOURCE_ID, setting.runtimeResourceId)
-                    .set(ENV_HASH_ID, setting.envHashId)
-                    .set(ENV_NAME, setting.envName)
-                    .set(RUNTIME_RESOURCE_WORKSPACE, setting.runtimeResourceWorkspace)
-            }
+            // 运行资源四选一，按本次入参整组覆盖，五个字段都空就是清空。
+            // 通知、改名等入口的请求里没有这几个字段，调用前要先把库里的值补上，否则会把运行资源清掉。
+            insert.set(RUNTIME_RESOURCE_TYPE, setting.runtimeResourceType?.code)
+                .set(RUNTIME_RESOURCE_ID, setting.runtimeResourceId)
+                .set(ENV_HASH_ID, setting.envHashId)
+                .set(ENV_NAME, setting.envName)
+                .set(RUNTIME_RESOURCE_WORKSPACE, setting.runtimeResourceWorkspace)
             // yamlLocked 传空不更新，避免非 YAML 链路的保存覆盖 YAML 禁用状态
             setting.yamlLocked?.let { self ->
                 insert.set(YAML_LOCKED, self)
