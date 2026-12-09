@@ -3805,7 +3805,16 @@
               } ]
             },
             "when" : {
-              "enum" : [ "always", "success", "failure", "cancel" ]
+              "oneOf" : [ {
+                "enum" : [ "always", "success", "failure", "cancel" ]
+              }, {
+                "type" : "array",
+                "minItems" : 1,
+                "uniqueItems" : true,
+                "items" : {
+                  "enum" : [ "always", "success", "failure", "cancel" ]
+                }
+              } ]
             },
             "with" : {
               "type" : "object"

@@ -636,6 +636,9 @@ object ProcessMessageCode {
     // 触发器容器不支持配置收尾步骤
     const val ERROR_PIPELINE_JOB_POST_STEP_ON_TRIGGER = "2101697"
 
+    // 收尾步骤运行时机至少选择一项
+    const val ERROR_PIPELINE_JOB_POST_STEP_RUN_WHEN_EMPTY = "2101701"
+
     const val BK_SUCCESSFULLY_DISTRIBUTED = "bkSuccessfullyDistributed" // 跨项目构件分发成功，共分发了{0}个文件
     const val BK_SUCCESSFULLY_FAILED = "bkSuccessfullyFailed" // 跨项目构件分发失败，
     const val BK_NO_MATCH_FILE_DISTRIBUTE = "bkNoMatchFileDistribute" // 匹配不到待分发的文件: {0}

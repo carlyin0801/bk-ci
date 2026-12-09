@@ -220,7 +220,7 @@ object YamlObjects {
             name = step["name"]?.toString(),
             id = step["id"]?.toString(),
             ifField = step["if"],
-            whenField = step["when"]?.toString(),
+            whenField = step["when"],
             ifModify = if (step["if-modify"] is List<*>) {
                 val ifModifyList = step["if-modify"] as List<*>
                 ifModifyList.map { it.toString() }.toList()

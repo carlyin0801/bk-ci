@@ -35,6 +35,7 @@ import com.tencent.devops.common.pipeline.Model
 import com.tencent.devops.common.pipeline.container.MutexGroup
 import com.tencent.devops.common.pipeline.container.NormalContainer
 import com.tencent.devops.common.pipeline.container.VMBuildContainer
+import com.tencent.devops.common.pipeline.pojo.element.JobPostRunWhen
 import com.tencent.devops.common.pipeline.pojo.element.atom.BeforeDeleteParam
 import com.tencent.devops.process.TestBase
 import com.tencent.devops.process.constant.ProcessMessageCode
@@ -446,6 +447,47 @@ class DefaultModelCheckPluginTest : TestBase() {
             checkPlugin.checkModelIntegrity(model, projectId, userId)
         }
         Assertions.assertEquals(ProcessMessageCode.ERROR_PIPELINE_MODEL_COMPONENT_NUM_TOO_LARGE, actual.errorCode)
+    }
+
+    /** 收尾步骤运行时机多选至少选一项 */
+    @Test
+    fun `checkJobPostStepEmptyRunWhen`() {
+        stubPostStepConfig()
+        val model = genModel(stageSize = 1, jobSize = 1, elementSize = 2)
+        model.stages[1].containers[0].elements.last().additionalOptions?.apply {
+            jobPostStepFlag = true
+            runWhen = emptyList()
+        }
+        val actual = Assertions.assertThrows(ErrorCodeException::class.java) {
+            checkPlugin.checkModelIntegrity(model, projectId, userId)
+        }
+        Assertions.assertEquals(ProcessMessageCode.ERROR_PIPELINE_JOB_POST_STEP_RUN_WHEN_EMPTY, actual.errorCode)
+    }
+
+    /** 多选保存时去重并按规范顺序排列；未配置的保持null */
+    @Test
+    fun `checkJobPostStepRunWhenNormalized`() {
+        stubPostStepConfig()
+        val cases = listOf(
+            listOf(JobPostRunWhen.ON_CANCEL, JobPostRunWhen.ON_FAILURE, JobPostRunWhen.ON_CANCEL) to
+                listOf(JobPostRunWhen.ON_FAILURE, JobPostRunWhen.ON_CANCEL),
+            listOf(JobPostRunWhen.ON_CANCEL) to listOf(JobPostRunWhen.ON_CANCEL),
+            JobPostRunWhen.ALL.reversed() to JobPostRunWhen.ALL,
+            null to null
+        )
+        cases.forEach { (input, expected) ->
+            val model = genModel(stageSize = 1, jobSize = 1, elementSize = 2)
+            val options = model.stages[1].containers[0].elements.last().additionalOptions!!.apply {
+                jobPostStepFlag = true
+                runWhen = input
+            }
+            try {
+                checkPlugin.checkModelIntegrity(model, projectId, userId)
+            } catch (ignore: ErrorCodeException) {
+                Assertions.assertEquals(ProcessMessageCode.ERROR_ATOM_RUN_BUILD_ENV_INVALID, ignore.errorCode)
+            }
+            Assertions.assertEquals(expected, options.runWhen, "runWhen of $input")
+        }
     }
 
     private fun stubPostStepConfig(maxPostTaskNum: Int = 5, forbiddenAtoms: String = "") {

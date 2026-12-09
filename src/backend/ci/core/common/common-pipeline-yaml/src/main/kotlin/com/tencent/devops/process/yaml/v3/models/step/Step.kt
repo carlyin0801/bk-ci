@@ -44,10 +44,10 @@ data class Step(
     val ifField: IfField?,
     /**
      * #13602 运行时机，**仅在job的`post-steps`下有效**：判定主步骤区结束时冻结的Job主状态。
-     * 取值见[com.tencent.devops.common.pipeline.pojo.element.JobPostRunWhen.yamlValue]。
+     * 标量或列表（多选，命中任一即运行），取值见[com.tencent.devops.common.pipeline.pojo.element.JobPostRunWhen.yamlValue]。
      */
     @JsonProperty("when")
-    val whenField: String? = null,
+    val whenField: Any? = null,
     @JsonProperty("if-modify")
     val ifModify: List<String>? = null,
     val uses: String?,

@@ -190,7 +190,11 @@ object ControlUtils {
             // #13602 用户编排的收尾步骤只认 runWhen。
             // 收尾步骤的 post-action 也会带 jobPostStepFlag（取消门禁 / 成败隔离要用），
             // 但那是插件自己的收尾回调，执行与否走 elementPostInfo 那条路，不能用 runWhen 判。
-            skip = checkJobPostStepSkip(additionalOptions.runWhen, containerFinalStatus, message)
+            skip = checkJobPostStepSkip(
+                runWhen = JobPostRunWhen.resolve(additionalOptions.runWhen),
+                jobFinalStatus = containerFinalStatus,
+                message = message
+            )
         } else when {
             // [只有前面有任务失败时才运行]，之前存在失败的任务（包含失败自动跳过的情况）
             // 用户取消不是失败。失败继续会让 hasFailedTaskInSuccessContainer 为真，
@@ -250,27 +254,29 @@ object ControlUtils {
     }
 
     /**
-     * Job收尾步骤的运行时机判定：拿[runWhen]与主步骤区冻结下来的Job主状态[jobFinalStatus]比对。
+     * Job收尾步骤的运行时机判定：拿[runWhen]与主步骤区冻结下来的Job主状态[jobFinalStatus]比对，命中任一即运行。
      *
      * 「Job失败时」按Job主状态判而非「是否存在失败过的步骤」——被「失败时继续」放过的失败不会让Job判失败，
      * 因此也不触发收尾，这与主步骤「前序失败时」默认不把跳过的失败算作失败是同一口径。
      * 超时属失败终态（[BuildStatus.isFailure]含[BuildStatus.isTimeout]），会命中「Job失败时」。
+     * 三项全选时任何终态都会命中其一，即「总是运行」。
      */
     private fun checkJobPostStepSkip(
-        runWhen: JobPostRunWhen?,
+        runWhen: List<JobPostRunWhen>,
         jobFinalStatus: BuildStatus,
         message: StringBuilder
     ): Boolean {
-        val skip = when (runWhen ?: JobPostRunWhen.DEFAULT) {
-            JobPostRunWhen.ALWAYS -> false
-            JobPostRunWhen.ON_SUCCESS -> jobFinalStatus.isFailure() || jobFinalStatus.isCancel()
-            JobPostRunWhen.ON_FAILURE -> !jobFinalStatus.isFailure()
-            JobPostRunWhen.ON_CANCEL -> !jobFinalStatus.isCancel()
+        val skip = runWhen.none { mode ->
+            when (mode) {
+                JobPostRunWhen.ON_SUCCESS -> !jobFinalStatus.isFailure() && !jobFinalStatus.isCancel()
+                JobPostRunWhen.ON_FAILURE -> jobFinalStatus.isFailure()
+                JobPostRunWhen.ON_CANCEL -> jobFinalStatus.isCancel()
+            }
         }
         message.append(
             I18nUtil.getCodeLanMessage(
                 messageCode = BK_JOB_POST_STEP_RUN_WHEN,
-                params = arrayOf((runWhen ?: JobPostRunWhen.DEFAULT).name, jobFinalStatus.name)
+                params = arrayOf(runWhen.joinToString(",") { it.name }, jobFinalStatus.name)
             ) + " skip=$skip"
         )
         return skip

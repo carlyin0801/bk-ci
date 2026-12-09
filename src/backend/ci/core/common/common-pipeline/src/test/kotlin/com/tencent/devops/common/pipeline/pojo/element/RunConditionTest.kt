@@ -34,7 +34,7 @@ class RunConditionTest {
     fun `job post step always passes cancel gate`() {
         JobPostRunWhen.values().forEach { runWhen ->
             Assertions.assertTrue(
-                ElementAdditionalOptions(jobPostStepFlag = true, runWhen = runWhen).runEvenCancel(),
+                ElementAdditionalOptions(jobPostStepFlag = true, runWhen = listOf(runWhen)).runEvenCancel(),
                 "runEvenCancel of $runWhen"
             )
         }

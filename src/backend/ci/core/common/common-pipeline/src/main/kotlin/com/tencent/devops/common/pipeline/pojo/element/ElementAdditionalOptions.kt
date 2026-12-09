@@ -67,8 +67,11 @@ data class ElementAdditionalOptions(
     var elementPostInfo: ElementPostInfo? = null,
     @get:Schema(title = "是否为Job收尾步骤（YAML: post-steps）", required = false)
     var jobPostStepFlag: Boolean? = null,
-    @get:Schema(title = "Job收尾步骤的运行时机（YAML: when），仅收尾步骤有效，不配按ALWAYS", required = false)
-    var runWhen: JobPostRunWhen? = null,
+    @get:Schema(
+        title = "Job收尾步骤的运行时机（YAML: when），多选，命中任一即运行；仅收尾步骤有效，不配按全选（总是运行）",
+        required = false
+    )
+    var runWhen: List<JobPostRunWhen>? = null,
     @get:Schema(title = "是否设置自定义环境变量", required = false)
     @Deprecated("不需要判断是否开启env，使用新字段")
     val enableCustomEnv: Boolean? = true,

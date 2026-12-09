@@ -45,6 +45,8 @@ import com.tencent.devops.common.pipeline.extend.ModelCheckPlugin
 import com.tencent.devops.common.pipeline.pojo.BuildFormProperty
 import com.tencent.devops.common.pipeline.pojo.PipelineRunEnvOsCheckParam
 import com.tencent.devops.common.pipeline.pojo.element.Element
+import com.tencent.devops.common.pipeline.pojo.element.ElementAdditionalOptions
+import com.tencent.devops.common.pipeline.pojo.element.JobPostRunWhen
 import com.tencent.devops.common.pipeline.pojo.element.RunCondition
 import com.tencent.devops.common.pipeline.pojo.element.agent.ManualReviewUserTaskElement
 import com.tencent.devops.common.pipeline.pojo.element.atom.BeforeDeleteParam
@@ -345,7 +347,8 @@ open class DefaultModelCheckPlugin constructor(
      *
      * 1. 触发器容器没有主步骤终态可言，不允许配置收尾步骤；
      * 2. 收尾步骤数量单独设限，同时仍计入Job的总步数配额；
-     * 3. 收尾步骤运行时Job结论已定，此时再挂起会拖住已终态Job的资源释放，故禁用挂起类插件。
+     * 3. 收尾步骤运行时Job结论已定，此时再挂起会拖住已终态Job的资源释放，故禁用挂起类插件；
+     * 4. 运行时机[ElementAdditionalOptions.runWhen]多选至少选一项，保存时去重并按规范顺序排列。
      */
     private fun checkJobPostSteps(container: Container) {
         val postSteps = container.fetchPostSteps()
@@ -370,7 +373,19 @@ open class DefaultModelCheckPlugin constructor(
                     params = arrayOf(container.name, element.name)
                 )
             }
+            element.additionalOptions?.normalizeRunWhen(container.name, element.name)
         }
+    }
+
+    private fun ElementAdditionalOptions.normalizeRunWhen(containerName: String, elementName: String) {
+        val current = runWhen ?: return
+        if (current.isEmpty()) {
+            throw ErrorCodeException(
+                errorCode = ProcessMessageCode.ERROR_PIPELINE_JOB_POST_STEP_RUN_WHEN_EMPTY,
+                params = arrayOf(containerName, elementName)
+            )
+        }
+        runWhen = JobPostRunWhen.normalize(current)
     }
 
     /** 会把已终态的Job重新挂起的插件与流程控制配置 */

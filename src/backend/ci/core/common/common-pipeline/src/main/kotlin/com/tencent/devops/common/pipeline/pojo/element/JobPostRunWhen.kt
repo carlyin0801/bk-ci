@@ -28,7 +28,8 @@
 package com.tencent.devops.common.pipeline.pojo.element
 
 /**
- * Job收尾步骤(post-steps)的运行时机，对应YAML的`when`标量。
+ * Job收尾步骤(post-steps)的运行时机，对应YAML的`when`（标量或列表）。
+ * [ElementAdditionalOptions.runWhen]为本枚举的多选列表，命中任一即运行；三项全选即「总是运行」。
  *
  * 与主步骤的[RunCondition]是**两套独立的判定**，不要混用：
  * - 主步骤的[RunCondition]判的是「本插件之前的那些主步骤」的成败；
@@ -38,9 +39,6 @@ package com.tencent.devops.common.pipeline.pojo.element
  * 判定入口统一收敛到[com.tencent.devops.process.engine.control.ControlUtils.checkTaskSkip]的收尾分支。
  */
 enum class JobPostRunWhen(val yamlValue: String) {
-    /** 总是运行：主步骤区到达任意终态（成功/失败/取消/超时）都运行。未配置时的默认值 */
-    ALWAYS("always"),
-
     /** Job成功时 */
     ON_SUCCESS("success"),
 
@@ -51,19 +49,51 @@ enum class JobPostRunWhen(val yamlValue: String) {
     ON_CANCEL("cancel");
 
     companion object {
-        /** 未配置[ElementAdditionalOptions.runWhen]时按[ALWAYS]处理（产品规范：默认值ALWAYS） */
-        val DEFAULT = ALWAYS
+        /** YAML里「总是运行」的写法，等价于三项全选 */
+        const val YAML_ALWAYS = "always"
 
-        /** YAML `when`标量的合法取值，用于报错提示与JSON Schema对齐 */
-        val yamlValues: List<String> = values().map { it.yamlValue }
+        /** 全部运行时机，顺序即规范顺序，落库与导出都按它排。未配置时按全选处理（产品规范：默认总是运行） */
+        val ALL: List<JobPostRunWhen> = values().toList()
+
+        /** YAML `when`的合法取值，用于报错提示与JSON Schema对齐 */
+        val yamlValues: List<String> = listOf(YAML_ALWAYS) + ALL.map { it.yamlValue }
 
         /**
-         * 解析YAML `when`标量。省略（null/空）时返回[DEFAULT]；写了但不认识则返回null由调用方报错。
+         * 解析YAML `when`，兼容标量与列表两种写法，返回规范化后的运行时机。
+         * 省略或`always`时返回[ALL]；空列表、非字符串元素或不认识的取值返回null由调用方报错。
          */
-        fun parseYaml(yamlValue: String?): JobPostRunWhen? {
-            if (yamlValue.isNullOrBlank()) return DEFAULT
+        fun parseYaml(yamlValue: Any?): List<JobPostRunWhen>? = when (yamlValue) {
+            null -> ALL
+            is String -> parseYamlScalar(yamlValue)
+            is Collection<*> -> {
+                val parsed = yamlValue.map { item -> (item as? String)?.takeIf { it.isNotBlank() }?.let(::parseYamlScalar) }
+                if (parsed.isEmpty() || parsed.any { it == null }) null else normalize(parsed.filterNotNull().flatten())
+            }
+            else -> null
+        }
+
+        /** [runWhen]导出为YAML `when`：全选省略，单选出标量，多选出列表 */
+        fun toYaml(runWhen: Collection<JobPostRunWhen>?): Any? {
+            val normalized = resolve(runWhen)
+            return when (normalized.size) {
+                ALL.size -> null
+                1 -> normalized.first().yamlValue
+                else -> normalized.map { it.yamlValue }
+            }
+        }
+
+        /** 实际生效的运行时机：未配置（null或空）按全选处理 */
+        fun resolve(runWhen: Collection<JobPostRunWhen>?): List<JobPostRunWhen> =
+            if (runWhen.isNullOrEmpty()) ALL else normalize(runWhen)
+
+        /** 去重并按规范顺序排列 */
+        fun normalize(runWhen: Collection<JobPostRunWhen>): List<JobPostRunWhen> = ALL.filter { it in runWhen }
+
+        private fun parseYamlScalar(yamlValue: String): List<JobPostRunWhen>? {
             val normalized = yamlValue.trim().lowercase()
-            return values().firstOrNull { it.yamlValue == normalized }
+            if (normalized.isEmpty() || normalized == YAML_ALWAYS) return ALL
+            return ALL.firstOrNull { it.yamlValue == normalized }?.let { listOf(it) }
         }
     }
 }
+

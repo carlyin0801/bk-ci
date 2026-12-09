@@ -758,8 +758,7 @@ class ElementTransfer @Autowired(required = false) constructor(
         }?.apply {
             // #13602 收尾步骤出`when`、主步骤出`if`，两者互斥
             if (element.isJobPostStep()) {
-                this.whenField = element.additionalOptions?.runWhen
-                    ?.nullIfDefault(JobPostRunWhen.DEFAULT)?.yamlValue
+                this.whenField = JobPostRunWhen.toYaml(element.additionalOptions?.runWhen)
             } else {
                 this.ifField = parseStepIfFiled(element)
             }
@@ -791,12 +790,12 @@ class ElementTransfer @Autowired(required = false) constructor(
     }
 
     /**
-     * #13602 解析收尾步骤的`when`标量。
+     * #13602 解析收尾步骤的`when`，标量或列表（多选），返回规范化后的运行时机集合。
      *
      * 收尾步骤不接`if`：它判的是冻结的Job主状态而非前序步骤，`if`的语义在这里无处安放。
      * 与其静悄悄丢掉用户写的`if`（清理类脚本被误当成「总是运行」跑掉是要出事的），不如直接报错让用户改成`when`。
      */
-    private fun parseStepWhenField(step: Step): JobPostRunWhen {
+    private fun parseStepWhenField(step: Step): List<JobPostRunWhen> {
         if (step.ifField != null) {
             throw ModelCreateException(
                 "step(${step.id ?: step.name ?: step.uses}) in post-steps does not support `if`, " +
@@ -805,7 +804,7 @@ class ElementTransfer @Autowired(required = false) constructor(
         }
         return JobPostRunWhen.parseYaml(step.whenField) ?: throw ModelCreateException(
             "invalid `when` value [${step.whenField}] of step(${step.id ?: step.name ?: step.uses}) in post-steps, " +
-                "expect one of ${JobPostRunWhen.yamlValues}"
+                "expect one of ${JobPostRunWhen.yamlValues} or a non-empty list of them"
         )
     }
 

@@ -733,22 +733,26 @@ class ControlUtilsTest : TestBase() {
     }
 
     /**
-     * #13602 收尾步骤按[JobPostRunWhen]判冻结的Job主状态。
+     * #13602 收尾步骤按[JobPostRunWhen]判冻结的Job主状态，多选命中任一即运行：穷举三项的全部非空组合。
      * 关键点：`hasFailedTaskInSuccessContainer`（前序有失败但被「失败时继续」放过）一律不参与判定——
      * 产品口径要求「Job失败时」= Job判失败，被跳过的失败不使Job失败，故不触发。
      */
     @Test
     fun `job post step run when`() {
-        // 冻结的Job主状态 to 各运行时机是否应当运行
-        val expectations = mapOf(
-            BuildStatus.SUCCEED to setOf(JobPostRunWhen.ALWAYS, JobPostRunWhen.ON_SUCCESS),
-            BuildStatus.FAILED to setOf(JobPostRunWhen.ALWAYS, JobPostRunWhen.ON_FAILURE),
-            BuildStatus.CANCELED to setOf(JobPostRunWhen.ALWAYS, JobPostRunWhen.ON_CANCEL)
+        // 冻结的Job主状态 to 命中的运行时机
+        val statusHit = mapOf(
+            BuildStatus.SUCCEED to JobPostRunWhen.ON_SUCCESS,
+            BuildStatus.FAILED to JobPostRunWhen.ON_FAILURE,
+            BuildStatus.EXEC_TIMEOUT to JobPostRunWhen.ON_FAILURE,
+            BuildStatus.CANCELED to JobPostRunWhen.ON_CANCEL
         )
-        expectations.forEach { (jobMainStatus, shouldRunWhens) ->
-            JobPostRunWhen.values().forEach { runWhen ->
+        val combinations = (1 until (1 shl JobPostRunWhen.ALL.size)).map { mask ->
+            JobPostRunWhen.ALL.filterIndexed { index, _ -> mask and (1 shl index) != 0 }
+        }
+        combinations.forEach { runWhen ->
+            statusHit.forEach { (jobMainStatus, hit) ->
                 Assertions.assertEquals(
-                    runWhen !in shouldRunWhens,
+                    hit !in runWhen,
                     ControlUtils.checkTaskSkip(
                         buildId = buildId,
                         additionalOptions = jobPostStepOptions(runWhen = runWhen),
@@ -763,24 +767,26 @@ class ControlUtilsTest : TestBase() {
         }
     }
 
-    /** 不配运行时机的收尾步骤按ALWAYS处理；收尾步骤上误配的runCondition一律不生效 */
+    /** 不配（null或空列表）运行时机的收尾步骤按全选处理；收尾步骤上误配的runCondition一律不生效 */
     @Test
     fun `job post step defaults to always and ignores run condition`() {
-        listOf(BuildStatus.SUCCEED, BuildStatus.FAILED, BuildStatus.CANCELED).forEach { jobMainStatus ->
-            Assertions.assertFalse(
-                ControlUtils.checkTaskSkip(
-                    buildId = buildId,
-                    additionalOptions = jobPostStepOptions(
-                        runWhen = null,
-                        // 主步骤语义下这个条件在成功时会跳过，收尾步骤不该受它影响
-                        runCondition = RunCondition.PRE_TASK_FAILED_ONLY
+        listOf(null, emptyList<JobPostRunWhen>()).forEach { runWhen ->
+            listOf(BuildStatus.SUCCEED, BuildStatus.FAILED, BuildStatus.CANCELED).forEach { jobMainStatus ->
+                Assertions.assertFalse(
+                    ControlUtils.checkTaskSkip(
+                        buildId = buildId,
+                        additionalOptions = jobPostStepOptions(
+                            runWhen = runWhen,
+                            // 主步骤语义下这个条件在成功时会跳过，收尾步骤不该受它影响
+                            runCondition = RunCondition.PRE_TASK_FAILED_ONLY
+                        ),
+                        containerFinalStatus = jobMainStatus,
+                        variables = variables,
+                        hasFailedTaskInSuccessContainer = false
                     ),
-                    containerFinalStatus = jobMainStatus,
-                    variables = variables,
-                    hasFailedTaskInSuccessContainer = false
-                ),
-                "post step without runWhen should always run, job main status is $jobMainStatus"
-            )
+                    "post step with runWhen=$runWhen should always run, job main status is $jobMainStatus"
+                )
+            }
         }
     }
 
@@ -790,7 +796,7 @@ class ControlUtilsTest : TestBase() {
         Assertions.assertTrue(
             ControlUtils.checkTaskSkip(
                 buildId = buildId,
-                additionalOptions = jobPostStepOptions(runWhen = JobPostRunWhen.ALWAYS, enable = false),
+                additionalOptions = jobPostStepOptions(runWhen = JobPostRunWhen.ALL, enable = false),
                 containerFinalStatus = BuildStatus.SUCCEED,
                 variables = variables,
                 hasFailedTaskInSuccessContainer = false
@@ -799,7 +805,7 @@ class ControlUtilsTest : TestBase() {
     }
 
     private fun jobPostStepOptions(
-        runWhen: JobPostRunWhen?,
+        runWhen: List<JobPostRunWhen>?,
         runCondition: RunCondition = RunCondition.PRE_TASK_SUCCESS,
         enable: Boolean = true
     ) = elementAdditionalOptions(enable = enable, runCondition = runCondition).apply {
