@@ -44,6 +44,7 @@ import com.tencent.devops.common.pipeline.enums.TemplateRefType
 import com.tencent.devops.common.pipeline.pojo.TemplateVariable
 import com.tencent.devops.common.pipeline.pojo.element.Element
 import com.tencent.devops.common.pipeline.pojo.element.ElementAdditionalOptions
+import com.tencent.devops.common.pipeline.pojo.element.JobPostRunWhen
 import com.tencent.devops.common.pipeline.pojo.element.OnCancel
 import com.tencent.devops.common.pipeline.pojo.element.PreFailureSkippedAs
 import com.tencent.devops.common.pipeline.pojo.element.RunCondition
@@ -88,6 +89,7 @@ import com.tencent.devops.process.yaml.v3.models.on.RemoteRule
 import com.tencent.devops.process.yaml.v3.models.on.SchedulesRule
 import com.tencent.devops.process.yaml.v3.models.on.TapdRule
 import com.tencent.devops.process.yaml.v3.models.on.TriggerOn
+import com.tencent.devops.process.yaml.v3.models.step.IStep
 import com.tencent.devops.process.yaml.v3.models.step.PreCheckoutStep
 import com.tencent.devops.process.yaml.v3.models.step.PreManualReviewUserTaskElement
 import com.tencent.devops.process.yaml.v3.models.step.Step
@@ -442,63 +444,76 @@ class ElementTransfer @Autowired(required = false) constructor(
     ): MutableList<Element> {
         // 解析service
         val elementList = makeServiceElementList(job)
-        // 解析job steps
-        job.steps!!.forEach { step ->
-            when (step) {
-                is Step -> {
-                    yamlInput.aspectWrapper.setYamlStep4Yaml(
-                        yamlStep = step,
-                        aspectType = PipelineTransferAspectWrapper.AspectType.BEFORE
-                    )
-                    val element: Element = yaml2element(
-                        userId = yamlInput.userId,
-                        step = step,
-                        agentSelector = job.runsOn.agentSelector?.first(),
-                        jobRunsOnType = JobRunsOnType.parse(job.runsOn.poolName)
-                    )
-                    yamlInput.aspectWrapper.setModelElement4Model(
-                        element,
-                        PipelineTransferAspectWrapper.AspectType.AFTER
-                    )
-                    elementList.add(element)
-                }
-
-                is StepTemplate -> {
-                    elementList.add(
-                        StepTemplateElement(
-                            template = TemplateDescriptor(
-                                templateRefType = if (step.templateId != null) {
-                                    TemplateRefType.ID
-                                } else {
-                                    TemplateRefType.PATH
-                                },
-                                templatePath = step.templatePath,
-                                templateRef = step.templateRef,
-                                templateId = step.templateId,
-                                templateVersionName = step.templateVersionName,
-                                templateVariables = step.variables?.map {
-                                    TemplateVariable(
-                                        key = it.key,
-                                        value = it.value.value,
-                                        allowModifyAtStartup = it.value.allowModifyAtStartup ?: false
-                                    )
-                                }
-                            )
-                        )
-                    )
-                }
-            }
-        }
+        // 解析job steps；#13602 收尾步骤(post-steps)固定编排在主步骤之后，引擎据此区分主步骤终态与收尾部分
+        job.steps?.forEach { step -> elementList.add2Yaml(step, job, yamlInput, jobPostStep = false) }
+        job.postSteps?.forEach { step -> elementList.add2Yaml(step, job, yamlInput, jobPostStep = true) }
 
         return elementList
+    }
+
+    private fun MutableList<Element>.add2Yaml(
+        step: IStep,
+        job: Job,
+        yamlInput: YamlTransferInput,
+        jobPostStep: Boolean
+    ) {
+        when (step) {
+            is Step -> {
+                yamlInput.aspectWrapper.setYamlStep4Yaml(
+                    yamlStep = step,
+                    aspectType = PipelineTransferAspectWrapper.AspectType.BEFORE
+                )
+                val element: Element = yaml2element(
+                    userId = yamlInput.userId,
+                    step = step,
+                    agentSelector = job.runsOn.agentSelector?.first(),
+                    jobRunsOnType = JobRunsOnType.parse(job.runsOn.poolName),
+                    jobPostStep = jobPostStep
+                )
+                yamlInput.aspectWrapper.setModelElement4Model(
+                    element,
+                    PipelineTransferAspectWrapper.AspectType.AFTER
+                )
+                add(element)
+            }
+
+            is StepTemplate -> {
+                add(
+                    StepTemplateElement(
+                        template = TemplateDescriptor(
+                            templateRefType = if (step.templateId != null) {
+                                TemplateRefType.ID
+                            } else {
+                                TemplateRefType.PATH
+                            },
+                            templatePath = step.templatePath,
+                            templateRef = step.templateRef,
+                            templateId = step.templateId,
+                            templateVersionName = step.templateVersionName,
+                            templateVariables = step.variables?.map {
+                                TemplateVariable(
+                                    key = it.key,
+                                    value = it.value.value,
+                                    allowModifyAtStartup = it.value.allowModifyAtStartup ?: false
+                                )
+                            }
+                        )
+                    )
+                )
+            }
+        }
     }
 
     fun yaml2element(
         userId: String,
         step: Step,
         agentSelector: String?,
-        jobRunsOnType: JobRunsOnType? = null
+        jobRunsOnType: JobRunsOnType? = null,
+        jobPostStep: Boolean = false
     ): Element {
+        // #13602 收尾步骤判的是冻结的Job主状态，与主步骤那套「扫前序」的运行意图不是一回事：
+        // 收尾步骤只解析runWhen，运行意图的各维度（runCondition/from/skipped-as/on-cancel/附加表达式）一律留空
+        val runWhen = if (jobPostStep) parseStepPostWhen(step) else null
         val preFailureSkippedAs = step.whenField?.preFailureSkippedAs?.let {
             if (it == WhenField.PreFailureSkippedAsValue.FAILURE) {
                 PreFailureSkippedAs.FAILURE
@@ -509,12 +524,16 @@ class ElementTransfer @Autowired(required = false) constructor(
         val onCancel = step.whenField?.onCancel?.let {
             if (it == WhenField.OnCancelValue.CONTINUE) OnCancel.CONTINUE else OnCancel.SKIP
         }
-        val resolved = StepRunConditionResolver.resolve(
-            step = step,
-            preFailureSkippedAs = preFailureSkippedAs,
-            onCancel = onCancel
-        )
-        val runCondition = resolved.runCondition
+        val resolved = if (jobPostStep) {
+            null
+        } else {
+            StepRunConditionResolver.resolve(
+                step = step,
+                preFailureSkippedAs = preFailureSkippedAs,
+                onCancel = onCancel
+            )
+        }
+        val runCondition = resolved?.runCondition
         val continueOnError = Step.ContinueOnErrorType.parse(step.continueOnError)
         val additionalOptions = ElementAdditionalOptions(
             enable = step.enable ?: true,
@@ -535,7 +554,7 @@ class ElementTransfer @Autowired(required = false) constructor(
             } else {
                 null
             },
-            ifExpression = resolved.andExpression,
+            ifExpression = resolved?.andExpression,
             customVariables = if (runCondition == RunCondition.CUSTOM_VARIABLE_MATCH ||
                 runCondition == RunCondition.CUSTOM_VARIABLE_MATCH_NOT_RUN
             ) {
@@ -543,7 +562,9 @@ class ElementTransfer @Autowired(required = false) constructor(
             } else {
                 null
             },
-            manualRetry = step.manualRetry ?: false
+            manualRetry = step.manualRetry ?: false,
+            jobPostStepFlag = jobPostStep.takeIf { it },
+            runWhen = runWhen
         )
 
         // bash
@@ -677,9 +698,23 @@ class ElementTransfer @Autowired(required = false) constructor(
         job: Container,
         projectId: String,
         aspectWrapper: PipelineTransferAspectWrapper
+    ): List<PreStep> = job.fetchMainSteps().model2YamlSteps(projectId, aspectWrapper)
+
+    /**
+     * #13602 Job收尾步骤单独输出到YAML的post-steps下
+     */
+    fun model2YamlPostSteps(
+        job: Container,
+        projectId: String,
+        aspectWrapper: PipelineTransferAspectWrapper
+    ): List<PreStep>? = job.fetchPostSteps().takeIf { it.isNotEmpty() }?.model2YamlSteps(projectId, aspectWrapper)
+
+    private fun List<Element>.model2YamlSteps(
+        projectId: String,
+        aspectWrapper: PipelineTransferAspectWrapper
     ): List<PreStep> {
         val stepList = mutableListOf<PreStep>()
-        job.elements.forEach { element ->
+        forEach { element ->
             aspectWrapper.setModelElement4Model(element, PipelineTransferAspectWrapper.AspectType.BEFORE)
             val step = element2YamlStep(element, projectId)
             aspectWrapper.setYamlStep4Yaml(
@@ -748,8 +783,13 @@ class ElementTransfer @Autowired(required = false) constructor(
 
             else -> element.transferYaml(transferCache.getAtomDefaultValue(uses))
         }?.apply {
-            this.ifField = parseStepIfFiled(element)
-            this.whenField = parseStepWhenFiled(element)
+            // #13602 收尾步骤只出运行时机`when`（标量或列表）；主步骤出运行意图`when`与附加表达式`if`
+            if (element.isJobPostStep()) {
+                this.whenField = JobPostRunWhen.toYaml(element.additionalOptions?.runWhen)
+            } else {
+                this.ifField = parseStepIfFiled(element)
+                this.whenField = parseStepWhenFiled(element)
+            }
             this.enable = element.elementEnabled().nullIfDefault(true)
             this.timeoutMinutes =
                 (element.additionalOptions?.timeoutVar ?: element.additionalOptions?.timeout?.toString()).nullIfDefault(
@@ -775,6 +815,25 @@ class ElementTransfer @Autowired(required = false) constructor(
                 it.value
             }?.ifEmpty { null }
         }
+    }
+
+    /**
+     * #13602 解析收尾步骤的`when`，标量或列表（多选），返回规范化后的运行时机集合。
+     *
+     * 收尾步骤不接`if`：它判的是冻结的Job主状态而非前序步骤，`if`的语义在这里无处安放。
+     * 与其静悄悄丢掉用户写的`if`（清理类脚本被误当成「总是运行」跑掉是要出事的），不如直接报错让用户改成`when`。
+     */
+    private fun parseStepPostWhen(step: Step): List<JobPostRunWhen> {
+        if (step.ifField != null) {
+            throw ModelCreateException(
+                "step(${step.id ?: step.name ?: step.uses}) in post-steps does not support `if`, " +
+                    "use `when` instead, one of ${JobPostRunWhen.yamlValues}"
+            )
+        }
+        return JobPostRunWhen.parseYaml(step.postWhen) ?: throw ModelCreateException(
+            "invalid `when` value [${step.postWhen}] of step(${step.id ?: step.name ?: step.uses}) in post-steps, " +
+                "expect one of ${JobPostRunWhen.yamlValues} or a non-empty list of them"
+        )
     }
 
     private fun parseStepIfFiled(

@@ -39,6 +39,7 @@ import com.tencent.devops.common.pipeline.enums.StageRunCondition
 import com.tencent.devops.common.pipeline.pojo.element.ElementAdditionalOptions
 import com.tencent.devops.common.pipeline.pojo.element.PreFailureSkippedAs
 import com.tencent.devops.common.pipeline.pojo.element.ResolvedRunIntent
+import com.tencent.devops.common.pipeline.pojo.element.JobPostRunWhen
 import com.tencent.devops.common.pipeline.pojo.element.RunCondition
 import com.tencent.devops.common.pipeline.pojo.element.RunConditionNormalizer
 import com.tencent.devops.common.pipeline.pojo.element.StepRunIntent
@@ -48,6 +49,7 @@ import com.tencent.devops.process.constant.ProcessMessageCode.BK_CHECK_JOB_RUN_C
 import com.tencent.devops.process.constant.ProcessMessageCode.BK_CHECK_TASK_RUN_CONDITION
 import com.tencent.devops.process.constant.ProcessMessageCode.BK_CUSTOM_VARIABLES_ARE_ALL_SATISFIED
 import com.tencent.devops.process.constant.ProcessMessageCode.BK_IT_DOES_NOT_RUN_UNLESS_IT_IS_CANCELED
+import com.tencent.devops.process.constant.ProcessMessageCode.BK_JOB_POST_STEP_RUN_WHEN
 import com.tencent.devops.process.constant.ProcessMessageCode.BK_ONLY_WHEN_PREVIOUS_TASK_FAILED_EXCEPT_SKIP
 import com.tencent.devops.process.constant.ProcessMessageCode.BK_ONLY_WHEN_PREVIOUS_TASK_HAS_FAILED
 import com.tencent.devops.process.constant.ProcessMessageCode.BK_PRE_STATE_BUILD_CANCELED
@@ -205,6 +207,16 @@ object ControlUtils {
             )
             return true
         }
+        // #13602 用户编排的收尾步骤只认 runWhen，不走主步骤意图。
+        // 收尾步骤的 post-action 也会带 jobPostStepFlag（取消门禁 / 成败隔离要用），
+        // 但那是插件自己的收尾回调，执行与否走 elementPostInfo 那条路，不能用 runWhen 判。
+        if (additionalOptions?.jobPostStepFlag == true && additionalOptions.elementPostInfo == null) {
+            return checkJobPostStepSkip(
+                runWhen = JobPostRunWhen.resolve(additionalOptions.runWhen),
+                jobFinalStatus = containerFinalStatus,
+                message = message
+            )
+        }
         // 把落库枚举拆回正交的几维。变量匹配保持原比较，不在这里译成表达式
         val intent = RunConditionNormalizer.resolve(additionalOptions)
         val canceled = containerFinalStatus.isCancel()
@@ -322,6 +334,35 @@ object ControlUtils {
             else -> BK_PRE_STATE_PRE_TASK_FAILED
         }
     )
+
+    /**
+     * Job收尾步骤的运行时机判定：拿[runWhen]与主步骤区冻结下来的Job主状态[jobFinalStatus]比对，命中任一即运行。
+     *
+     * 「Job失败时」按Job主状态判而非「是否存在失败过的步骤」——被「失败时继续」放过的失败不会让Job判失败，
+     * 因此也不触发收尾，这与主步骤「前序失败时」默认不把跳过的失败算作失败是同一口径。
+     * 超时属失败终态（[BuildStatus.isFailure]含[BuildStatus.isTimeout]），会命中「Job失败时」。
+     * 三项全选时任何终态都会命中其一，即「总是运行」。
+     */
+    private fun checkJobPostStepSkip(
+        runWhen: List<JobPostRunWhen>,
+        jobFinalStatus: BuildStatus,
+        message: StringBuilder
+    ): Boolean {
+        val skip = runWhen.none { mode ->
+            when (mode) {
+                JobPostRunWhen.ON_SUCCESS -> !jobFinalStatus.isFailure() && !jobFinalStatus.isCancel()
+                JobPostRunWhen.ON_FAILURE -> jobFinalStatus.isFailure()
+                JobPostRunWhen.ON_CANCEL -> jobFinalStatus.isCancel()
+            }
+        }
+        message.append(
+            I18nUtil.getCodeLanMessage(
+                messageCode = BK_JOB_POST_STEP_RUN_WHEN,
+                params = arrayOf(runWhen.joinToString(",") { it.name }, jobFinalStatus.name)
+            ) + " skip=$skip"
+        )
+        return skip
+    }
 
     /**
      * 判断前序范围内是否已出现「算失败」的步骤。

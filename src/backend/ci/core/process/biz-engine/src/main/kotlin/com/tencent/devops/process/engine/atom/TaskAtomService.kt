@@ -43,7 +43,7 @@ import com.tencent.devops.common.log.utils.BuildLogPrinter
 import com.tencent.devops.common.pipeline.enums.BuildStatus
 import com.tencent.devops.common.pipeline.enums.EnvControlTaskType
 import com.tencent.devops.common.pipeline.pojo.element.Element
-import com.tencent.devops.common.pipeline.pojo.element.RunConditionNormalizer
+import com.tencent.devops.common.pipeline.pojo.element.runEvenCancel
 import com.tencent.devops.common.pipeline.pojo.element.market.MarketBuildAtomElement
 import com.tencent.devops.common.pipeline.pojo.element.market.MarketBuildLessAtomElement
 import com.tencent.devops.common.pipeline.pojo.time.BuildRecordTimeCost
@@ -351,7 +351,7 @@ class TaskAtomService @Autowired(required = false) constructor(
             val iAtomTask = SpringContextUtil.getBean(IAtomTask::class.java, task.taskAtom)
             atomResponse = iAtomTask.tryFinish(task = task, runVariables = runVariables, actionType = actionType)
                 .withTerminateCause(terminateCause)
-            val stopFlag = actionType == ActionType.END && !RunConditionNormalizer.runOnCancel(task.additionalOptions)
+            val stopFlag = actionType == ActionType.END && !task.additionalOptions.runEvenCancel()
             log(atomResponse, task, stopFlag)
         } catch (t: BuildTaskException) {
             buildLogPrinter.addRedLine(

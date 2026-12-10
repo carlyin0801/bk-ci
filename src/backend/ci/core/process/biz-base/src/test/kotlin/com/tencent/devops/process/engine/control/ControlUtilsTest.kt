@@ -33,6 +33,7 @@ import com.tencent.devops.common.pipeline.enums.JobRunCondition
 import com.tencent.devops.common.pipeline.enums.StageRunCondition
 import com.tencent.devops.common.pipeline.pojo.element.ElementAdditionalOptions
 import com.tencent.devops.common.pipeline.pojo.element.OnCancel
+import com.tencent.devops.common.pipeline.pojo.element.JobPostRunWhen
 import com.tencent.devops.common.pipeline.pojo.element.RunCondition
 import com.tencent.devops.common.pipeline.pojo.element.PreFailureSkippedAs
 import com.tencent.devops.common.redis.RedisOperation
@@ -983,4 +984,84 @@ class ControlUtilsTest : TestBase() {
         status = status,
         failureSkipped = failureSkipped
     )
+    /**
+     * #13602 收尾步骤按[JobPostRunWhen]判冻结的Job主状态，多选命中任一即运行：穷举三项的全部非空组合。
+     * 关键点：`hasFailedTaskInSuccessContainer`（前序有失败但被「失败时继续」放过）一律不参与判定——
+     * 产品口径要求「Job失败时」= Job判失败，被跳过的失败不使Job失败，故不触发。
+     */
+    @Test
+    fun `job post step run when`() {
+        // 冻结的Job主状态 to 命中的运行时机
+        val statusHit = mapOf(
+            BuildStatus.SUCCEED to JobPostRunWhen.ON_SUCCESS,
+            BuildStatus.FAILED to JobPostRunWhen.ON_FAILURE,
+            BuildStatus.EXEC_TIMEOUT to JobPostRunWhen.ON_FAILURE,
+            BuildStatus.CANCELED to JobPostRunWhen.ON_CANCEL
+        )
+        val combinations = (1 until (1 shl JobPostRunWhen.ALL.size)).map { mask ->
+            JobPostRunWhen.ALL.filterIndexed { index, _ -> mask and (1 shl index) != 0 }
+        }
+        combinations.forEach { runWhen ->
+            statusHit.forEach { (jobMainStatus, hit) ->
+                Assertions.assertEquals(
+                    hit !in runWhen,
+                    ControlUtils.checkTaskSkip(
+                        buildId = buildId,
+                        additionalOptions = jobPostStepOptions(runWhen = runWhen),
+                        containerFinalStatus = jobMainStatus,
+                        variables = variables,
+                        // 被「失败时继续」放过的失败不使Job失败，不应影响收尾步骤的判定
+                        hasFailedTaskInSuccessContainer = true
+                    ),
+                    "skip of $runWhen when job main status is $jobMainStatus"
+                )
+            }
+        }
+    }
+
+    /** 不配（null或空列表）运行时机的收尾步骤按全选处理；收尾步骤上误配的runCondition一律不生效 */
+    @Test
+    fun `job post step defaults to always and ignores run condition`() {
+        listOf(null, emptyList<JobPostRunWhen>()).forEach { runWhen ->
+            listOf(BuildStatus.SUCCEED, BuildStatus.FAILED, BuildStatus.CANCELED).forEach { jobMainStatus ->
+                Assertions.assertFalse(
+                    ControlUtils.checkTaskSkip(
+                        buildId = buildId,
+                        additionalOptions = jobPostStepOptions(
+                            runWhen = runWhen,
+                            // 主步骤语义下这个条件在成功时会跳过，收尾步骤不该受它影响
+                            runCondition = RunCondition.PRE_TASK_FAILED_ONLY
+                        ),
+                        containerFinalStatus = jobMainStatus,
+                        variables = variables,
+                        hasFailedTaskInSuccessContainer = false
+                    ),
+                    "post step with runWhen=$runWhen should always run, job main status is $jobMainStatus"
+                )
+            }
+        }
+    }
+
+    /** 禁用的收尾步骤照常跳过，与运行时机无关 */
+    @Test
+    fun `disabled job post step is skipped`() {
+        Assertions.assertTrue(
+            ControlUtils.checkTaskSkip(
+                buildId = buildId,
+                additionalOptions = jobPostStepOptions(runWhen = JobPostRunWhen.ALL, enable = false),
+                containerFinalStatus = BuildStatus.SUCCEED,
+                variables = variables,
+                hasFailedTaskInSuccessContainer = false
+            )
+        )
+    }
+
+    private fun jobPostStepOptions(
+        runWhen: List<JobPostRunWhen>?,
+        runCondition: RunCondition = RunCondition.PRE_TASK_SUCCESS,
+        enable: Boolean = true
+    ) = elementAdditionalOptions(enable = enable, runCondition = runCondition).apply {
+        jobPostStepFlag = true
+        this.runWhen = runWhen
+    }
 }

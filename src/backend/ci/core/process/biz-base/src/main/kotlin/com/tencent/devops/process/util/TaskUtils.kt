@@ -32,8 +32,8 @@ import com.tencent.devops.common.pipeline.enums.BuildStatus
 import com.tencent.devops.common.pipeline.pojo.element.Element
 import com.tencent.devops.common.pipeline.pojo.element.ElementAdditionalOptions
 import com.tencent.devops.common.pipeline.pojo.element.RunCondition
-import com.tencent.devops.common.pipeline.pojo.element.RunConditionNormalizer
 import com.tencent.devops.common.pipeline.pojo.element.agent.ManualReviewUserTaskElement
+import com.tencent.devops.common.pipeline.pojo.element.runEvenCancel
 import com.tencent.devops.common.redis.RedisOperation
 import com.tencent.devops.common.service.utils.SpringContextUtil
 import com.tencent.devops.process.engine.common.Timeout
@@ -88,6 +88,11 @@ object TaskUtils {
             parentTask?.status == BuildStatus.CANCELED || parentTask?.status == BuildStatus.EXEC_TIMEOUT
         } else if (runCondition == RunCondition.PARENT_TASK_FINISH) {
             parentTask?.status?.isFinish() ?: false
+        } else if (task.isJobPostStep()) {
+            // #13602 收尾步骤的 post-action 生成时会带上 jobPostStepFlag。
+            // 看自身标记即可：父插件是否真正执行过由下方 realExecuteBuildStatusList 兜底，
+            // 此处不再叠加主步骤/Job 级别的条件。
+            true
         } else if (runCondition == RunCondition.PRE_TASK_SUCCESS ||
             runCondition == RunCondition.PRE_TASK_FAILED_BUT_CANCEL
         ) {
@@ -222,6 +227,10 @@ object TaskUtils {
      * 以下仍要认领，否则队头停住，后面的关机插件无法调度：
      * 即使取消也执行的插件、引擎已经选出且尚未开始的 post、引擎侧任务（关机等）、结束节点。
      * 已经在跑的 post 不再下发，避免完成上报和认领交叉时把同一个 post 执行两遍。
+     *
+     * #13602 Job 收尾步骤走 [ElementAdditionalOptions.runEvenCancel] 一并放行：取消标记在整个 Job
+     * 取消期间都存在，若在这里挡住，主步骤被取消后收尾步骤永远认领不到，Job 只能挂到超时。
+     * 收尾步骤到底跑不跑，唯一出口仍是引擎侧的 ControlUtils.checkJobPostStepSkip。
      */
     fun shouldSkipAgentClaimWhenJobCanceling(
         task: PipelineBuildTask,
@@ -231,7 +240,7 @@ object TaskUtils {
             return false
         }
         val options = task.additionalOptions
-        if (RunConditionNormalizer.runOnCancel(options)) {
+        if (options.runEvenCancel()) {
             return false
         }
         if (options?.elementPostInfo != null && !task.status.isRunning()) {

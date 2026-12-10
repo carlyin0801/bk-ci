@@ -77,6 +77,49 @@ class TaskUtilsTest : TestBase() {
         )
     }
 
+    /**
+     * #13602 收尾步骤的post任务只与其父插件（收尾步骤）是否真正执行过有关，
+     * 不再叠加主步骤算出的Job终态与「失败继续」标识
+     */
+    @Test
+    fun `post task of job post step only depends on its parent`() {
+        val parentTaskId = "e-post-step-parent"
+        val postStepOptions = elementAdditionalOptions().copy(jobPostStepFlag = true)
+        val postTaskOptions = elementAdditionalOptions(
+            runCondition = RunCondition.PRE_TASK_SUCCESS,
+            elementPostInfo = ElementPostInfo(
+                parentElementId = parentTaskId,
+                parentElementName = "post-step",
+                parentElementJobIndex = 3,
+                postEntryParam = "post.sh",
+                postCondition = "success()"
+            )
+        ).copy(jobPostStepFlag = true)
+        val postTask = genTask(
+            taskId = "e-post-step-post", vmContainer = vmBuildContainer, elementAdditionalOptions = postTaskOptions
+        )
+
+        // 父插件执行过：即使Job已失败、且存在失败继续的插件，post任务仍要运行
+        val executedParent = genTask(
+            taskId = parentTaskId, vmContainer = vmBuildContainer, elementAdditionalOptions = postStepOptions
+        ).copy(taskSeq = 5, status = BuildStatus.FAILED)
+        Assertions.assertTrue(
+            TaskUtils.getPostExecuteFlag(
+                task = postTask, taskList = taskList.plus(executedParent),
+                isContainerFailed = true, hasFailedTaskInInSuccessContainer = true
+            )
+        )
+
+        // 父插件没有真正执行过：post任务不运行
+        val unExecParent = executedParent.copy(status = BuildStatus.UNEXEC)
+        Assertions.assertFalse(
+            TaskUtils.getPostExecuteFlag(
+                task = postTask, taskList = taskList.plus(unExecParent),
+                isContainerFailed = false, hasFailedTaskInInSuccessContainer = false
+            )
+        )
+    }
+
     @Test
     fun isStartVMTask() {
         var taskId = "mockId"
@@ -150,6 +193,12 @@ class TaskUtilsTest : TestBase() {
                 runCondition = RunCondition.PRE_TASK_FAILED_EVEN_CANCEL
             )
         ).copy(status = BuildStatus.RUNNING, taskAtom = "")
+        // #13602 取消标记在整个Job取消期间都在，收尾步骤若被挡住就永远认领不到，Job只能挂到超时
+        val jobPostStep = genTask(
+            taskId = "e-post-step",
+            vmContainer = container,
+            elementAdditionalOptions = elementAdditionalOptions(jobPostStepFlag = true)
+        ).copy(status = BuildStatus.QUEUE_CACHE, taskAtom = "")
         val shutdown = genTask(taskId = "stopVM-1", vmContainer = container)
             .copy(status = BuildStatus.QUEUE_CACHE, taskAtom = "dispatchVMShutdownTaskAtom", taskSeq = 1)
         val endPoint = genTask(taskId = VMUtils.genEndPointTaskId(1), vmContainer = container)
@@ -160,6 +209,7 @@ class TaskUtilsTest : TestBase() {
         Assertions.assertFalse(TaskUtils.shouldSkipAgentClaimWhenJobCanceling(post, jobCanceling = true))
         Assertions.assertTrue(TaskUtils.shouldSkipAgentClaimWhenJobCanceling(runningPost, jobCanceling = true))
         Assertions.assertFalse(TaskUtils.shouldSkipAgentClaimWhenJobCanceling(evenCancel, jobCanceling = true))
+        Assertions.assertFalse(TaskUtils.shouldSkipAgentClaimWhenJobCanceling(jobPostStep, jobCanceling = true))
         Assertions.assertFalse(TaskUtils.shouldSkipAgentClaimWhenJobCanceling(shutdown, jobCanceling = true))
         Assertions.assertFalse(TaskUtils.shouldSkipAgentClaimWhenJobCanceling(endPoint, jobCanceling = true))
     }

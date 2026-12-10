@@ -45,7 +45,10 @@ data class PreStep(
     @get:Schema(title = "if")
     @JsonProperty("if")
     var ifField: Any? = null,
-    @get:Schema(title = "when")
+    @get:Schema(
+        title = "when",
+        description = "steps下为运行意图（标量或对象）；post-steps下为收尾运行时机（标量或列表，多选）"
+    )
     @JsonProperty("when")
     var whenField: Any? = null,
     @get:Schema(title = "if-modify")

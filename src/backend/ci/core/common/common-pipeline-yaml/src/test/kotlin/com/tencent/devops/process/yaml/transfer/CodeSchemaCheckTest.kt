@@ -323,6 +323,54 @@ class CodeSchemaCheckTest {
         }
     }
 
+    /** 主步骤与收尾步骤共用 steps 定义：标量 / 对象 / 非空数组三种 `when` 同 Job 共存 */
+    @Test
+    fun `main step when and post step when coexist in one job`() {
+        Assertions.assertDoesNotThrow {
+            codeSchemaCheck.check(whenYaml(mainWhen = "{status: failure, from: [build], on-cancel: continue}"))
+        }
+        Assertions.assertDoesNotThrow { codeSchemaCheck.check(whenYaml(mainWhen = "always", postWhen = "cancel")) }
+    }
+
+    @Test
+    fun `invalid when shapes are rejected by schema`() {
+        listOf(
+            whenYaml(postWhen = "[]"),
+            whenYaml(postWhen = "[failure, failure]"),
+            whenYaml(mainWhen = "{status: failure, skipped: true}"),
+            whenYaml(mainWhen = "{from: [build]}")
+        ).forEach { yaml ->
+            assertThrows<PipelineTransferException> { codeSchemaCheck.check(yaml) }
+        }
+    }
+
+    private fun whenYaml(mainWhen: String = "success", postWhen: String = "[failure, cancel]") = """
+        version: v3.0
+        name: step-when
+        on:
+          manual: enabled
+        stages:
+          - name: stage-1
+            jobs:
+              job1:
+                runs-on:
+                  pool-name: docker
+                steps:
+                  - id: build
+                    uses: linuxScript@1.*
+                    with:
+                      script: echo build
+                  - uses: linuxScript@1.*
+                    when: $mainWhen
+                    with:
+                      script: echo notify
+                post-steps:
+                  - uses: linuxScript@1.*
+                    when: $postWhen
+                    with:
+                      script: echo cleanup
+    """.trimIndent()
+
     /**
      * 从资源文件读取内容
      */

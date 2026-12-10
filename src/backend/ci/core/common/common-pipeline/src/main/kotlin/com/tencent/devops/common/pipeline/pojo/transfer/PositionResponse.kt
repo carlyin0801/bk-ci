@@ -44,6 +44,8 @@ data class PositionResponse(
     var jobId: String? = null,
     @get:Schema(title = "当定位到STEP时有效，表示step下标")
     var stepIndex: Int? = null,
+    @get:Schema(title = "当定位到JOB,STEP时有效，表示落在Job的收尾步骤(post-steps)区域内")
+    var jobPostStep: Boolean? = null,
     @get:Schema(title = "当定位到STEP时有效，拿到对应的element元素")
     var element: Element? = null,
     @get:Schema(title = "转换错误")

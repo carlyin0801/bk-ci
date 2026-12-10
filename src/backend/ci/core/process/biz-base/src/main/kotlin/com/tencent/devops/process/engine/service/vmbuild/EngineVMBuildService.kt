@@ -59,8 +59,8 @@ import com.tencent.devops.common.pipeline.enums.BuildTaskStatus
 import com.tencent.devops.common.pipeline.pojo.BuildParameters
 import com.tencent.devops.common.pipeline.pojo.JobHeartbeatRequest
 import com.tencent.devops.common.pipeline.pojo.element.Element
-import com.tencent.devops.common.pipeline.pojo.element.RunCondition
-import com.tencent.devops.common.pipeline.pojo.element.RunConditionNormalizer
+import com.tencent.devops.common.pipeline.pojo.element.ElementAdditionalOptions
+import com.tencent.devops.common.pipeline.pojo.element.runEvenCancel
 import com.tencent.devops.common.pipeline.pojo.element.agent.LinuxScriptElement
 import com.tencent.devops.common.pipeline.pojo.element.agent.WindowsScriptElement
 import com.tencent.devops.common.pipeline.pojo.time.BuildRecordTimeCost
@@ -690,10 +690,8 @@ class EngineVMBuildService @Autowired(required = false) constructor(
             buildStatus
         } else {
             val cancelFlag = TaskUtils.isJobCancelFlag(redisOperation, buildId, vmSeqId)
-            val runCondition = startUpVMTask.additionalOptions?.runCondition
-            val failedEvenCancelFlag = runCondition == RunCondition.PRE_TASK_FAILED_EVEN_CANCEL
             // 判断开机插件是否被取消
-            if (!failedEvenCancelFlag && cancelFlag) {
+            if (!startUpVMTask.additionalOptions.runEvenCancel() && cancelFlag) {
                 BuildStatus.CANCELED
             } else {
                 buildStatus
@@ -737,7 +735,8 @@ class EngineVMBuildService @Autowired(required = false) constructor(
 
             // #13581 取消过程中禁止认领普通插件。插件执行很快时，当前插件完成后 Agent 会立刻 claim 下一个，
             // 若此时取消集合已被清掉或取消瞬间没有 RUNNING 插件，Job 会继续跑完。
-            // PRE_TASK_FAILED_EVEN_CANCEL / 关机与结束节点仍按原逻辑认领，保证 finally 语义和资源回收。
+            // runEvenCancel（PRE_TASK_FAILED_EVEN_CANCEL 与 #13602 Job 收尾步骤）/ 关机与结束节点
+            // 仍按原逻辑认领，保证 finally 语义、收尾步骤的调度和资源回收。
             // 引擎已经选出的 post 仍要认领，否则它停在 QUEUE_CACHE，Wait_Finish / Clean_Job 无法开始。
             if (shouldSkipClaimWhenJobCanceling(task, buildId, vmSeqId)) {
                 LOG.info(
@@ -969,7 +968,7 @@ class EngineVMBuildService @Autowired(required = false) constructor(
                 result = result,
                 buildInfo = buildInfo,
                 vmSeqId = vmSeqId,
-                runOnCancel = RunConditionNormalizer.runOnCancel(buildTask.additionalOptions)
+                additionalOptions = buildTask.additionalOptions
             )
         } finally {
             redisOperation.delete(key = tCompleteTaskKey)
@@ -982,7 +981,7 @@ class EngineVMBuildService @Autowired(required = false) constructor(
         result: BuildTaskResult,
         buildInfo: BuildInfo,
         vmSeqId: String,
-        runOnCancel: Boolean = false
+        additionalOptions: ElementAdditionalOptions? = null
     ) {
         val projectId = buildInfo.projectId
         val buildId = buildInfo.buildId
@@ -1008,7 +1007,7 @@ class EngineVMBuildService @Autowired(required = false) constructor(
             result = result,
             buildInfo = buildInfo,
             vmSeqId = vmSeqId,
-            runOnCancel = runOnCancel
+            additionalOptions = additionalOptions
         )
         val endParam = TaskBuildEndParam(
             projectId = buildInfo.projectId,
@@ -1134,7 +1133,7 @@ class EngineVMBuildService @Autowired(required = false) constructor(
         result: BuildTaskResult,
         buildInfo: BuildInfo,
         vmSeqId: String,
-        runOnCancel: Boolean = false
+        additionalOptions: ElementAdditionalOptions? = null
     ): BuildStatus {
         val buildId = buildInfo.buildId
         val taskId = result.taskId
@@ -1142,7 +1141,11 @@ class EngineVMBuildService @Autowired(required = false) constructor(
         // #13581 除了当前插件 ID，Job 级取消标记也视为取消。避免快插件在取消集合写入前已切到下一插件。
         val cancelFlag = redisOperation.isMember(cancelTaskSetKey, taskId) ||
             TaskUtils.isJobCancelFlag(redisOperation, buildId, vmSeqId)
-        if (cancelFlag && runOnCancel) {
+        val runEvenCancelFlag = additionalOptions.runEvenCancel()
+        // 该标志会在Job收尾时把SUCCEED回置为CANCELED，用于表达「取消后还硬跑完了一些东西」。
+        // #13602 收尾步骤不能写它：Job结论已在主步骤区冻结，收尾段里发生的取消只针对那一个步骤，
+        // 不该把主步骤挣来的成功结论改写掉（产品REQ-PL-017 B2 状态隔离）。
+        if (cancelFlag && runEvenCancelFlag && additionalOptions?.jobPostStepFlag != true) {
             redisOperation.set(
                 key = ContainerUtils.getContainerRunEvenCancelTaskKey(
                     pipelineId = buildInfo.pipelineId,
@@ -1154,7 +1157,7 @@ class EngineVMBuildService @Autowired(required = false) constructor(
             )
         }
         return when {
-            !runOnCancel && cancelFlag -> {
+            !runEvenCancelFlag && cancelFlag -> {
                 // 如果该任务运行时用户点击了取消则将任务的构建状态置为取消状态
                 LOG.warn("ENGINE|$buildId|BCT_CANCEL_NOT_FINISH|${buildInfo.projectId}|job#$vmSeqId|$taskId")
                 BuildStatus.CANCELED

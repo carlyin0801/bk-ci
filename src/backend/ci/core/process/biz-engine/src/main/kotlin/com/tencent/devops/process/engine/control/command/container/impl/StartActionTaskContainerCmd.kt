@@ -38,7 +38,7 @@ import com.tencent.devops.common.log.utils.BuildLogPrinter
 import com.tencent.devops.common.pipeline.enums.BuildStatus
 import com.tencent.devops.common.pipeline.enums.EnvControlTaskType
 import com.tencent.devops.common.pipeline.pojo.element.ElementPostInfo
-import com.tencent.devops.common.pipeline.pojo.element.RunConditionNormalizer
+import com.tencent.devops.common.pipeline.pojo.element.runEvenCancel
 import com.tencent.devops.common.pipeline.utils.BuildStatusSwitcher
 import com.tencent.devops.common.redis.RedisOperation
 import com.tencent.devops.common.web.utils.I18nUtil
@@ -173,9 +173,12 @@ class StartActionTaskContainerCmd(
         actionType: ActionType,
         commandContext: ContainerContext
     ) {
-        // 当task声明了「取消后仍运行」且task被用户取消时则写入标志到redis中
-        val runEvenCancel = RunConditionNormalizer.runOnCancel(waitToDoTask.additionalOptions)
-        if (actionType == ActionType.END && runEvenCancel) {
+        // 当task配置了取消后仍要运行的条件且task被用户取消时则写入标志到redis中，
+        // 这类任务跑完不能把Job结论改回成功，需要靠该标志在Job收尾时回置为取消。
+        // #13602 收尾步骤除外：Job结论已在主步骤区冻结，收尾跑没跑都不该把它改写成取消
+        if (actionType == ActionType.END && !waitToDoTask.isJobPostStep() &&
+            waitToDoTask.additionalOptions.runEvenCancel()
+        ) {
             val container = commandContext.container
             val timeoutSec = Timeout.transMinuteTimeoutToSec(container.controlOption.jobControlOption.timeout)
             redisOperation.set(
@@ -204,10 +207,17 @@ class StartActionTaskContainerCmd(
         var toDoTask: PipelineBuildTask? = null
         var continueWhenFailure = false // 失败继续
         var needTerminate = isTerminate(containerContext) // 是否终止类型
+        // #13602 中止发生时，Job收尾步骤是否仍有机会调度
+        var postStepSchedulable = FastKillUtils.isPostStepSchedulableCode(containerContext.event.errorCode)
         var breakFlag = false
         val containerTasks = containerContext.containerTasks
         val actionType = containerContext.event.actionType
         for ((index, t) in containerTasks.withIndex()) {
+            // #13602 任务按taskSeq有序，收尾步骤连续排在主步骤之后（保存时归一化保证）。
+            // 走到第一个收尾步骤时，主步骤区已扫描完毕，此刻的容器状态就是要冻结下来的Job主状态。
+            if (t.isJobPostStep() && containerContext.jobMainStatus == null) {
+                containerContext.jobMainStatus = containerContext.buildStatus
+            }
             // 此处pause状态由构建机[PipelineVMBuildService.claim]认领任务遇到需要暂停任务时更新为PAUSE。
             if (t.status.isPause()) { // 若为暂停，则要确保拿到的任务为stopVM-关机或者空任务发送next stage任务
                 toDoTask = findNextTaskAfterPause(containerContext, currentTask = t)
@@ -220,11 +230,16 @@ class StartActionTaskContainerCmd(
                 breakFlag = actionType.isStartOrRefresh()
                 // 如果是要终止，则需要拿出当前任务进行终止
                 toDoTask = findRunningTask(containerContext, currentTask = t)
-            } else if (t.status.isFailure() || t.status.isCancel()) {
+            } else if ((t.status.isFailure() || t.status.isCancel()) && t.affectJobConclusion()) {
+                // #13579 Job下已有取消态的插件时，它就是Container取消状态的抓手。
+                // #13602 收尾步骤不参与Job结论，自然也不能充当这个抓手，故一并放在本分支内
                 if (t.status.isCancel() && containerContext.canceledTaskId == null) {
                     containerContext.canceledTaskId = t.taskId
                 }
-                needTerminate = needTerminate || TaskUtils.isStartVMTask(t) // #4301 构建机启动失败，就需要终止[P0]
+                if (TaskUtils.isStartVMTask(t)) {
+                    needTerminate = true // #4301 构建机启动失败，就需要终止[P0]
+                    postStepSchedulable = false // 构建机都没起来，收尾步骤也无处可跑
+                }
                 // 当前任务已经失败or取消，并且没有设置[失败继续]的， 设置给容器最终FAILED状态
                 if (!ControlUtils.continueWhenFailure(t.additionalOptions)) {
                     containerContext.buildStatus = BuildStatusSwitcher.jobStatusMaker.forceFinish(t.status, fastKill)
@@ -242,6 +257,7 @@ class StartActionTaskContainerCmd(
                     hasFailedTaskInSuccessContainer = continueWhenFailure,
                     containerContext = containerContext,
                     needTerminate = needTerminate,
+                    postStepSchedulable = postStepSchedulable,
                     contextMap = containerContext.variables.plus(
                         pipelineContextService.buildContext(
                             projectId = containerContext.container.projectId,
@@ -286,6 +302,12 @@ class StartActionTaskContainerCmd(
         }
         return toDoTask
     }
+
+    /**
+     * #13602 Job的结论只由主步骤部分决定，在[ContainerContext.jobMainStatus]处冻结。
+     * 收尾步骤无论成功、失败还是被取消，都不参与Job结论的计算。
+     */
+    private fun PipelineBuildTask.affectJobConclusion() = !isJobPostStep()
 
     private fun isTerminate(containerContext: ContainerContext): Boolean {
         return containerContext.event.actionType.isTerminate() ||
@@ -333,11 +355,13 @@ class StartActionTaskContainerCmd(
         hasFailedTaskInSuccessContainer: Boolean,
         containerContext: ContainerContext,
         needTerminate: Boolean,
+        postStepSchedulable: Boolean,
         contextMap: Map<String, String>
     ): PipelineBuildTask? {
         val source = containerContext.event.source
         var toDoTask: PipelineBuildTask? = null
-        if (containerContext.event.actionType == ActionType.END) {
+        // #13602 收尾段内到达的取消不改写已冻结的Job结论——它针对的是当前这一个收尾步骤，不是整个Job
+        if (containerContext.event.actionType == ActionType.END && !isJobPostStep()) {
             containerContext.buildStatus = BuildStatus.CANCELED
         }
         val containerTasks = containerContext.containerTasks
@@ -384,14 +408,18 @@ class StartActionTaskContainerCmd(
                     currentTask = this,
                     isTerminate = needTerminate,
                     isContainerFailed = containerContext.buildStatus.isFailure(),
-                    hasFailedTaskInSuccessContainer = hasFailedTaskInSuccessContainer
+                    hasFailedTaskInSuccessContainer = hasFailedTaskInSuccessContainer,
+                    postStepSchedulable = postStepSchedulable
                 )
                 LOG.info("ENGINE|$buildId|$source|CONTAINER_POST_TASK|$stageId|j($containerId)|${toDoTask?.taskId}")
             }
 
             // Job 超时（USER_JOB_OUTTIME_LIMIT）同样走这条分支：超时的目的就是让 Job 停下来，
-            // 此时构建机可能已被回收，放行任何步骤都会让它停在 QUEUE_CACHE 把 Job 拖住。
-            needTerminate -> { // 构建环境启动失败或者是启动成功但后续Agent挂掉导致心跳超时
+            // 主步骤一律不放行（含「总是运行」），否则会停在 QUEUE_CACHE 把 Job 拖住。
+            // #13602 收尾步骤例外：Job超时、FastKill这类中止现场还在，正是最需要抓现场与清理的时刻，
+            // 收尾步骤仍按各自的运行时机调度；构建机没起来时 postStepSchedulable=false，照样不放行
+            needTerminate && !(isJobPostStep() && postStepSchedulable) -> {
+                // 构建环境启动失败或者是启动成功但后续Agent挂掉导致心跳超时
                 LOG.warn("ENGINE|$buildId|$source|TERM_NOT_EXEC|$stageId|j($containerId)|$taskId|$status")
                 val taskStatus = if (status == BuildStatus.QUEUE_CACHE) { // 领取过程中被中断标志为取消
                     BuildStatus.CANCELED
@@ -517,7 +545,7 @@ class StartActionTaskContainerCmd(
             return ControlUtils.checkTaskSkip(
                 buildId = buildId,
                 additionalOptions = additionalOptions,
-                containerFinalStatus = containerContext.buildStatus,
+                containerFinalStatus = conditionBaseStatus(containerContext),
                 variables = contextMap,
                 hasFailedTaskInSuccessContainer = hasFailedTaskInSuccessContainer,
                 preTasks = PreTaskStatus.snapshotOf(containerContext.containerTasks, startPos),
@@ -533,6 +561,8 @@ class StartActionTaskContainerCmd(
         while (++idx < containerContext.containerTasks.size) {
             val it = containerContext.containerTasks[idx]
             if (!VMUtils.isVMTask(it.taskId)) {
+                // 这里是开机前的前瞻扫描：只要后面还有可能要跑的插件就得开机。
+                // 此刻Job主状态尚未产生，按乐观的当前容器状态评估收尾步骤即可
                 skip = ControlUtils.checkTaskSkip(
                     buildId = buildId,
                     additionalOptions = it.additionalOptions,
@@ -554,6 +584,20 @@ class StartActionTaskContainerCmd(
         }
         return skip
     }
+
+    /**
+     * #13602 判运行条件时的基准状态。
+     *
+     * 收尾步骤按主步骤区冻结下来的Job主状态判定，这样同一段收尾里每一步看到的状态都一致，
+     * 也不会被收尾段自身的成败、或收尾段执行期间到达的取消改写（产品REQ-PL-017 M2/M4）。
+     * 主步骤仍用实时累计的容器状态。冻结值由[findTask]扫到第一个收尾步骤时写入，兜底用实时值。
+     */
+    private fun PipelineBuildTask.conditionBaseStatus(containerContext: ContainerContext) =
+        if (isJobPostStep()) {
+            containerContext.jobMainStatus ?: containerContext.buildStatus
+        } else {
+            containerContext.buildStatus
+        }
 
     private fun refreshTaskStatus(
         updateTaskStatusInfos: List<PipelineTaskStatusInfo>,
@@ -640,13 +684,17 @@ class StartActionTaskContainerCmd(
         currentTask: PipelineBuildTask,
         isTerminate: Boolean, // 是否终止
         isContainerFailed: Boolean,
-        hasFailedTaskInSuccessContainer: Boolean
+        hasFailedTaskInSuccessContainer: Boolean,
+        postStepSchedulable: Boolean
     ): PipelineBuildTask? {
         // 添加Post action标识打印
         addPostTipLog(currentTask)
+        // #13602 收尾步骤在Job超时、FastKill下仍会被调度，它自带的post-action必须跟着走完，
+        // 否则详情页会出现「收尾步骤跑了、它的POST却是未执行」的割裂，清理也只做了一半
+        val postStepExempt = currentTask.isJobPostStep() && postStepSchedulable
         // 终止情况下，[post action]只适用于stopVM-关机任务, 其他的设置为未执行,并打印日志
         // #5806 解决构建worker进程异常结束退出时，可能PostAction还会被startVM-xxxx任务捡起来，因此需要对其状态进行设置
-        if (isTerminate && currentTask.taskId != VMUtils.genStopVMTaskId(currentTask.taskSeq)) {
+        if (isTerminate && !postStepExempt && currentTask.taskId != VMUtils.genStopVMTaskId(currentTask.taskSeq)) {
             pipelineTaskService.updateTaskStatus(currentTask, currentTask.starter, BuildStatus.UNEXEC)
             buildLogPrinter.addYellowLine(
                 buildId = currentTask.buildId,

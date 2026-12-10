@@ -459,6 +459,7 @@ object ScriptYmlUtils {
                     // 检测job env合法性
                     StreamEnvUtils.checkEnv(preJob.env)
 
+                    val stepIdSet = mutableSetOf<String>()
                     val services = mutableListOf<Service>()
                     preJob.services?.forEach { (key, value) ->
                         services.add(
@@ -481,7 +482,9 @@ object ScriptYmlUtils {
                             services = services,
                             ifField = formatIfField(preJob.ifField),
                             ifModify = preJob.ifModify,
-                            steps = preStepsToSteps(index, preJob.steps, transferData),
+                            steps = preStepsToSteps(index, preJob.steps, transferData, stepIdSet),
+                            postSteps = preStepsToSteps(index, preJob.postSteps, transferData, stepIdSet, postStep = true)
+                                .ifEmpty { null },
                             timeoutMinutes = preJob.timeoutMinutes,
                             env = preJob.env,
                             continueOnError = preJob.continueOnError,
@@ -555,14 +558,16 @@ object ScriptYmlUtils {
     private fun preStepsToSteps(
         jobId: String,
         oldSteps: List<IPreStep>?,
-        transferData: YamlTransferData?
+        transferData: YamlTransferData?,
+        // #13602 主步骤与收尾步骤同属一个Job，stepId需要在两部分之间共享校验唯一性
+        stepIdSet: MutableSet<String> = mutableSetOf(),
+        postStep: Boolean = false
     ): List<IStep> {
         if (oldSteps == null) {
             return emptyList()
         }
 
         val stepList = mutableListOf<IStep>()
-        val stepIdSet = mutableSetOf<String>()
         oldSteps.forEach { preStep ->
             when (preStep) {
                 is PreStep -> {
@@ -591,7 +596,7 @@ object ScriptYmlUtils {
                     StreamEnvUtils.checkEnv(preStep.env)
 
                     stepList.add(
-                        preStepToStep(preStep, transferData)
+                        preStepToStep(preStep, transferData, postStep)
                     )
                 }
 
@@ -612,9 +617,14 @@ object ScriptYmlUtils {
         return stepList
     }
 
+    /**
+     * @param postStep 是否为`post-steps`下的收尾步骤。`when`在两处同名不同义：
+     * 主步骤是运行意图（标量或对象），收尾步骤是运行时机（标量或列表），必须按所在段落分流解析。
+     */
     fun preStepToStep(
         preStep: PreStep,
-        transferData: YamlTransferData? = null
+        transferData: YamlTransferData? = null,
+        postStep: Boolean = false
     ): Step {
         val taskId = "e-${UUIDUtil.generate()}"
         transferData?.add(taskId, TemplateType.STEP, preStep.yamlMetaData?.templateInfo?.remoteTemplateProjectId)
@@ -623,7 +633,8 @@ object ScriptYmlUtils {
             name = preStep.name,
             id = preStep.id,
             ifField = formatIfField(preStep.ifField),
-            whenField = formatWhenField(preStep.whenField, preStep.name ?: preStep.id),
+            whenField = if (postStep) null else formatWhenField(preStep.whenField, preStep.name ?: preStep.id),
+            postWhen = if (postStep) preStep.whenField else null,
             ifModify = preStep.ifModify,
             uses = preStep.uses,
             namespace = preStep.namespace,

@@ -369,7 +369,8 @@ open class TestBase : BkCiAbstractTest() {
         fromStepIds: List<String>? = null,
         preFailureSkippedAs: PreFailureSkippedAs? = null,
         onCancel: OnCancel? = null,
-        customCondition: String? = nullObject
+        customCondition: String? = nullObject,
+        jobPostStepFlag: Boolean? = null
     ): ElementAdditionalOptions {
         return ElementAdditionalOptions(
             enable = enable,
@@ -381,6 +382,7 @@ open class TestBase : BkCiAbstractTest() {
             retryCount = retryCount,
             elementPostInfo = elementPostInfo,
             customCondition = customCondition,
+            jobPostStepFlag = jobPostStepFlag,
             subscriptionPauseUser = null
         )
     }

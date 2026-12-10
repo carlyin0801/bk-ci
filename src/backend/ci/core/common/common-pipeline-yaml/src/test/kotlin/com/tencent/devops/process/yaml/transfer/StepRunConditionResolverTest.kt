@@ -319,7 +319,30 @@ class StepRunConditionResolverTest {
         }
     }
 
-    private fun parseWhen(raw: Any?) = ScriptYmlUtils.preStepToStep(
-        PreStep(name = "demo", id = null, uses = "demo@latest", with = null, whenField = raw)
-    ).whenField
+    /** Schema 的标量枚举是主步骤与收尾步骤的并集，收尾专用的 cancel 写在主步骤上只能靠这里挡 */
+    @Test
+    fun `post-step only value cancel is rejected on main step`() {
+        Assertions.assertThrows(YamlFormatException::class.java) { parseWhen("cancel") }
+        Assertions.assertThrows(YamlFormatException::class.java) { parseWhen(mapOf("status" to "cancel")) }
+    }
+
+    /** 同名 `when` 在 post-steps 下是运行时机：原样留给收尾解析，不进主步骤意图，也不被它的格式拦下 */
+    @Test
+    fun `post step keeps raw when and skips main step intent`() {
+        listOf<Any>("cancel", listOf("failure", "cancel"), "always").forEach { raw ->
+            val step = toStep(raw, postStep = true)
+            Assertions.assertNull(step.whenField, "post step must not resolve main intent: $raw")
+            Assertions.assertEquals(raw, step.postWhen)
+        }
+        val main = toStep(mapOf("status" to "failure", "from" to listOf("build")), postStep = false)
+        Assertions.assertEquals(WhenField.Status.FAILURE, main.whenField?.status)
+        Assertions.assertNull(main.postWhen)
+    }
+
+    private fun parseWhen(raw: Any?) = toStep(raw, postStep = false).whenField
+
+    private fun toStep(raw: Any?, postStep: Boolean) = ScriptYmlUtils.preStepToStep(
+        preStep = PreStep(name = "demo", id = null, uses = "demo@latest", with = null, whenField = raw),
+        postStep = postStep
+    )
 }

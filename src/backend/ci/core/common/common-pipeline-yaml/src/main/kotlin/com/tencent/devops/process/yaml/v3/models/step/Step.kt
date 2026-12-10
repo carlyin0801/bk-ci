@@ -43,8 +43,16 @@ data class Step(
     val id: String?,
     @JsonProperty("if")
     val ifField: IfField?,
+    /** 主步骤(`steps`)的运行意图；收尾步骤的`when`不走这里，见[postWhen] */
     @JsonProperty("when")
     val whenField: WhenField? = null,
+    /**
+     * #13602 收尾步骤(`post-steps`)的`when`原值：标量或列表（多选，命中任一即运行），
+     * 取值见[com.tencent.devops.common.pipeline.pojo.element.JobPostRunWhen.yamlValue]。
+     * 与主步骤的`when`同名不同义，故单独承载，只由[com.tencent.devops.process.yaml.v3.utils.ScriptYmlUtils]按所在段落填充。
+     */
+    @JsonIgnore
+    val postWhen: Any? = null,
     @JsonProperty("if-modify")
     val ifModify: List<String>? = null,
     val uses: String?,
