@@ -49,7 +49,7 @@ object StepConditionSyntaxChecker {
 
     /**
      * @param origin 用户原样写下的表达式，用于回显，让用户能在表单里找到对应那一行
-     * @param suggestion 建议改成的写法
+     * @param suggestion 建议改成的写法。会填进已翻译的 2101396（「请改用：{2}」），因此这里不能带自然语言
      */
     data class Violation(val origin: String, val suggestion: String)
 
@@ -89,7 +89,10 @@ object StepConditionSyntaxChecker {
 
         val unwrapped = stripExpressionWrappers(origin)
         firstUnknownFunction(unwrapped)?.let {
-            return Violation(origin, "$it() 不是受支持的函数，可用函数：$supportedFunctionHint")
+            return Violation(origin, supportedFunctionHint)
+        }
+        firstStatusFunctionWithArguments(unwrapped)?.let {
+            return Violation(origin, "$it()")
         }
 
         // 去壳后没有别的毛病，那问题就只是这层壳，直接把裸写法给出来
@@ -110,5 +113,18 @@ object StepConditionSyntaxChecker {
         return functionCall.findAll(withoutLiterals)
             .map { it.groupValues[1] }
             .firstOrNull { it.lowercase() !in knownFunctions }
+    }
+
+    /**
+     * 状态函数登记的参数个数是 0，运行期带参调用会解析失败，步骤被静默跳过。
+     */
+    private fun firstStatusFunctionWithArguments(expression: String): String? {
+        val withoutLiterals = stringLiteral.replace(expression, "''")
+        return functionCall.findAll(withoutLiterals)
+            .firstOrNull { match ->
+                match.groupValues[1].lowercase() in StatusFunctions.names &&
+                    withoutLiterals.substring(match.range.last + 1).trimStart().firstOrNull() != ')'
+            }
+            ?.groupValues?.get(1)
     }
 }

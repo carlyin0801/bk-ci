@@ -305,6 +305,28 @@ class StepRunConditionResolverTest {
         Assertions.assertNull(parseWhen(null))
     }
 
+    /** 导出走 Jackson，枚举必须按 YAML 取值写出，否则 schema 只认小写，导出结果再导入会被拒 */
+    @Test
+    fun `object form exports lowercase values and reads back unchanged`() {
+        val origin = WhenField(
+            status = WhenField.Status.FAILURE,
+            from = listOf("build"),
+            preFailureSkippedAs = WhenField.PreFailureSkippedAsValue.FAILURE,
+            onCancel = WhenField.OnCancelValue.CONTINUE
+        )
+        val yaml = TransferMapper.toYaml(mapOf("when" to origin))
+        Assertions.assertFalse(Regex("FAILURE|CONTINUE").containsMatchIn(yaml), yaml)
+        val raw = TransferMapper.getObjectMapper().readValue(yaml, Map::class.java)["when"]
+        Assertions.assertEquals(origin, parseWhen(raw))
+        listOf(WhenField.Status.SUCCESS, WhenField.Status.ALWAYS).forEach { status ->
+            val skip = WhenField(status = status, onCancel = WhenField.OnCancelValue.SKIP)
+            val back = TransferMapper.getObjectMapper().readValue(
+                TransferMapper.toYaml(mapOf("when" to skip)), Map::class.java
+            )["when"]
+            Assertions.assertEquals(skip, parseWhen(back))
+        }
+    }
+
     @Test
     fun `invalid when value is rejected instead of falling back to success`() {
         listOf<Any>(

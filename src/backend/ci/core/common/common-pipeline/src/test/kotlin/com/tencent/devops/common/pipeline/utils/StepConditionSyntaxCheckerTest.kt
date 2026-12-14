@@ -45,6 +45,24 @@ class StepConditionSyntaxCheckerTest {
     }
 
     @Test
+    fun `status functions with arguments are rejected`() {
+        listOf("failure('build')", "success(A)", "ALWAYS ( 1 )", "contains(V, 'x') && cancelled( 'a' )").forEach {
+            Assertions.assertNotNull(StepConditionSyntaxChecker.check(it), "应被拦下: $it")
+        }
+        Assertions.assertEquals("failure()", StepConditionSyntaxChecker.check("failure('build')")?.suggestion)
+        // 字面量里的同名文本不是调用
+        Assertions.assertNull(StepConditionSyntaxChecker.check("VAR == 'failure(x)'"))
+        Assertions.assertThrows(Throwable::class.java) {
+            ExpressionParser.evaluateByMap(
+                expression = "failure('build')",
+                contextMap = emptyMap(),
+                fetchValue = false,
+                functions = StatusFunctions.of(preFailed = true, canceled = false)
+            )
+        }
+    }
+
+    @Test
     fun `violation echoes the original text`() {
         val violation = StepConditionSyntaxChecker.check("  hashFiles ( 'a' )  ")
         Assertions.assertEquals("hashFiles ( 'a' )", violation?.origin)

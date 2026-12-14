@@ -29,6 +29,7 @@ package com.tencent.devops.process.yaml.v3.models
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonValue
 
 /**
  * 步骤的运行意图 `when`。
@@ -58,7 +59,7 @@ data class WhenField(
     val onCancel: OnCancelValue? = null
 ) {
     /** 主轴：以哪种前序结果作为本步骤运行的前提 */
-    enum class Status(val alias: String) {
+    enum class Status(@get:JsonValue val alias: String) {
         SUCCESS("success"),
         FAILURE("failure"),
         ALWAYS("always");
@@ -70,7 +71,7 @@ data class WhenField(
     }
 
     /** 前序步骤「失败后被放过」时，按成功还是失败计入前序结果 */
-    enum class PreFailureSkippedAsValue(val alias: String) {
+    enum class PreFailureSkippedAsValue(@get:JsonValue val alias: String) {
         SUCCESS("success"),
         FAILURE("failure");
 
@@ -82,7 +83,7 @@ data class WhenField(
     }
 
     /** 构建被取消时，本步骤继续运行还是跟着跳过 */
-    enum class OnCancelValue(val alias: String) {
+    enum class OnCancelValue(@get:JsonValue val alias: String) {
         CONTINUE("continue"),
         SKIP("skip");
 
