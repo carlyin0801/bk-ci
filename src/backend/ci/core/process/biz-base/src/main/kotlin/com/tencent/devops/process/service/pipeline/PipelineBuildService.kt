@@ -42,6 +42,7 @@ import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.common.pipeline.enums.StartType
 import com.tencent.devops.common.pipeline.pojo.BuildParameters
 import com.tencent.devops.common.pipeline.pojo.setting.RuntimeResource
+import com.tencent.devops.common.pipeline.pojo.setting.RuntimeResourceType
 import com.tencent.devops.common.pipeline.Model
 import com.tencent.devops.common.pipeline.type.agent.CreateAgentIdDispatchType
 import com.tencent.devops.common.pipeline.utils.JobRuntimeResourceUtils
@@ -315,7 +316,8 @@ class PipelineBuildService(
             )
             initPipelineParamMap(initContext)
 
-            // 启动前的扩展权限校验（基于 NODE_AGENT_ID 校验节点操作权限），校验不通过会抛出异常阻断启动。
+            // 启动前的扩展权限校验（按 startupAgentHashIds 逐个校验节点操作权限，含创作任务自己的节点
+            // 和重跑沿用的原节点），校验不通过会抛出异常阻断启动。
             // 必须放在运行资源解析之后：绑定单台机器时启动方不传节点，节点是上面解析运行资源才得出来的，
             // 放在解析之前会因为拿不到节点而整个跳过校验，手动启动和定时触发就都绕过了节点权限
             pipelineStartupPermissionExtService.checkStartupPermission(
@@ -640,7 +642,8 @@ class PipelineBuildService(
      * - 变量：按本次启动参数解析后再按上面两条处理
      *
      * 任意一个 Job 确定不了节点，整次不开始，不改用设置上的运行资源。
-     * 重新执行、重放沿用该次记录上这个 Job 实际使用的节点，不重新取；那台机器已不在当时的环境内时报错，不改派。
+     * 重新执行、重放沿用该次记录上这个 Job 实际使用的节点，不按现在的指定重新取；
+     * 那台机器已不存在、或已不在当时的环境内时报错，不改派。记录上没有这个 Job 的节点（当时没跑到）才按上面确定。
      */
     private fun initJobRuntimeNodes(ctx: InitParamContext) {
         if (!AtomUtils.isRunEnvSpecifiedBySetting(ctx.pipeline.channelCode)) return
@@ -665,10 +668,17 @@ class PipelineBuildService(
         val authUserId = ctx.pipelineAuthorizer ?: ctx.userId
         // 多个 Job 指向同一个资源时只解析一次，环境里取到的也是同一台
         val resolved = mutableMapOf<RuntimeResource, JobRuntimeResourceUtils.JobRuntimeNode>()
+        // 多个 Job 当时用的是同一个节点时只校验一次
+        val reused = mutableSetOf<JobRuntimeResourceUtils.JobRuntimeNode>()
         val nodes = linkedMapOf<String, JobRuntimeResourceUtils.JobRuntimeNode>()
         jobs.forEach { job ->
             val key = JobRuntimeResourceUtils.jobKey(job) ?: return@forEach
             val jobName = job.name
+            previous[key]?.let { origin ->
+                if (reused.add(origin)) checkJobOriginNode(ctx, origin, jobName)
+                nodes[key] = origin
+                return@forEach
+            }
             val raw = (job.dispatchType as CreateAgentIdDispatchType).jobRuntimeResource() ?: return@forEach
             val resolvedId = raw.resourceId?.let { id ->
                 if (JobRuntimeResourceUtils.isVariable(id)) EnvUtils.parseEnv(id, variables) else id
@@ -680,8 +690,7 @@ class PipelineBuildService(
                 )
             }
             val resource = raw.copy(resourceId = resolvedId)
-            nodes[key] = previous[key]?.let { origin -> reuseJobOriginNode(ctx, origin, resource, jobName) }
-                ?: resolved.getOrPut(resource) { resolveJobNode(ctx, resource, jobName, authUserId) }
+            nodes[key] = resolved.getOrPut(resource) { resolveJobNode(ctx, resource, jobName, authUserId) }
         }
         paramMap[JobRuntimeResourceUtils.JOB_RUNTIME_NODES] = BuildParameters(
             key = JobRuntimeResourceUtils.JOB_RUNTIME_NODES,
@@ -735,25 +744,21 @@ class PipelineBuildService(
     }
 
     /**
-     * 重跑时沿用该 Job 原来使用的节点。原节点来自环境时，必须仍在当时的那个环境内；
-     * 原来是单台、或这次指定的已换成别的资源时，按当前指定重新确定，与设置上的单台资源处理方式相同。
+     * 重跑时该 Job 沿用记录上实际用过的节点，不按现在的指定重新取，也不改派：
+     * 那台机器已不存在时报错；当时取自环境的，还必须仍在当时的那个环境内。
      */
-    private fun reuseJobOriginNode(
+    private fun checkJobOriginNode(
         ctx: InitParamContext,
         origin: JobRuntimeResourceUtils.JobRuntimeNode,
-        resource: RuntimeResource,
         jobName: String
-    ): JobRuntimeResourceUtils.JobRuntimeNode? {
-        val originEnv = origin.envHashId ?: return null
-        if (!resource.group || resource.envHashId != originEnv) return null
-        checkAgentInEnv(
-            ctx = ctx,
-            envHashId = originEnv,
-            resourceName = resource.resourceName,
-            agentId = origin.agentHashId
-        )
-        logger.info("[${ctx.buildId}]|reuse job runtime node|$jobName|${origin.agentHashId}")
-        return origin
+    ) {
+        val originEnv = origin.envHashId?.takeIf(String::isNotBlank)
+        if (originEnv == null) {
+            ctx.checkOriginAgentExists(origin.agentHashId, fallbackType = null)
+        } else {
+            checkAgentInEnv(ctx = ctx, envHashId = originEnv, resourceName = null, agentId = origin.agentHashId)
+        }
+        logger.info("[${ctx.buildId}]|reuse job runtime node|$jobName|${origin.agentHashId}|$originEnv")
     }
 
     /**
@@ -773,6 +778,15 @@ class PipelineBuildService(
         val retrying = pipelineParamMap[PIPELINE_RETRY_BUILD_ID]?.value?.toString()?.isNotBlank() == true
         if (!replaying && !retrying) return null
         val agentId = startedAgentId?.takeIf(String::isNotBlank) ?: return null
+        checkOriginAgentExists(agentId, fallbackType = runtimeResource?.type)
+        return agentId
+    }
+
+    /**
+     * 重跑时沿用的原机器必须还在，已被删除或释放时报错，不改派。
+     * 查询异常原样抛出，不当成机器已释放。
+     */
+    private fun InitParamContext.checkOriginAgentExists(agentId: String, fallbackType: RuntimeResourceType?) {
         val stillThere = try {
             client.get(ServiceThirdPartyAgentResource::class)
                 .getAgentById(pipeline.projectId, agentId).data != null
@@ -780,12 +794,12 @@ class PipelineBuildService(
             logger.warn("check origin agent failed|${pipeline.projectId}|$agentId", ignored)
             throw ignored
         }
-        if (stillThere) return agentId
+        if (stillThere) return
         val (nodeTypeLabel, nodeName) = runtimeResourceResolver.describeNode(
             projectId = pipeline.projectId,
             userId = pipelineAuthorizer ?: userId,
             agentHashId = agentId,
-            fallbackType = runtimeResource?.type
+            fallbackType = fallbackType
         )
         throw ErrorCodeException(
             errorCode = ProcessMessageCode.ERROR_RUNTIME_RESOURCE_NODE_UNRESOLVED,
