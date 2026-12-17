@@ -672,8 +672,12 @@ class PipelineBuildService(
         val reused = mutableSetOf<JobRuntimeResourceUtils.JobRuntimeNode>()
         val nodes = linkedMapOf<String, JobRuntimeResourceUtils.JobRuntimeNode>()
         jobs.forEach { job ->
-            val key = JobRuntimeResourceUtils.jobKey(job) ?: return@forEach
             val jobName = job.name
+            val key = JobRuntimeResourceUtils.jobKey(job)
+                ?: throw ErrorCodeException(
+                    errorCode = ProcessMessageCode.ERROR_JOB_RUNTIME_RESOURCE_UNRESOLVED,
+                    params = arrayOf(jobName)
+                )
             previous[key]?.let { origin ->
                 if (reused.add(origin)) checkJobOriginNode(ctx, origin, jobName)
                 nodes[key] = origin
