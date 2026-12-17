@@ -62,6 +62,8 @@ import com.tencent.devops.process.engine.service.PipelineTaskService
 import com.tencent.devops.process.engine.service.record.TaskBuildRecordService
 import com.tencent.devops.process.engine.utils.ContainerUtils
 import com.tencent.devops.process.pojo.task.TaskBuildEndParam
+import com.tencent.devops.process.service.BuildVarExprOverflowHelper
+import com.tencent.devops.process.service.BuildVariableService
 import com.tencent.devops.process.service.PipelineContextService
 import com.tencent.devops.process.util.TaskUtils
 import com.tencent.devops.store.pojo.common.ATOM_POST_EXECUTE_TIP
@@ -77,7 +79,8 @@ class StartActionTaskContainerCmd(
     private val taskBuildRecordService: TaskBuildRecordService,
     private val pipelineEventDispatcher: PipelineEventDispatcher,
     private val buildLogPrinter: BuildLogPrinter,
-    private val pipelineContextService: PipelineContextService
+    private val pipelineContextService: PipelineContextService,
+    private val buildVariableService: BuildVariableService
 ) : ContainerCmd {
 
     companion object {
@@ -541,12 +544,19 @@ class StartActionTaskContainerCmd(
         message: StringBuilder
     ): Boolean {
 
+        val session = BuildVarExprOverflowHelper.session(
+            buildVariableService = buildVariableService,
+            projectId = projectId,
+            buildId = buildId,
+            variables = contextMap,
+            pipelineId = pipelineId
+        )
         if (this.taskId != VMUtils.genStartVMTaskId(this.containerId)) { // 非开机插件,检查条件
             return ControlUtils.checkTaskSkip(
                 buildId = buildId,
                 additionalOptions = additionalOptions,
                 containerFinalStatus = conditionBaseStatus(containerContext),
-                variables = contextMap,
+                session = session,
                 hasFailedTaskInSuccessContainer = hasFailedTaskInSuccessContainer,
                 preTasks = PreTaskStatus.snapshotOf(containerContext.containerTasks, startPos),
                 message = message
@@ -567,7 +577,7 @@ class StartActionTaskContainerCmd(
                     buildId = buildId,
                     additionalOptions = it.additionalOptions,
                     containerFinalStatus = containerContext.buildStatus,
-                    variables = contextMap,
+                    session = session,
                     hasFailedTaskInSuccessContainer = hasFailedTaskInSuccessContainer,
                     preTasks = preTasks,
                     message = message
