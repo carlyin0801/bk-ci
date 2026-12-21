@@ -82,10 +82,13 @@ import com.tencent.devops.process.pojo.pipeline.ModelDetail
 import com.tencent.devops.process.pojo.pipeline.ModelRecord
 import com.tencent.devops.process.pojo.pipeline.PipelineLatestBuild
 import com.tencent.devops.process.pojo.pipeline.SubPipelineBuildLocateResult
+import com.tencent.devops.process.pojo.pipeline.callchain.RelatedBuildSourceType
+import com.tencent.devops.process.pojo.pipeline.callchain.SubPipelineCallChainVO
 import com.tencent.devops.process.pojo.task.PipelineFailTaskDetail
 import com.tencent.devops.process.service.builds.PipelineBuildFacadeService
 import com.tencent.devops.process.service.builds.PipelineBuildMaintainFacadeService
 import com.tencent.devops.process.service.builds.PipelinePauseBuildFacadeService
+import com.tencent.devops.process.service.callchain.SubPipelineCallChainService
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 
@@ -98,6 +101,7 @@ class ServiceBuildResourceImpl @Autowired constructor(
     private val pipelinePauseBuildFacadeService: PipelinePauseBuildFacadeService,
     private val pipelineRuntimeService: PipelineRuntimeService,
     private val containerBuildRecordService: ContainerBuildRecordService,
+    private val subPipelineCallChainService: SubPipelineCallChainService,
     private val mutexGroupQueryService: MutexGroupQueryService,
     private val authProjectApi: AuthProjectApi,
     private val pipelineAuthServiceCode: PipelineAuthServiceCode,
@@ -419,6 +423,31 @@ class ServiceBuildResourceImpl @Autowired constructor(
                 pipelineId = pipelineId,
                 buildId = buildId,
                 channelCode = channelCode,
+                checkPermission = ChannelCode.isNeedAuth(channelCode)
+            )
+        )
+    }
+
+    override fun getCallChain(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        sourceType: RelatedBuildSourceType?,
+        channelCode: ChannelCode
+    ): Result<SubPipelineCallChainVO> {
+        checkUserId(userId)
+        checkParam(projectId, pipelineId)
+        if (buildId.isBlank()) {
+            throw ParamBlankException("Invalid buildId")
+        }
+        return Result(
+            subPipelineCallChainService.getCallChain(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildId = buildId,
+                sourceType = sourceType ?: RelatedBuildSourceType.SUB_PIPELINE_CALL,
                 checkPermission = ChannelCode.isNeedAuth(channelCode)
             )
         )

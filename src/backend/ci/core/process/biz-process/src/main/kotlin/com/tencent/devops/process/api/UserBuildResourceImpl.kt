@@ -59,11 +59,14 @@ import com.tencent.devops.process.pojo.ReviewParam
 import com.tencent.devops.process.pojo.pipeline.BuildRecordInfo
 import com.tencent.devops.process.pojo.pipeline.ModelDetail
 import com.tencent.devops.process.pojo.pipeline.ModelRecord
+import com.tencent.devops.process.pojo.pipeline.callchain.RelatedBuildSourceType
+import com.tencent.devops.process.pojo.pipeline.callchain.SubPipelineCallChainVO
 import com.tencent.devops.process.pojo.task.PipelineContainerBuild
 import com.tencent.devops.process.service.PipelineRecentUseService
 import com.tencent.devops.process.service.builds.PipelineBuildFacadeService
 import com.tencent.devops.process.service.builds.PipelineBuildMaintainFacadeService
 import com.tencent.devops.process.service.builds.PipelinePauseBuildFacadeService
+import com.tencent.devops.process.service.callchain.SubPipelineCallChainService
 import com.tencent.devops.process.strategy.pojo.HistoryConditionQueryRequest
 import io.micrometer.core.annotation.Timed
 import org.springframework.beans.factory.annotation.Autowired
@@ -77,7 +80,8 @@ class UserBuildResourceImpl @Autowired constructor(
     private val pipelinePauseBuildFacadeService: PipelinePauseBuildFacadeService,
     private val pipelineRecentUseService: PipelineRecentUseService,
     private val pipelineProgressRateService: PipelineProgressRateService,
-    private val pipelineTaskService: PipelineTaskService
+    private val pipelineTaskService: PipelineTaskService,
+    private val subPipelineCallChainService: SubPipelineCallChainService
 ) : UserBuildResource {
 
     override fun manualStartupInfo(
@@ -352,6 +356,31 @@ class UserBuildResourceImpl @Autowired constructor(
         )
         pipelineRecentUseService.record(userId, projectId, pipelineId)
         return Result(buildDetail)
+    }
+
+    @Timed
+    @AuditEntry(actionId = ActionId.PIPELINE_VIEW)
+    override fun getCallChain(
+        userId: String,
+        projectId: String,
+        pipelineId: String,
+        buildId: String,
+        sourceType: RelatedBuildSourceType?
+    ): Result<SubPipelineCallChainVO> {
+        checkParam(userId, projectId, pipelineId)
+        if (buildId.isBlank()) {
+            throw ParamBlankException("Invalid buildId")
+        }
+        return Result(
+            subPipelineCallChainService.getCallChain(
+                userId = userId,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                buildId = buildId,
+                sourceType = sourceType ?: RelatedBuildSourceType.SUB_PIPELINE_CALL,
+                checkPermission = true
+            )
+        )
     }
 
     @Timed

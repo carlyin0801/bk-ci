@@ -54,6 +54,8 @@ import com.tencent.devops.process.pojo.ReviewParam
 import com.tencent.devops.process.pojo.pipeline.BuildRecordInfo
 import com.tencent.devops.process.pojo.pipeline.ModelDetail
 import com.tencent.devops.process.pojo.pipeline.ModelRecord
+import com.tencent.devops.process.pojo.pipeline.callchain.RelatedBuildSourceType
+import com.tencent.devops.process.pojo.pipeline.callchain.SubPipelineCallChainVO
 import com.tencent.devops.process.pojo.task.PipelineContainerBuild
 import io.swagger.v3.oas.annotations.tags.Tag
 import io.swagger.v3.oas.annotations.Operation
@@ -311,6 +313,27 @@ interface UserBuildResource {
         @PathParam("buildId")
         buildId: String
     ): Result<ModelDetail>
+
+    @Operation(summary = "获取构建的关联调用链（子流水线调用树）")
+    @GET
+    @Path("/projects/{projectId}/pipelines/{pipelineId}/builds/{buildId}/callChain")
+    fun getCallChain(
+        @Parameter(description = "用户ID", required = true, example = AUTH_HEADER_USER_ID_DEFAULT_VALUE)
+        @HeaderParam(AUTH_HEADER_USER_ID)
+        userId: String,
+        @Parameter(description = "项目ID", required = true)
+        @PathParam("projectId")
+        projectId: String,
+        @Parameter(description = "流水线ID", required = true)
+        @PathParam("pipelineId")
+        pipelineId: String,
+        @Parameter(description = "构建ID", required = true)
+        @PathParam("buildId")
+        buildId: String,
+        @Parameter(description = "关联来源类型，默认 SUB_PIPELINE_CALL", required = false)
+        @QueryParam("sourceType")
+        sourceType: RelatedBuildSourceType? = RelatedBuildSourceType.SUB_PIPELINE_CALL
+    ): Result<SubPipelineCallChainVO>
 
     @Operation(summary = "获取当前构建的互斥组排队情况")
     @GET
