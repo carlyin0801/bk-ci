@@ -484,6 +484,88 @@ class BuildEndInfoAlignTest {
     }
 
     @Test
+    fun `aligned fail drops stored matrix group parent positions`() {
+        val stored = BuildEndInfo.of(endType = BuildEndType.FAIL_EXEC)
+            .withPositions(
+                listOf(
+                    EndPosition(
+                        position = "1-1-1",
+                        componentPath = "stage-1/matrix-job/Bash",
+                        statusAtEnd = BuildStatus.FAILED.name,
+                        endType = BuildEndType.FAIL_EXEC,
+                        stageId = "stage-2",
+                        containerId = "1",
+                        taskId = "e-parent"
+                    ),
+                    EndPosition(
+                        position = "1-1-1",
+                        componentPath = "stage-1/matrix-job (os=linux)/Bash",
+                        statusAtEnd = BuildStatus.FAILED.name,
+                        endType = BuildEndType.FAIL_EXEC,
+                        stageId = "stage-2",
+                        containerId = "1001",
+                        taskId = "e-child",
+                        matrixFlag = true
+                    )
+                )
+            )
+
+        val aligned = stored.alignedTo(
+            status = BuildStatus.FAILED,
+            matrixGroupContainerIds = setOf("1")
+        )
+
+        Assertions.assertEquals(1, aligned!!.positionCount)
+        Assertions.assertEquals("1001", aligned.positions!!.single().containerId)
+        Assertions.assertEquals(true, aligned.positions!!.single().matrixFlag)
+    }
+
+    @Test
+    fun `aligned cancel keeps matrix child job level and drops parent`() {
+        val stored = BuildEndInfo.ofCancelUser(operator = "ccc", reasonCode = "bkBuildCancelUserInFlightStopped")
+            .withPositions(
+                listOf(
+                    EndPosition(
+                        position = "1-1",
+                        componentPath = "stage-1/matrix-job",
+                        statusAtEnd = BuildStatus.RUNNING.name,
+                        stageId = "stage-2",
+                        containerId = "1"
+                    ),
+                    EndPosition(
+                        position = "1-1",
+                        componentPath = "stage-1/matrix-job (os=linux)",
+                        statusAtEnd = BuildStatus.PREPARE_ENV.name,
+                        stageId = "stage-2",
+                        containerId = "1001",
+                        matrixFlag = true
+                    )
+                )
+            )
+        val modelCancelPositions = listOf(
+            EndPosition(
+                position = "1-1",
+                componentPath = "stage-1/matrix-job (os=linux)",
+                statusAtEnd = BuildStatus.CANCELED.name,
+                stageId = "stage-2",
+                containerId = "1001",
+                matrixFlag = true
+            )
+        )
+
+        val aligned = stored.alignedTo(
+            status = BuildStatus.CANCELED,
+            modelCancelPositions = modelCancelPositions,
+            matrixGroupContainerIds = setOf("1")
+        )
+
+        Assertions.assertEquals(1, aligned!!.positionCount)
+        Assertions.assertEquals("1001", aligned.positions!!.single().containerId)
+        Assertions.assertNull(aligned.positions!!.single().taskId)
+        Assertions.assertEquals(true, aligned.positions!!.single().matrixFlag)
+    }
+
+    @Test
     fun `preserve system cause when fail card has no reason`() {
         val existing = BuildEndInfo.ofCancelSystem(
             reasonCode = "bkBuildCancelSystemHeartbeat",

@@ -618,6 +618,10 @@ class BuildEndInfoResolver @Autowired constructor(
         val containerLocation = index.locateContainer(errorInfo.containerId)
         // 容器定位不到时退化为 Stage 级位置（如 Stage 级质量红线失败，containerId 为空）
             ?: return buildStageLevelPosition(errorInfo, index, endType)
+        // 矩阵组父容器不执行插件，错误应落在子 Job；落到父节点会重复占卡片且无法定位
+        if (containerLocation.container.matrixGroupFlag == true) {
+            return null
+        }
 
         val taskId = errorInfo.taskId.takeIf { it.isNotBlank() }
         val buildTask = taskId?.let { taskMap[it] }
@@ -688,6 +692,7 @@ class BuildEndInfoResolver @Autowired constructor(
 
     private fun buildReviewAbortPosition(task: PipelineBuildTask, index: ModelPositionIndex): EndPosition? {
         val containerLocation = index.locateContainer(task.containerId) ?: return null
+        if (containerLocation.container.matrixGroupFlag == true) return null
         val taskSeq = containerLocation.taskSeqOf(task.taskId)
         val element = containerLocation.container.elements.firstOrNull { it.id == task.taskId }
         val suggest = task.taskParams[BS_MANUAL_ACTION_SUGGEST] as? String

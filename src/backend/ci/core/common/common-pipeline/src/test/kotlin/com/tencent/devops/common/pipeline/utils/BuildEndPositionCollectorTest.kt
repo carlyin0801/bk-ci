@@ -352,6 +352,118 @@ class BuildEndPositionCollectorTest {
     }
 
     @Test
+    fun `matrix fail positions skip parent and mark child matrixFlag`() {
+        val child = NormalContainer(
+            id = "1001",
+            containerId = "1001",
+            name = "matrix-job (os=linux)",
+            status = BuildStatus.FAILED.name,
+            elements = listOf(
+                LinuxScriptElement(
+                    id = "e-child",
+                    name = "Bash",
+                    status = BuildStatus.FAILED.name,
+                    scriptType = BuildScriptType.SHELL,
+                    script = "exit 1",
+                    continueNoneZero = false
+                )
+            )
+        )
+        val parent = NormalContainer(
+            id = "1",
+            containerId = "1",
+            name = "matrix-job",
+            status = BuildStatus.FAILED.name,
+            matrixGroupFlag = true,
+            elements = listOf(
+                LinuxScriptElement(
+                    id = "e-template",
+                    name = "Bash",
+                    status = BuildStatus.FAILED.name,
+                    scriptType = BuildScriptType.SHELL,
+                    script = "exit 1",
+                    continueNoneZero = false
+                )
+            ),
+            groupContainers = mutableListOf(child)
+        )
+
+        val positions = BuildEndPositionCollector.collectFailPositions(stageModel(listOf(parent)))
+
+        Assertions.assertEquals(1, positions.size)
+        Assertions.assertEquals("1001", positions[0].containerId)
+        Assertions.assertEquals("e-child", positions[0].taskId)
+        Assertions.assertEquals(true, positions[0].matrixFlag)
+        Assertions.assertTrue(positions.none { it.containerId == "1" })
+        Assertions.assertEquals(setOf("1"), BuildEndPositionCollector.matrixGroupContainerIds(stageModel(listOf(parent))))
+    }
+
+    @Test
+    fun `matrix cancel positions include job level cancel on child`() {
+        val child = NormalContainer(
+            id = "1001",
+            containerId = "1001",
+            name = "matrix-job (os=linux)",
+            status = BuildStatus.CANCELED.name,
+            elements = listOf(
+                LinuxScriptElement(
+                    id = "e-unexec",
+                    name = "Bash",
+                    status = BuildStatus.UNEXEC.name,
+                    scriptType = BuildScriptType.SHELL,
+                    script = "echo",
+                    continueNoneZero = false
+                )
+            )
+        )
+        val parent = NormalContainer(
+            id = "1",
+            containerId = "1",
+            name = "matrix-job",
+            status = BuildStatus.CANCELED.name,
+            matrixGroupFlag = true,
+            elements = emptyList(),
+            groupContainers = mutableListOf(child)
+        )
+
+        val positions = BuildEndPositionCollector.collectCancelPositions(stageModel(listOf(parent)))
+
+        Assertions.assertEquals(1, positions.size)
+        Assertions.assertEquals("1001", positions[0].containerId)
+        Assertions.assertNull(positions[0].taskId)
+        Assertions.assertEquals(true, positions[0].matrixFlag)
+        Assertions.assertEquals(BuildStatus.CANCELED.name, positions[0].statusAtEnd)
+        Assertions.assertTrue(positions.none { it.containerId == "1" })
+    }
+
+    @Test
+    fun `plain job level cancel without mutex is collected`() {
+        val job = NormalContainer(
+            id = "1",
+            containerId = "1",
+            name = "构建环境-Linux",
+            status = BuildStatus.CANCELED.name,
+            elements = listOf(
+                LinuxScriptElement(
+                    id = "e-unexec",
+                    name = "Bash",
+                    status = BuildStatus.UNEXEC.name,
+                    scriptType = BuildScriptType.SHELL,
+                    script = "echo",
+                    continueNoneZero = false
+                )
+            )
+        )
+
+        val positions = BuildEndPositionCollector.collectCancelPositions(stageModel(listOf(job)))
+
+        Assertions.assertEquals(1, positions.size)
+        Assertions.assertEquals("1", positions[0].containerId)
+        Assertions.assertNull(positions[0].taskId)
+        Assertions.assertEquals("1-1", positions[0].position)
+    }
+
+    @Test
     fun `display reason collapses whitespace and truncates`() {
         val raw = "Script command execution failed with exit code(127)\n\n" +
             "Error message:tracking-tmp/devops_script_user_${"x".repeat(300)}"

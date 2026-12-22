@@ -416,7 +416,10 @@ class BuildCancelControl @Autowired constructor(
                 if (container.status.isNullOrBlank() || BuildStatus.parse(container.status).isFinish()) {
                     return@nextC
                 }
-                collectEndPositions(endPositions, ctx, container, containerSeq)
+                // 矩阵组父容器不进取消卡片：真实在途位置在子 Job，父节点 matrixFlag=false 无法定位
+                if (container.matrixGroupFlag != true) {
+                    collectEndPositions(endPositions, ctx, container, containerSeq)
+                }
                 cancelContainerPendingTask(
                     stageId = ctx.stageId,
                     event = event,
