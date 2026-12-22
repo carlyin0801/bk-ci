@@ -395,7 +395,6 @@ class BuildEndPositionCollectorTest {
         Assertions.assertEquals("e-child", positions[0].taskId)
         Assertions.assertEquals(true, positions[0].matrixFlag)
         Assertions.assertTrue(positions.none { it.containerId == "1" })
-        Assertions.assertEquals(setOf("1"), BuildEndPositionCollector.matrixGroupContainerIds(stageModel(listOf(parent))))
     }
 
     @Test
@@ -434,6 +433,107 @@ class BuildEndPositionCollectorTest {
         Assertions.assertEquals(true, positions[0].matrixFlag)
         Assertions.assertEquals(BuildStatus.CANCELED.name, positions[0].statusAtEnd)
         Assertions.assertTrue(positions.none { it.containerId == "1" })
+    }
+
+    @Test
+    fun `matrix group that has not split stays a cancel position`() {
+        val parent = NormalContainer(
+            id = "1",
+            containerId = "1",
+            name = "matrix-job",
+            status = BuildStatus.CANCELED.name,
+            matrixGroupFlag = true,
+            elements = emptyList(),
+            groupContainers = null
+        )
+
+        val positions = BuildEndPositionCollector.collectCancelPositions(stageModel(listOf(parent)))
+
+        Assertions.assertEquals(listOf("1"), positions.map { it.containerId })
+        Assertions.assertNull(positions.single().taskId)
+    }
+
+    @Test
+    fun `drop stored matrix group shell only when a child job is already listed`() {
+        val child = NormalContainer(
+            id = "1001",
+            containerId = "1001",
+            name = "matrix-job (os=linux)",
+            status = BuildStatus.CANCELED.name,
+            elements = emptyList()
+        )
+        val model = stageModel(
+            listOf(
+                NormalContainer(
+                    id = "1",
+                    containerId = "1",
+                    name = "matrix-job",
+                    status = BuildStatus.CANCELED.name,
+                    matrixGroupFlag = true,
+                    elements = emptyList(),
+                    groupContainers = mutableListOf(child)
+                )
+            )
+        )
+        val stored = listOf(
+            EndPosition(
+                position = "1-1",
+                componentPath = "stage-1/matrix-job",
+                statusAtEnd = BuildStatus.CANCELED.name,
+                stageId = "stage-2",
+                containerId = "1"
+            ),
+            EndPosition(
+                position = "1-1",
+                componentPath = "stage-1/matrix-job (os=linux)",
+                statusAtEnd = BuildStatus.CANCELED.name,
+                stageId = "stage-2",
+                containerId = "1001",
+                matrixFlag = true
+            )
+        )
+
+        val filtered = BuildEndPositionCollector.dropMatrixGroupShells(model, stored)
+
+        Assertions.assertEquals(listOf("1001"), filtered.map { it.containerId })
+    }
+
+    @Test
+    fun `keep matrix group shell when no child job has a position yet`() {
+        val model = stageModel(
+            listOf(
+                NormalContainer(
+                    id = "1",
+                    containerId = "1",
+                    name = "matrix-job",
+                    status = BuildStatus.CANCELED.name,
+                    matrixGroupFlag = true,
+                    elements = emptyList(),
+                    groupContainers = mutableListOf(
+                        NormalContainer(
+                            id = "1001",
+                            containerId = "1001",
+                            name = "matrix-job (os=linux)",
+                            status = BuildStatus.CANCELED.name,
+                            elements = emptyList()
+                        )
+                    )
+                )
+            )
+        )
+        val stored = listOf(
+            EndPosition(
+                position = "1-1",
+                componentPath = "stage-1/matrix-job",
+                statusAtEnd = BuildStatus.CANCELED.name,
+                stageId = "stage-2",
+                containerId = "1"
+            )
+        )
+
+        val filtered = BuildEndPositionCollector.dropMatrixGroupShells(model, stored)
+
+        Assertions.assertEquals(listOf("1"), filtered.map { it.containerId })
     }
 
     @Test

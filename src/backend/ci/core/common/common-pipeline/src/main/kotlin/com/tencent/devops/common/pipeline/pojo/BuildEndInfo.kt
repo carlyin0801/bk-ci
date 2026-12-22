@@ -27,6 +27,7 @@
 
 package com.tencent.devops.common.pipeline.pojo
 
+import com.tencent.devops.common.pipeline.Model
 import com.tencent.devops.common.pipeline.enums.BuildEndCategory
 import com.tencent.devops.common.pipeline.enums.BuildEndType
 import com.tencent.devops.common.pipeline.enums.BuildStatus
@@ -79,6 +80,17 @@ data class BuildEndInfo(
     @get:Schema(title = "父流水线信息(父流水线级联终止时)", required = false)
     val parentPipelineInfo: ParentPipelineInfo? = null
 ) {
+    /**
+     * 矩阵已分裂且卡片里已有子 Job 时，去掉父壳那一行。
+     * 尚未分裂、或子 Job 还没有任何位置时保留父 Job，避免取消卡片空白。
+     */
+    fun withoutMatrixGroupShells(model: Model): BuildEndInfo {
+        val current = positions ?: return this
+        val filtered = BuildEndPositionCollector.dropMatrixGroupShells(model, current)
+        if (filtered.size == current.size) return this
+        return withPositions(filtered)
+    }
+
     /**
      * 统一设置位置列表，保证 positions 与 positionCount 不会出现不一致。
      * 空列表时 positions 置空，避免前端渲染出空的位置区块。
@@ -138,24 +150,23 @@ data class BuildEndInfo(
      */
     fun alignedTo(
         status: BuildStatus,
+        model: Model? = null,
         modelFailPositions: List<EndPosition> = emptyList(),
         modelCancelPositions: List<EndPosition> = emptyList(),
-        matrixGroupContainerIds: Set<String> = emptySet(),
         latestStatusAtEnd: (EndPosition) -> String? = { null }
     ): BuildEndInfo? {
-        // 存量落库可能含矩阵组父 Job；读取时一律剔除，与采集侧跳过父容器的口径对齐
-        val failPositions = BuildEndPositionCollector.withoutMatrixGroupParents(
-            modelFailPositions, matrixGroupContainerIds
-        )
-        val cancelPositions = BuildEndPositionCollector.withoutMatrixGroupParents(
-            modelCancelPositions, matrixGroupContainerIds
-        )
+        // 有子 Job 位置时去掉矩阵父壳；未分裂的父 Job 保留
+        fun clean(list: List<EndPosition>): List<EndPosition> =
+            if (model == null) list else BuildEndPositionCollector.dropMatrixGroupShells(model, list)
+
+        val failPositions = clean(modelFailPositions)
+        val cancelPositions = clean(modelCancelPositions)
         if (matchesBuildStatus(status)) {
             return enrichMatched(
                 status = status,
+                model = model,
                 modelFailPositions = failPositions,
                 modelCancelPositions = cancelPositions,
-                matrixGroupContainerIds = matrixGroupContainerIds,
                 latestStatusAtEnd = latestStatusAtEnd
             )
         }
@@ -165,10 +176,7 @@ data class BuildEndInfo(
                 val keepCause = endType == BuildEndType.CANCEL_SYSTEM ||
                     endType == BuildEndType.CANCEL_PARENT_PIPELINE
                 val resolvedFailPositions = failPositions.ifEmpty {
-                    BuildEndPositionCollector.withoutMatrixGroupParents(
-                        positions.orEmpty().map { it.refreshStatusAtEnd(latestStatusAtEnd) },
-                        matrixGroupContainerIds
-                    )
+                    clean(positions.orEmpty().map { it.refreshStatusAtEnd(latestStatusAtEnd) })
                 }
                 BuildEndInfo(
                     endType = BuildEndPositionCollector.aggregateFailEndType(resolvedFailPositions),
@@ -194,19 +202,21 @@ data class BuildEndInfo(
      */
     private fun enrichMatched(
         status: BuildStatus,
+        model: Model?,
         modelFailPositions: List<EndPosition>,
         modelCancelPositions: List<EndPosition>,
-        matrixGroupContainerIds: Set<String>,
         latestStatusAtEnd: (EndPosition) -> String?
     ): BuildEndInfo {
-        val current = BuildEndPositionCollector.withoutMatrixGroupParents(
-            positions.orEmpty(), matrixGroupContainerIds
-        )
+        val current = if (model == null) {
+            positions.orEmpty()
+        } else {
+            BuildEndPositionCollector.dropMatrixGroupShells(model, positions.orEmpty())
+        }
         val reasonSource = modelFailPositions + modelCancelPositions
         if (BuildEndCategory.of(status) == BuildEndCategory.CANCEL && modelCancelPositions.isNotEmpty()) {
             // 编排图以模型里的插件状态为准。Job 超时只拍到当时一个容器，
             // 其它仍停在暂停的插件必须进来，并且不能再沿用快照里的「取消」。
-            return mergeCancelSnapshot(modelCancelPositions, matrixGroupContainerIds)
+            return mergeCancelSnapshot(modelCancelPositions, model)
         }
         val refreshed = current.map { pos ->
             pos.refreshStatusAtEnd(latestStatusAtEnd).fillMissingReason(reasonSource)
@@ -255,27 +265,27 @@ data class BuildEndInfo(
 
     /**
      * 取消卡片的位置以模型当前插件为准，覆盖超时瞬间拍下的单容器快照。
-     * 模型里没有的 Job 级位置（排队、依赖等待）仍保留；矩阵组父 Job 一律丢弃。
+     * 模型里没有的 Job 级位置（排队、依赖等待）仍保留；
+     * 矩阵父壳仅在已有子 Job 位置时去掉。
      */
     fun mergeCancelSnapshot(
         modelPositions: List<EndPosition>,
-        matrixGroupContainerIds: Set<String> = emptySet()
+        model: Model? = null
     ): BuildEndInfo {
         if (endType.category != BuildEndCategory.CANCEL || modelPositions.isEmpty()) return this
-        val cleanedModel = BuildEndPositionCollector.withoutMatrixGroupParents(
-            modelPositions, matrixGroupContainerIds
-        )
+        fun clean(list: List<EndPosition>): List<EndPosition> =
+            if (model == null) list else BuildEndPositionCollector.dropMatrixGroupShells(model, list)
+
+        val cleanedModel = clean(modelPositions)
         val modelTaskKeys = cleanedModel.mapNotNull { it.identity() }.toSet()
         val modelContainers = cleanedModel.map { it.containerId }.filter { it.isNotBlank() }.toSet()
-        val keptJobs = BuildEndPositionCollector.withoutMatrixGroupParents(
-            positions.orEmpty(), matrixGroupContainerIds
-        ).filter { stored ->
+        val keptJobs = clean(positions.orEmpty()).filter { stored ->
             stored.taskId.isNullOrBlank() &&
                 stored.containerId.isNotBlank() &&
                 stored.containerId !in modelContainers &&
                 stored.identity() !in modelTaskKeys
         }
-        val merged = (cleanedModel + keptJobs)
+        val merged = clean(cleanedModel + keptJobs)
             .dropJobWhenTaskPresent()
             .take(BuildEndPositionCollector.POSITION_MAX_SIZE)
         if (merged == positions.orEmpty()) return this

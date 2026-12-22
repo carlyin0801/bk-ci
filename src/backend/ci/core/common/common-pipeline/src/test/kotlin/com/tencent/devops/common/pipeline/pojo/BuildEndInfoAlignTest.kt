@@ -27,6 +27,9 @@
 
 package com.tencent.devops.common.pipeline.pojo
 
+import com.tencent.devops.common.pipeline.Model
+import com.tencent.devops.common.pipeline.container.NormalContainer
+import com.tencent.devops.common.pipeline.container.Stage
 import com.tencent.devops.common.pipeline.enums.BuildEndCategory
 import com.tencent.devops.common.pipeline.enums.BuildEndType
 import com.tencent.devops.common.pipeline.enums.BuildStatus
@@ -484,7 +487,36 @@ class BuildEndInfoAlignTest {
     }
 
     @Test
-    fun `aligned fail drops stored matrix group parent positions`() {
+    fun `aligned fail drops stored matrix group parent when child listed`() {
+        val child = NormalContainer(
+            id = "1001",
+            containerId = "1001",
+            name = "matrix-job (os=linux)",
+            status = BuildStatus.FAILED.name,
+            elements = emptyList()
+        )
+        val model = Model(
+            name = "p",
+            desc = null,
+            stages = listOf(
+                Stage(containers = emptyList(), id = "stage-0", name = "trigger"),
+                Stage(
+                    id = "stage-2",
+                    name = "stage-1",
+                    containers = listOf(
+                        NormalContainer(
+                            id = "1",
+                            containerId = "1",
+                            name = "matrix-job",
+                            status = BuildStatus.FAILED.name,
+                            matrixGroupFlag = true,
+                            elements = emptyList(),
+                            groupContainers = mutableListOf(child)
+                        )
+                    )
+                )
+            )
+        )
         val stored = BuildEndInfo.of(endType = BuildEndType.FAIL_EXEC)
             .withPositions(
                 listOf(
@@ -510,10 +542,7 @@ class BuildEndInfoAlignTest {
                 )
             )
 
-        val aligned = stored.alignedTo(
-            status = BuildStatus.FAILED,
-            matrixGroupContainerIds = setOf("1")
-        )
+        val aligned = stored.alignedTo(status = BuildStatus.FAILED, model = model)
 
         Assertions.assertEquals(1, aligned!!.positionCount)
         Assertions.assertEquals("1001", aligned.positions!!.single().containerId)
@@ -522,6 +551,35 @@ class BuildEndInfoAlignTest {
 
     @Test
     fun `aligned cancel keeps matrix child job level and drops parent`() {
+        val child = NormalContainer(
+            id = "1001",
+            containerId = "1001",
+            name = "matrix-job (os=linux)",
+            status = BuildStatus.CANCELED.name,
+            elements = emptyList()
+        )
+        val model = Model(
+            name = "p",
+            desc = null,
+            stages = listOf(
+                Stage(containers = emptyList(), id = "stage-0", name = "trigger"),
+                Stage(
+                    id = "stage-2",
+                    name = "stage-1",
+                    containers = listOf(
+                        NormalContainer(
+                            id = "1",
+                            containerId = "1",
+                            name = "matrix-job",
+                            status = BuildStatus.CANCELED.name,
+                            matrixGroupFlag = true,
+                            elements = emptyList(),
+                            groupContainers = mutableListOf(child)
+                        )
+                    )
+                )
+            )
+        )
         val stored = BuildEndInfo.ofCancelUser(operator = "ccc", reasonCode = "bkBuildCancelUserInFlightStopped")
             .withPositions(
                 listOf(
@@ -555,14 +613,58 @@ class BuildEndInfoAlignTest {
 
         val aligned = stored.alignedTo(
             status = BuildStatus.CANCELED,
-            modelCancelPositions = modelCancelPositions,
-            matrixGroupContainerIds = setOf("1")
+            model = model,
+            modelCancelPositions = modelCancelPositions
         )
 
         Assertions.assertEquals(1, aligned!!.positionCount)
         Assertions.assertEquals("1001", aligned.positions!!.single().containerId)
         Assertions.assertNull(aligned.positions!!.single().taskId)
         Assertions.assertEquals(true, aligned.positions!!.single().matrixFlag)
+    }
+
+    @Test
+    fun `aligned cancel keeps unsplit matrix parent job`() {
+        val model = Model(
+            name = "p",
+            desc = null,
+            stages = listOf(
+                Stage(containers = emptyList(), id = "stage-0", name = "trigger"),
+                Stage(
+                    id = "stage-2",
+                    name = "stage-1",
+                    containers = listOf(
+                        NormalContainer(
+                            id = "1",
+                            containerId = "1",
+                            name = "matrix-job",
+                            status = BuildStatus.CANCELED.name,
+                            matrixGroupFlag = true,
+                            elements = emptyList(),
+                            groupContainers = null
+                        )
+                    )
+                )
+            )
+        )
+        val stored = BuildEndInfo.ofCancelUser(operator = "ccc", reasonCode = "bkBuildCancelUserInFlightStopped")
+            .withPositions(
+                listOf(
+                    EndPosition(
+                        position = "1-1",
+                        componentPath = "stage-1/matrix-job",
+                        statusAtEnd = BuildStatus.QUEUE.name,
+                        stageId = "stage-2",
+                        containerId = "1"
+                    )
+                )
+            )
+
+        val aligned = stored.alignedTo(status = BuildStatus.CANCELED, model = model)
+            ?.withoutMatrixGroupShells(model)
+
+        Assertions.assertEquals(1, aligned!!.positionCount)
+        Assertions.assertEquals("1", aligned.positions!!.single().containerId)
     }
 
     @Test

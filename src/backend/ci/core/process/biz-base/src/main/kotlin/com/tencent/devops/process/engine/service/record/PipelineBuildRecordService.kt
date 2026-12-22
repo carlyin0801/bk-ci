@@ -423,11 +423,6 @@ class PipelineBuildRecordService @Autowired constructor(
         } else {
             null
         }
-        val matrixGroupContainerIds = if (storedRaw != null) {
-            BuildEndPositionCollector.matrixGroupContainerIds(model)
-        } else {
-            emptySet()
-        }
         val modelFailPositions = if (storedRaw != null) {
             BuildEndPositionCollector.collectFailPositions(model)
         } else {
@@ -441,11 +436,12 @@ class PipelineBuildRecordService @Autowired constructor(
         val storedEndInfo = storedRaw
             ?.alignedTo(
                 status = recordStatus,
+                model = model,
                 modelFailPositions = modelFailPositions,
                 modelCancelPositions = modelCancelPositions,
-                matrixGroupContainerIds = matrixGroupContainerIds,
                 latestStatusAtEnd = { pos -> latestStatusAtEnd(pos, model) }
             )
+            ?.withoutMatrixGroupShells(model)
             ?.refineUserCancelCount()
         val buildEndInfo = (
             storedEndInfo ?: synthesizeEndInfo(

@@ -90,49 +90,43 @@ object BuildEndPositionCollector {
      * 失败/超时类位置：失败插件、审核驳回、执行前暂停被终止、Job 超时插件，
      * 以及没有任何插件错误的互斥组 / Job 超时容器。
      *
-     * 矩阵组父容器本身不执行插件，位置只落到 [Container.fetchGroupContainers] 子 Job，
-     * 避免父 Job 占卡片且前端无法按 matrixFlag 定位到真实子容器。
+     * 矩阵已分裂时位置只落到子 Job；尚未分裂时保留父 Job，避免卡片空白。
      */
     fun collectFailPositions(model: Model): List<EndPosition> {
-        return traverseModel(model) { ctx -> collectFailFromContainer(ctx) }
+        return dropMatrixGroupShells(model, traverseModel(model) { ctx -> collectFailFromContainer(ctx) })
     }
 
     /**
      * 取消类位置：已被取消/终止/仍停在暂停的用户插件，以及没有可见插件时的 Job 级取消。
      * 未执行（UNEXEC）的后续步骤不进入卡片，避免把整条流水线都列进去。
      *
-     * 与失败采集相同：跳过矩阵组父容器，只收子 Job。
+     * 矩阵已分裂且子 Job 已有位置时去掉父壳；尚未分裂时保留父 Job。
      */
     fun collectCancelPositions(model: Model): List<EndPosition> {
-        return traverseModel(model) { ctx -> collectCancelFromContainer(ctx) }
+        return dropMatrixGroupShells(model, traverseModel(model) { ctx -> collectCancelFromContainer(ctx) })
     }
 
     /**
-     * 编排中所有矩阵组父容器 ID，供读取侧剔除历史落库里误写入的父 Job 位置。
+     * 去掉矩阵父容器位置：仅当列表里已经出现该组的子 Job（[EndPosition.matrixFlag]=true）时才删父壳。
+     * 尚未分裂、或子 Job 还没有任何位置时保留父 Job，避免取消/失败卡片空白。
      */
-    fun matrixGroupContainerIds(model: Model): Set<String> {
-        val ids = mutableSetOf<String>()
-        model.stages.forEachIndexed { stageIndex, stage ->
-            if (stageIndex == 0) return@forEachIndexed
+    fun dropMatrixGroupShells(model: Model, positions: List<EndPosition>): List<EndPosition> {
+        if (positions.none { it.matrixFlag == true }) return positions
+        val present = positions.map { it.containerId }.filter { it.isNotBlank() }.toSet()
+        val shells = mutableSetOf<String>()
+        model.stages.forEach { stage ->
             stage.containers.forEach { container ->
                 if (container.matrixGroupFlag != true) return@forEach
-                container.containerId?.takeIf { it.isNotBlank() }?.let { ids.add(it) }
-                container.id?.takeIf { it.isNotBlank() }?.let { ids.add(it) }
+                val childIds = container.fetchGroupContainers().orEmpty().mapNotNull { child ->
+                    child.containerId?.takeIf { it.isNotBlank() } ?: child.id?.takeIf { it.isNotBlank() }
+                }
+                if (childIds.none { it in present }) return@forEach
+                container.containerId?.takeIf { it.isNotBlank() }?.let { shells.add(it) }
+                container.id?.takeIf { it.isNotBlank() }?.let { shells.add(it) }
             }
         }
-        return ids
-    }
-
-    /**
-     * 去掉指向矩阵组父容器的位置。写入口径修复后新数据不会再写入，
-     * 读取对齐时仍要用它清掉存量卡片里的父 Job 行。
-     */
-    fun withoutMatrixGroupParents(
-        positions: List<EndPosition>,
-        matrixGroupIds: Set<String>
-    ): List<EndPosition> {
-        if (matrixGroupIds.isEmpty() || positions.isEmpty()) return positions
-        return positions.filterNot { it.containerId in matrixGroupIds }
+        if (shells.isEmpty()) return positions
+        return positions.filterNot { it.containerId in shells }
     }
 
     /**
@@ -182,9 +176,11 @@ object BuildEndPositionCollector {
             val stageName = stage.name.orEmpty()
             stage.containers.forEachIndexed { containerIndex, container ->
                 val containerSeq = containerIndex + 1
-                // 矩阵组父容器不采集：父节点上的 MatrixStatusElement 只是模板占位，
-                // 真实失败/取消都在子 Job；采父节点会重复占卡片且 matrixFlag=false 无法定位。
-                if (container.matrixGroupFlag != true) {
+                val matrixChildren = container.fetchGroupContainers()
+                // 已分裂：父壳上的 MatrixStatusElement 只是模板占位，真实失败/取消在子 Job。
+                // 未分裂：没有子 Job 可定位，必须采集父 Job，否则卡片空白。
+                val skipMatrixParent = container.matrixGroupFlag == true && !matrixChildren.isNullOrEmpty()
+                if (!skipMatrixParent) {
                     collect(
                         ContainerWalk(
                             positions = positions,
@@ -203,7 +199,7 @@ object BuildEndPositionCollector {
                         return positions.take(POSITION_MAX_SIZE)
                     }
                 }
-                container.fetchGroupContainers()?.forEach { matrixContainer ->
+                matrixChildren?.forEach { matrixContainer ->
                     collect(
                         ContainerWalk(
                             positions = positions,

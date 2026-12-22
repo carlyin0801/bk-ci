@@ -416,8 +416,14 @@ class BuildCancelControl @Autowired constructor(
                 if (container.status.isNullOrBlank() || BuildStatus.parse(container.status).isFinish()) {
                     return@nextC
                 }
-                // 矩阵组父容器不进取消卡片：真实在途位置在子 Job，父节点 matrixFlag=false 无法定位
-                if (container.matrixGroupFlag != true) {
+                // 矩阵父容器是分组壳：已有未结束的子 Job 时，卡片只记子 Job（matrixFlag=true 才能定位）。
+                // 尚未分裂、或模型里还看不到子 Job 时，记父 Job 级位置，避免取消卡片空白。
+                // 父容器仍要走 cancelContainerPendingTask，否则矩阵组状态不会收口。
+                val matrixChildren = container.fetchGroupContainers()
+                val matrixShell = container.matrixGroupFlag == true && matrixChildren.orEmpty().any { c ->
+                    !c.status.isNullOrBlank() && !BuildStatus.parse(c.status).isFinish()
+                }
+                if (!matrixShell) {
                     collectEndPositions(endPositions, ctx, container, containerSeq)
                 }
                 cancelContainerPendingTask(
@@ -427,7 +433,7 @@ class BuildCancelControl @Autowired constructor(
                     container = container,
                     executeCount = executeCount
                 )
-                container.fetchGroupContainers()?.forEach matrix@{ c ->
+                matrixChildren?.forEach matrix@{ c ->
                     if (c.status.isNullOrBlank() || BuildStatus.parse(c.status).isFinish()) {
                         return@matrix
                     }

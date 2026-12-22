@@ -439,7 +439,12 @@ class BuildEndInfoResolver @Autowired constructor(
             val stageId = location.stagePosition.stageId
             if (stageId !in fastKillStageIds || causeJobs.containsKey(stageId)) return@forEach
             if (location.containerId in fastKillContainerIds) return@forEach
-            if (location.container.matrixGroupFlag == true) return@forEach
+            // 已分裂的矩阵父壳不当成因 Job；未分裂时父容器本身就是唯一可归因位置
+            if (location.container.matrixGroupFlag == true &&
+                !location.container.fetchGroupContainers().isNullOrEmpty()
+            ) {
+                return@forEach
+            }
             if (!BuildStatus.parse(location.container.status).isFailure()) return@forEach
             location.container.name.takeIf { it.isNotBlank() }?.let { causeJobs[stageId] = it }
         }
@@ -523,8 +528,10 @@ class BuildEndInfoResolver @Autowired constructor(
         return index.containers().mapNotNull { location ->
             val container = location.container
             if (location.containerId in coveredContainerIds) return@mapNotNull null
-            // 矩阵组容器本身不执行插件，位置一律落到其下的子容器上，否则同一次失败会重复出现
-            if (container.matrixGroupFlag == true) return@mapNotNull null
+            // 已分裂的矩阵父壳不当 Job 级位置；未分裂时没有子 Job，必须落在父容器上
+            if (container.matrixGroupFlag == true && !container.fetchGroupContainers().isNullOrEmpty()) {
+                return@mapNotNull null
+            }
             val status = BuildStatus.parse(container.status)
             val started = location.containerId in startedContainerIds
             val abortReason = if ((status.isFailure() || status.isCancel()) && !status.isTimeout()) {
@@ -618,8 +625,10 @@ class BuildEndInfoResolver @Autowired constructor(
         val containerLocation = index.locateContainer(errorInfo.containerId)
         // 容器定位不到时退化为 Stage 级位置（如 Stage 级质量红线失败，containerId 为空）
             ?: return buildStageLevelPosition(errorInfo, index, endType)
-        // 矩阵组父容器不执行插件，错误应落在子 Job；落到父节点会重复占卡片且无法定位
-        if (containerLocation.container.matrixGroupFlag == true) {
+        // 已分裂的矩阵父壳不落错误位置；未分裂时父容器是唯一可定位节点
+        if (containerLocation.container.matrixGroupFlag == true &&
+            !containerLocation.container.fetchGroupContainers().isNullOrEmpty()
+        ) {
             return null
         }
 
@@ -692,7 +701,11 @@ class BuildEndInfoResolver @Autowired constructor(
 
     private fun buildReviewAbortPosition(task: PipelineBuildTask, index: ModelPositionIndex): EndPosition? {
         val containerLocation = index.locateContainer(task.containerId) ?: return null
-        if (containerLocation.container.matrixGroupFlag == true) return null
+        if (containerLocation.container.matrixGroupFlag == true &&
+            !containerLocation.container.fetchGroupContainers().isNullOrEmpty()
+        ) {
+            return null
+        }
         val taskSeq = containerLocation.taskSeqOf(task.taskId)
         val element = containerLocation.container.elements.firstOrNull { it.id == task.taskId }
         val suggest = task.taskParams[BS_MANUAL_ACTION_SUGGEST] as? String
