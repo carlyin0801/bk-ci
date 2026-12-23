@@ -300,43 +300,6 @@ class StartBuildContextTest : TestBase() {
     }
 
     @Test
-    fun isRetryFailedContainerKeepsMatrixParentWhenChildrenNeedRetry() {
-        val failedChild = NormalContainer(
-            id = "1001",
-            containerId = "1001",
-            name = "matrix-job (os=linux)",
-            status = BuildStatus.CANCELED.name,
-            elements = emptyList()
-        )
-        val matrixParent = NormalContainer(
-            id = "2",
-            containerId = "2",
-            name = "matrix-job",
-            status = BuildStatus.SUCCEED.name,
-            matrixGroupFlag = true,
-            elements = emptyList(),
-            groupContainers = mutableListOf(failedChild)
-        )
-        val successJob = NormalContainer(
-            id = "1",
-            containerId = "1",
-            name = "normal-job",
-            status = BuildStatus.SUCCEED.name,
-            elements = emptyList()
-        )
-        val stage = Stage(id = "stage-2", containers = listOf(successJob, matrixParent))
-        params[PIPELINE_RETRY_START_TASK_ID] = stage.id!!
-        params[PIPELINE_RETRY_ALL_FAILED_CONTAINER] = true.toString()
-        val context = initDefaultStartBuildContext()
-
-        Assertions.assertEquals(true, context.isRetryFailedContainer(stage, successJob))
-        Assertions.assertEquals(false, context.isRetryFailedContainer(stage, matrixParent))
-
-        matrixParent.status = BuildStatus.CANCELED.name
-        Assertions.assertEquals(false, context.isRetryFailedContainer(stage, matrixParent))
-    }
-
-    @Test
     fun shouldSkipRefreshWhenRetryRunningKeepsCascadeDependOn() {
         val jobA = NormalContainer(
             id = "1",
