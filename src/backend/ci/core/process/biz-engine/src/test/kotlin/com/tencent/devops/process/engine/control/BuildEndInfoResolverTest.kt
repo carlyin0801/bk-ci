@@ -319,7 +319,7 @@ class BuildEndInfoResolverTest {
 
         Assertions.assertEquals(1, positions.size)
         val position = positions.single()
-        Assertions.assertEquals("1-1-1", position.position)
+        Assertions.assertEquals("1-1.1-1", position.position)
         Assertions.assertEquals("stage-1/2-2 stage-2 - 构建环境-Linux/Bash", position.componentPath)
         Assertions.assertEquals("1001", position.containerId)
         Assertions.assertEquals("e-child", position.taskId)

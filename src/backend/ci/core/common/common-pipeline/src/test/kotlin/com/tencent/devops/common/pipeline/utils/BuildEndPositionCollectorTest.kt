@@ -393,8 +393,50 @@ class BuildEndPositionCollectorTest {
         Assertions.assertEquals(1, positions.size)
         Assertions.assertEquals("1001", positions[0].containerId)
         Assertions.assertEquals("e-child", positions[0].taskId)
+        Assertions.assertEquals("1-1.1-1", positions[0].position)
         Assertions.assertEquals(true, positions[0].matrixFlag)
         Assertions.assertTrue(positions.none { it.containerId == "1" })
+    }
+
+    @Test
+    fun `matrix fail positions use unique ordinals for sibling children`() {
+        fun failedChild(id: String, taskId: String) = NormalContainer(
+            id = id,
+            containerId = id,
+            name = "matrix-job ($id)",
+            status = BuildStatus.FAILED.name,
+            elements = listOf(
+                LinuxScriptElement(
+                    id = taskId,
+                    name = "Bash",
+                    status = BuildStatus.FAILED.name,
+                    scriptType = BuildScriptType.SHELL,
+                    script = "exit 1",
+                    continueNoneZero = false
+                )
+            )
+        )
+        val parent = NormalContainer(
+            id = "2",
+            containerId = "2",
+            name = "matrix-job",
+            status = BuildStatus.FAILED.name,
+            matrixGroupFlag = true,
+            elements = emptyList(),
+            groupContainers = mutableListOf(
+                failedChild("1001", "e-1"),
+                failedChild("1002", "e-2"),
+                failedChild("1003", "e-3")
+            )
+        )
+
+        val positions = BuildEndPositionCollector.collectFailPositions(stageModel(listOf(parent)))
+
+        Assertions.assertEquals(3, positions.size)
+        // 父 Job 是 stage 内第 1 个容器 → 1-1.{ordinal}-1
+        Assertions.assertEquals(listOf("1-1.1-1", "1-1.2-1", "1-1.3-1"), positions.map { it.position })
+        Assertions.assertEquals(listOf("1001", "1002", "1003"), positions.map { it.containerId })
+        Assertions.assertTrue(positions.all { it.matrixFlag == true })
     }
 
     @Test
@@ -430,6 +472,7 @@ class BuildEndPositionCollectorTest {
         Assertions.assertEquals(1, positions.size)
         Assertions.assertEquals("1001", positions[0].containerId)
         Assertions.assertNull(positions[0].taskId)
+        Assertions.assertEquals("1-1.1", positions[0].position)
         Assertions.assertEquals(true, positions[0].matrixFlag)
         Assertions.assertEquals(BuildStatus.CANCELED.name, positions[0].statusAtEnd)
         Assertions.assertTrue(positions.none { it.containerId == "1" })

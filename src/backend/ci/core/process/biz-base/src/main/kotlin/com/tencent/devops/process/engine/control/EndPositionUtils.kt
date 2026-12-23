@@ -33,6 +33,7 @@ import com.tencent.devops.common.pipeline.container.Stage
 import com.tencent.devops.common.pipeline.enums.BuildStatus
 import com.tencent.devops.common.pipeline.pojo.DependOnJobInfo
 import com.tencent.devops.common.pipeline.pojo.EndPosition
+import com.tencent.devops.common.pipeline.utils.EndPositionCodes
 
 /**
  * 阶段定位上下文，用于在 Model 中标识目标 Stage 的位置信息。
@@ -55,10 +56,26 @@ data class ContainerLocation(
     val container: Container,
     val matrixFlag: Boolean,
     /** 容器真实ID，与索引键一致：优先 containerId，兜底 id（兼容历史数据） */
-    val containerId: String
+    val containerId: String,
+    /** 矩阵子 Job 在组内的 1-based 序号；非矩阵为 null */
+    val matrixOrdinal: Int? = null
 ) {
-    val position: String get() = "${stagePosition.stageIndex}-$containerSeq"
-    val componentPath: String get() = "${stagePosition.stageName}/${container.name}"
+    val position: String
+        get() = EndPositionCodes.job(
+            stageIndex = stagePosition.stageIndex,
+            containerSeq = containerSeq,
+            matrixOrdinal = matrixOrdinal
+        )
+    val componentPath: String
+        get() {
+            val base = "${stagePosition.stageName}/${container.name}"
+            if (!matrixFlag) return base
+            val ctx = container.fetchMatrixContext()?.entries
+                ?.joinToString(",") { "${it.key}=${it.value}" }
+                ?.takeIf { it.isNotBlank() }
+                ?: return base
+            return "$base($ctx)"
+        }
 
     /** 按 element.id 定位其在容器内的序号（从1开始），找不到时返回 null */
     fun taskSeqOf(taskId: String): Int? {
@@ -116,12 +133,19 @@ object EndPositionUtils {
         container: Container,
         containerSeq: Int,
         matrixFlag: Boolean = false,
-        dependOnJobs: List<DependOnJobInfo>? = null
+        dependOnJobs: List<DependOnJobInfo>? = null,
+        matrixOrdinal: Int? = null
     ): List<EndPosition> {
         val containerStatus = BuildStatus.parse(container.status)
-        val containerName = container.name
         val containerId = container.containerId ?: container.id ?: return emptyList()
         val matrixValue = matrixFlag.takeIf { it }
+        val ordinal = matrixOrdinal?.takeIf { matrixFlag }
+        val jobPath = jobComponentPath(stagePosition.stageName, container, matrixFlag)
+        val jobPosition = EndPositionCodes.job(
+            stageIndex = stagePosition.stageIndex,
+            containerSeq = containerSeq,
+            matrixOrdinal = ordinal
+        )
         val positions = mutableListOf<EndPosition>()
 
         // RUNNING 状态：优先下钻到具体运行中的 Task，生成 task 级位置信息
@@ -133,8 +157,13 @@ object EndPositionUtils {
                 if (elementStatus.isRunning()) {
                     positions.add(
                         EndPosition(
-                            position = "${stagePosition.stageIndex}-$containerSeq-$taskSeq",
-                            componentPath = "${stagePosition.stageName}/$containerName/${element.name}",
+                            position = EndPositionCodes.plugin(
+                                stageIndex = stagePosition.stageIndex,
+                                containerSeq = containerSeq,
+                                taskSeq = taskSeq,
+                                matrixOrdinal = ordinal
+                            ),
+                            componentPath = "$jobPath/${element.name}",
                             statusAtEnd = elementStatus.name,
                             stageId = stagePosition.stageId,
                             containerId = containerId,
@@ -148,8 +177,8 @@ object EndPositionUtils {
             if (positions.isEmpty()) {
                 positions.add(
                     EndPosition(
-                        position = "${stagePosition.stageIndex}-$containerSeq",
-                        componentPath = "${stagePosition.stageName}/$containerName",
+                        position = jobPosition,
+                        componentPath = jobPath,
                         statusAtEnd = containerStatus.name,
                         stageId = stagePosition.stageId,
                         containerId = containerId,
@@ -161,8 +190,8 @@ object EndPositionUtils {
             // 非 RUNNING 状态（PREPARE_ENV / QUEUE / DEPENDENT_WAITING 等）：直接记录 container 级位置
             positions.add(
                 EndPosition(
-                    position = "${stagePosition.stageIndex}-$containerSeq",
-                    componentPath = "${stagePosition.stageName}/$containerName",
+                    position = jobPosition,
+                    componentPath = jobPath,
                     statusAtEnd = containerStatus.name,
                     stageId = stagePosition.stageId,
                     containerId = containerId,
@@ -172,6 +201,16 @@ object EndPositionUtils {
             )
         }
         return positions
+    }
+
+    private fun jobComponentPath(stageName: String, container: Container, matrixFlag: Boolean): String {
+        val base = "$stageName/${container.name}"
+        if (!matrixFlag) return base
+        val ctx = container.fetchMatrixContext()?.entries
+            ?.joinToString(",") { "${it.key}=${it.value}" }
+            ?.takeIf { it.isNotBlank() }
+            ?: return base
+        return "$base($ctx)"
     }
 
     /**
@@ -192,9 +231,16 @@ object EndPositionUtils {
             stage.containers.forEachIndexed { containerIndex, container ->
                 val containerSeq = containerIndex + 1
                 indexContainer(containerMap, stagePosition, container, containerSeq, matrixFlag = false)
-                // 矩阵子容器沿用父容器序号，与 findContainerInStage 的定位口径保持一致
-                container.fetchGroupContainers()?.forEach { matrixContainer ->
-                    indexContainer(containerMap, stagePosition, matrixContainer, containerSeq, matrixFlag = true)
+                // 矩阵子容器沿用父容器 job 序号，再追加组内序号，避免卡片位置撞车；定位仍靠 containerId
+                container.fetchGroupContainers()?.forEachIndexed { matrixIndex, matrixContainer ->
+                    indexContainer(
+                        containerMap = containerMap,
+                        stagePosition = stagePosition,
+                        container = matrixContainer,
+                        containerSeq = containerSeq,
+                        matrixFlag = true,
+                        matrixOrdinal = matrixIndex + 1
+                    )
                 }
             }
         }
@@ -206,7 +252,8 @@ object EndPositionUtils {
         stagePosition: StagePosition,
         container: Container,
         containerSeq: Int,
-        matrixFlag: Boolean
+        matrixFlag: Boolean,
+        matrixOrdinal: Int? = null
     ) {
         // 容器真实ID：优先 containerId，兜底 id（兼容历史数据）
         val containerId = container.containerId?.takeIf { it.isNotBlank() }
@@ -216,7 +263,8 @@ object EndPositionUtils {
             containerSeq = containerSeq,
             container = container,
             matrixFlag = matrixFlag,
-            containerId = containerId
+            containerId = containerId,
+            matrixOrdinal = matrixOrdinal?.takeIf { matrixFlag }
         )
     }
 
@@ -270,14 +318,15 @@ object EndPositionUtils {
             }
             // 检查 Matrix 子容器（Group 容器下的分组容器）
             val matrixContainers = container.fetchGroupContainers() ?: continue
-            for (matrixContainer in matrixContainers) {
-                val mcId = matrixContainer.containerId ?: matrixContainer.id ?: continue
+            matrixContainers.forEachIndexed { matrixIndex, matrixContainer ->
+                val mcId = matrixContainer.containerId ?: matrixContainer.id ?: return@forEachIndexed
                 if (mcId == targetContainerId) {
                     return collectContainerEndPositions(
                         stagePosition = stagePosition,
                         container = matrixContainer,
                         containerSeq = containerSeq,
-                        matrixFlag = true
+                        matrixFlag = true,
+                        matrixOrdinal = matrixIndex + 1
                     )
                 }
             }

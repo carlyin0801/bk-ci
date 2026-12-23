@@ -185,7 +185,9 @@ object BuildEndPositionCollector {
         val stageId: String,
         val container: Container,
         val containerSeq: Int,
-        val matrixFlag: Boolean
+        val matrixFlag: Boolean,
+        /** 矩阵子 Job 在组内的 1-based 序号；非矩阵为 null */
+        val matrixOrdinal: Int? = null
     )
 
     private fun traverseModel(
@@ -222,7 +224,7 @@ object BuildEndPositionCollector {
                         return positions.take(POSITION_MAX_SIZE)
                     }
                 }
-                matrixChildren?.forEach { matrixContainer ->
+                matrixChildren?.forEachIndexed { matrixIndex, matrixContainer ->
                     collect(
                         ContainerWalk(
                             positions = positions,
@@ -231,7 +233,8 @@ object BuildEndPositionCollector {
                             stageId = stageId,
                             container = matrixContainer,
                             containerSeq = containerSeq,
-                            matrixFlag = true
+                            matrixFlag = true,
+                            matrixOrdinal = matrixIndex + 1
                         )
                     )
                     if (positions.size >= POSITION_MAX_SIZE) {
@@ -245,7 +248,7 @@ object BuildEndPositionCollector {
 
     private fun collectFailFromContainer(walk: ContainerWalk) {
         val containerId = walk.containerId() ?: return
-        val jobPath = "${walk.stageName}/${walk.container.name}"
+        val jobPath = walk.jobPath()
         val before = walk.positions.size
         walk.container.elements.forEachIndexed { elementIndex, element ->
             if (isControlElement(element)) return@forEachIndexed
@@ -271,7 +274,7 @@ object BuildEndPositionCollector {
 
     private fun collectCancelFromContainer(walk: ContainerWalk) {
         val containerId = walk.containerId() ?: return
-        val jobPath = "${walk.stageName}/${walk.container.name}"
+        val jobPath = walk.jobPath()
         val before = walk.positions.size
         walk.container.elements.forEachIndexed { elementIndex, element ->
             if (isControlElement(element)) return@forEachIndexed
@@ -387,7 +390,12 @@ object BuildEndPositionCollector {
         val status = BuildStatus.parse(element.status)
         val review = element as? ManualReviewUserTaskElement
         return EndPosition(
-            position = "${walk.stageIndex}-${walk.containerSeq}-${elementIndex + 1}",
+            position = EndPositionCodes.plugin(
+                stageIndex = walk.stageIndex,
+                containerSeq = walk.containerSeq,
+                taskSeq = elementIndex + 1,
+                matrixOrdinal = walk.matrixOrdinal
+            ),
             componentPath = "$jobPath/${element.name}",
             statusAtEnd = status.name,
             endType = endType,
@@ -413,7 +421,11 @@ object BuildEndPositionCollector {
         status: BuildStatus,
         classified: ClassifiedEnd
     ) = EndPosition(
-        position = "${walk.stageIndex}-${walk.containerSeq}",
+        position = EndPositionCodes.job(
+            stageIndex = walk.stageIndex,
+            containerSeq = walk.containerSeq,
+            matrixOrdinal = walk.matrixOrdinal
+        ),
         componentPath = jobPath,
         statusAtEnd = status.name,
         endType = classified.endType,
@@ -429,6 +441,16 @@ object BuildEndPositionCollector {
     private fun ContainerWalk.containerId(): String? {
         return container.containerId?.takeIf { it.isNotBlank() }
             ?: container.id?.takeIf { it.isNotBlank() }
+    }
+
+    private fun ContainerWalk.jobPath(): String {
+        val base = "$stageName/${container.name}"
+        if (!matrixFlag) return base
+        val ctx = container.fetchMatrixContext()?.entries
+            ?.joinToString(",") { "${it.key}=${it.value}" }
+            ?.takeIf { it.isNotBlank() }
+            ?: return base
+        return "$base($ctx)"
     }
 
     private fun isCancelVisible(status: BuildStatus): Boolean {

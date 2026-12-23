@@ -433,11 +433,18 @@ class BuildCancelControl @Autowired constructor(
                     container = container,
                     executeCount = executeCount
                 )
-                matrixChildren?.forEach matrix@{ c ->
+                matrixChildren?.forEachIndexed matrix@{ matrixIndex, c ->
                     if (c.status.isNullOrBlank() || BuildStatus.parse(c.status).isFinish()) {
                         return@matrix
                     }
-                    collectEndPositions(endPositions, ctx, c, containerSeq, matrixFlag = true)
+                    collectEndPositions(
+                        endPositions = endPositions,
+                        ctx = ctx,
+                        container = c,
+                        containerSeq = containerSeq,
+                        matrixFlag = true,
+                        matrixOrdinal = matrixIndex + 1
+                    )
                     cancelContainerPendingTask(
                         event = event,
                         stageId = ctx.stageId,
@@ -467,7 +474,8 @@ class BuildCancelControl @Autowired constructor(
         ctx: EndPositionContext,
         container: Container,
         containerSeq: Int,
-        matrixFlag: Boolean = false
+        matrixFlag: Boolean = false,
+        matrixOrdinal: Int? = null
     ) {
         val dependOnJobs = if (BuildStatus.parse(container.status) != BuildStatus.RUNNING) {
             resolveDependOnJobs(container, ctx)
@@ -478,7 +486,8 @@ class BuildCancelControl @Autowired constructor(
                 container = container,
                 containerSeq = containerSeq,
                 matrixFlag = matrixFlag,
-                dependOnJobs = dependOnJobs
+                dependOnJobs = dependOnJobs,
+                matrixOrdinal = matrixOrdinal
             )
         )
     }
