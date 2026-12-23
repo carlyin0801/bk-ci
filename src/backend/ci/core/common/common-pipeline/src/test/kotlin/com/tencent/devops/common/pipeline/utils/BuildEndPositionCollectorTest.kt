@@ -537,6 +537,51 @@ class BuildEndPositionCollectorTest {
     }
 
     @Test
+    fun `drop matrix group shell when child is listed without matrixFlag`() {
+        val child = NormalContainer(
+            id = "1001",
+            containerId = "1001",
+            name = "matrix-job (os=linux)",
+            status = BuildStatus.FAILED.name,
+            elements = emptyList()
+        )
+        val model = stageModel(
+            listOf(
+                NormalContainer(
+                    id = "1",
+                    containerId = "1",
+                    name = "matrix-job",
+                    status = BuildStatus.FAILED.name,
+                    matrixGroupFlag = true,
+                    elements = emptyList(),
+                    groupContainers = mutableListOf(child)
+                )
+            )
+        )
+        val stored = listOf(
+            EndPosition(
+                position = "1-1",
+                componentPath = "stage-1/matrix-job",
+                statusAtEnd = BuildStatus.FAILED.name,
+                stageId = "stage-2",
+                containerId = "1"
+            ),
+            EndPosition(
+                position = "1-1-1",
+                componentPath = "stage-1/matrix-job (os=linux)/Bash",
+                statusAtEnd = BuildStatus.FAILED.name,
+                stageId = "stage-2",
+                containerId = "1001",
+                taskId = "e-child"
+            )
+        )
+
+        val filtered = BuildEndPositionCollector.dropMatrixGroupShells(model, stored)
+
+        Assertions.assertEquals(listOf("1001"), filtered.map { it.containerId })
+    }
+
+    @Test
     fun `plain job level cancel without mutex is collected`() {
         val job = NormalContainer(
             id = "1",

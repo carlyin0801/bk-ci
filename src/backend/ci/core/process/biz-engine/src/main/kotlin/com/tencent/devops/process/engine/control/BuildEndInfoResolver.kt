@@ -439,12 +439,8 @@ class BuildEndInfoResolver @Autowired constructor(
             val stageId = location.stagePosition.stageId
             if (stageId !in fastKillStageIds || causeJobs.containsKey(stageId)) return@forEach
             if (location.containerId in fastKillContainerIds) return@forEach
-            // 已分裂的矩阵父壳不当成因 Job；未分裂时父容器本身就是唯一可归因位置
-            if (location.container.matrixGroupFlag == true &&
-                !location.container.fetchGroupContainers().isNullOrEmpty()
-            ) {
-                return@forEach
-            }
+            // 失败写路径：矩阵父壳不当成因 Job。未分裂保留父 Job 只走取消链路，不在这里放开。
+            if (location.container.matrixGroupFlag == true) return@forEach
             if (!BuildStatus.parse(location.container.status).isFailure()) return@forEach
             location.container.name.takeIf { it.isNotBlank() }?.let { causeJobs[stageId] = it }
         }
@@ -528,10 +524,9 @@ class BuildEndInfoResolver @Autowired constructor(
         return index.containers().mapNotNull { location ->
             val container = location.container
             if (location.containerId in coveredContainerIds) return@mapNotNull null
-            // 已分裂的矩阵父壳不当 Job 级位置；未分裂时没有子 Job，必须落在父容器上
-            if (container.matrixGroupFlag == true && !container.fetchGroupContainers().isNullOrEmpty()) {
-                return@mapNotNull null
-            }
+            // 失败写路径：矩阵父壳一律不当 Job 级位置，避免与子 Job / 模型采集重复占卡片。
+            // 未分裂保留父 Job 只属于取消链路（BuildCancelControl + cancel 采集）。
+            if (container.matrixGroupFlag == true) return@mapNotNull null
             val status = BuildStatus.parse(container.status)
             val started = location.containerId in startedContainerIds
             val abortReason = if ((status.isFailure() || status.isCancel()) && !status.isTimeout()) {
@@ -623,12 +618,17 @@ class BuildEndInfoResolver @Autowired constructor(
     ): EndPosition? {
         val endType = classifyError(errorInfo)
         val containerLocation = index.locateContainer(errorInfo.containerId)
-        // 容器定位不到时退化为 Stage 级位置（如 Stage 级质量红线失败，containerId 为空）
-            ?: return buildStageLevelPosition(errorInfo, index, endType)
-        // 已分裂的矩阵父壳不落错误位置；未分裂时父容器是唯一可定位节点
-        if (containerLocation.container.matrixGroupFlag == true &&
-            !containerLocation.container.fetchGroupContainers().isNullOrEmpty()
-        ) {
+            ?: return if (errorInfo.containerId.isNullOrBlank()) {
+                // 仅 Stage 级错误（质量红线等）containerId 为空，才退化成 Stage 位置
+                buildStageLevelPosition(errorInfo, index, endType)
+            } else {
+                // 有 containerId 却定位不到（常见于矩阵子 Job 未挂进当前 Model）：
+                // 不能退化成 Stage，否则同一次插件失败会刷出多条「2 stage-2」且无法定位。
+                // 子 Job 位置交给下方 collectFailPositions 按模型补齐。
+                null
+            }
+        // 失败写路径：矩阵父壳错误一律不落位置，避免与子 Job 重复；取消未分裂场景不走本解析器
+        if (containerLocation.container.matrixGroupFlag == true) {
             return null
         }
 
@@ -701,11 +701,7 @@ class BuildEndInfoResolver @Autowired constructor(
 
     private fun buildReviewAbortPosition(task: PipelineBuildTask, index: ModelPositionIndex): EndPosition? {
         val containerLocation = index.locateContainer(task.containerId) ?: return null
-        if (containerLocation.container.matrixGroupFlag == true &&
-            !containerLocation.container.fetchGroupContainers().isNullOrEmpty()
-        ) {
-            return null
-        }
+        if (containerLocation.container.matrixGroupFlag == true) return null
         val taskSeq = containerLocation.taskSeqOf(task.taskId)
         val element = containerLocation.container.elements.firstOrNull { it.id == task.taskId }
         val suggest = task.taskParams[BS_MANUAL_ACTION_SUGGEST] as? String

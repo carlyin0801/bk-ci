@@ -107,11 +107,11 @@ object BuildEndPositionCollector {
     }
 
     /**
-     * 去掉矩阵父容器位置：仅当列表里已经出现该组的子 Job（[EndPosition.matrixFlag]=true）时才删父壳。
+     * 去掉矩阵父容器位置：仅当列表里已经出现该组的子 Job（按模型 childId 命中，不依赖 matrixFlag）时才删父壳。
      * 尚未分裂、或子 Job 还没有任何位置时保留父 Job，避免取消/失败卡片空白。
      */
     fun dropMatrixGroupShells(model: Model, positions: List<EndPosition>): List<EndPosition> {
-        if (positions.none { it.matrixFlag == true }) return positions
+        if (positions.isEmpty()) return positions
         val present = positions.map { it.containerId }.filter { it.isNotBlank() }.toSet()
         val shells = mutableSetOf<String>()
         model.stages.forEach { stage ->
@@ -120,13 +120,36 @@ object BuildEndPositionCollector {
                 val childIds = container.fetchGroupContainers().orEmpty().mapNotNull { child ->
                     child.containerId?.takeIf { it.isNotBlank() } ?: child.id?.takeIf { it.isNotBlank() }
                 }
-                if (childIds.none { it in present }) return@forEach
+                if (childIds.isEmpty() || childIds.none { it in present }) return@forEach
                 container.containerId?.takeIf { it.isNotBlank() }?.let { shells.add(it) }
                 container.id?.takeIf { it.isNotBlank() }?.let { shells.add(it) }
             }
         }
         if (shells.isEmpty()) return positions
         return positions.filterNot { it.containerId in shells }
+    }
+
+    /**
+     * 读侧自愈：同 Stage 已有真实 Job/插件位置时，丢掉误降级的 Stage 行。
+     * 矩阵子 Job 定位失败时曾把插件错误写成「N stage-X」重复行；质量红线等真 Stage 错误保留。
+     */
+    fun dropRedundantStageFallbacks(positions: List<EndPosition>): List<EndPosition> {
+        if (positions.isEmpty()) return positions
+        val stagesWithConcrete = positions
+            .filter { it.containerId.isNotBlank() }
+            .mapTo(mutableSetOf()) { it.stageId }
+        if (stagesWithConcrete.isEmpty()) return positions
+        return positions.filterNot { pos ->
+            pos.containerId.isBlank() &&
+                pos.stageId in stagesWithConcrete &&
+                pos.endType != BuildEndType.FAIL_QUALITY &&
+                pos.endType?.category != BuildEndCategory.SUCCESS
+        }
+    }
+
+    /** 读侧统一清洗：去矩阵父壳 + 去误 Stage 降级行 */
+    fun sanitizeCardPositions(model: Model, positions: List<EndPosition>): List<EndPosition> {
+        return dropRedundantStageFallbacks(dropMatrixGroupShells(model, positions))
     }
 
     /**

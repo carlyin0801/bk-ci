@@ -32,7 +32,10 @@ import com.tencent.devops.common.pipeline.container.NormalContainer
 import com.tencent.devops.common.pipeline.container.Stage
 import com.tencent.devops.common.pipeline.enums.BuildEndCategory
 import com.tencent.devops.common.pipeline.enums.BuildEndType
+import com.tencent.devops.common.pipeline.enums.BuildScriptType
 import com.tencent.devops.common.pipeline.enums.BuildStatus
+import com.tencent.devops.common.pipeline.pojo.element.agent.LinuxScriptElement
+import com.tencent.devops.common.pipeline.utils.BuildEndPositionCollector
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 
@@ -547,6 +550,105 @@ class BuildEndInfoAlignTest {
         Assertions.assertEquals(1, aligned!!.positionCount)
         Assertions.assertEquals("1001", aligned.positions!!.single().containerId)
         Assertions.assertEquals(true, aligned.positions!!.single().matrixFlag)
+    }
+
+    @Test
+    fun `aligned fail heals stage fallback spam with matrix child from model`() {
+        val child = NormalContainer(
+            id = "1001",
+            containerId = "1001",
+            name = "构建环境-Linux",
+            status = BuildStatus.FAILED.name,
+            elements = listOf(
+                LinuxScriptElement(
+                    id = "e-bash",
+                    name = "Bash",
+                    status = BuildStatus.FAILED.name,
+                    scriptType = BuildScriptType.SHELL,
+                    script = "git df",
+                    continueNoneZero = false
+                ).apply { errorMsg = "Script command execution failed with exit code(1)" }
+            )
+        )
+        val model = Model(
+            name = "p",
+            desc = null,
+            stages = listOf(
+                Stage(containers = emptyList(), id = "stage-0", name = "trigger"),
+                Stage(
+                    id = "stage-2",
+                    name = "stage-2",
+                    containers = listOf(
+                        NormalContainer(
+                            id = "1",
+                            containerId = "1",
+                            name = "构建环境-Linux",
+                            status = BuildStatus.FAILED.name,
+                            matrixGroupFlag = true,
+                            elements = emptyList(),
+                            groupContainers = mutableListOf(child)
+                        )
+                    )
+                )
+            )
+        )
+        val stored = BuildEndInfo.of(endType = BuildEndType.FAIL_EXEC)
+            .withPositions(
+                listOf(
+                    EndPosition(
+                        position = "2",
+                        componentPath = "stage-2",
+                        statusAtEnd = BuildStatus.FAILED.name,
+                        endType = BuildEndType.FAIL_EXEC,
+                        reason = "Script command execution failed with exit code(1)",
+                        errorCode = 2199011,
+                        stageId = "stage-2",
+                        containerId = ""
+                    ),
+                    EndPosition(
+                        position = "2",
+                        componentPath = "stage-2",
+                        statusAtEnd = BuildStatus.FAILED.name,
+                        endType = BuildEndType.FAIL_EXEC,
+                        reason = "Script command execution failed with exit code(1)",
+                        errorCode = 2199011,
+                        stageId = "stage-2",
+                        containerId = ""
+                    ),
+                    EndPosition(
+                        position = "2",
+                        componentPath = "stage-2",
+                        statusAtEnd = BuildStatus.FAILED.name,
+                        endType = BuildEndType.FAIL_EXEC,
+                        reason = "Script command execution failed with exit code(1)",
+                        errorCode = 2199011,
+                        stageId = "stage-2",
+                        containerId = ""
+                    ),
+                    EndPosition(
+                        position = "2-2",
+                        componentPath = "stage-2/构建环境-Linux",
+                        statusAtEnd = BuildStatus.FAILED.name,
+                        endType = BuildEndType.FAIL_EXEC,
+                        stageId = "stage-2",
+                        containerId = "1"
+                    )
+                )
+            )
+        val modelFailPositions = BuildEndPositionCollector.collectFailPositions(model)
+
+        val aligned = stored.alignedTo(
+            status = BuildStatus.FAILED,
+            model = model,
+            modelFailPositions = modelFailPositions
+        )?.withoutMatrixGroupShells(model)
+
+        Assertions.assertEquals(1, aligned!!.positionCount)
+        Assertions.assertEquals("1001", aligned.positions!!.single().containerId)
+        Assertions.assertEquals("e-bash", aligned.positions!!.single().taskId)
+        Assertions.assertEquals(true, aligned.positions!!.single().matrixFlag)
+        Assertions.assertTrue(aligned.positions!!.none { it.containerId.isBlank() })
+        Assertions.assertTrue(aligned.positions!!.none { it.containerId == "1" })
     }
 
     @Test

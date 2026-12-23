@@ -86,7 +86,7 @@ data class BuildEndInfo(
      */
     fun withoutMatrixGroupShells(model: Model): BuildEndInfo {
         val current = positions ?: return this
-        val filtered = BuildEndPositionCollector.dropMatrixGroupShells(model, current)
+        val filtered = BuildEndPositionCollector.sanitizeCardPositions(model, current)
         if (filtered.size == current.size) return this
         return withPositions(filtered)
     }
@@ -155,9 +155,13 @@ data class BuildEndInfo(
         modelCancelPositions: List<EndPosition> = emptyList(),
         latestStatusAtEnd: (EndPosition) -> String? = { null }
     ): BuildEndInfo? {
-        // 有子 Job 位置时去掉矩阵父壳；未分裂的父 Job 保留
+        // 有子 Job 位置时去掉矩阵父壳；顺带清掉误 Stage 降级行；未分裂的父 Job 保留
         fun clean(list: List<EndPosition>): List<EndPosition> =
-            if (model == null) list else BuildEndPositionCollector.dropMatrixGroupShells(model, list)
+            if (model == null) {
+                BuildEndPositionCollector.dropRedundantStageFallbacks(list)
+            } else {
+                BuildEndPositionCollector.sanitizeCardPositions(model, list)
+            }
 
         val failPositions = clean(modelFailPositions)
         val cancelPositions = clean(modelCancelPositions)
@@ -208,9 +212,9 @@ data class BuildEndInfo(
         latestStatusAtEnd: (EndPosition) -> String?
     ): BuildEndInfo {
         val current = if (model == null) {
-            positions.orEmpty()
+            BuildEndPositionCollector.dropRedundantStageFallbacks(positions.orEmpty())
         } else {
-            BuildEndPositionCollector.dropMatrixGroupShells(model, positions.orEmpty())
+            BuildEndPositionCollector.sanitizeCardPositions(model, positions.orEmpty())
         }
         val reasonSource = modelFailPositions + modelCancelPositions
         if (BuildEndCategory.of(status) == BuildEndCategory.CANCEL && modelCancelPositions.isNotEmpty()) {
@@ -223,13 +227,16 @@ data class BuildEndInfo(
         }
         val existingIds = refreshed.mapNotNull { it.identity() }.toSet()
         val extras = when (BuildEndCategory.of(status)) {
+            // 暂停/审核补齐；矩阵子 Job 失败若落库时被写成 Stage 行，读侧用模型子 Job 补真位置
             BuildEndCategory.FAIL -> modelFailPositions.filter { pos ->
                 val id = pos.identity() ?: return@filter false
-                id !in existingIds && pos.shouldAppendWhenMatched()
+                id !in existingIds && (pos.shouldAppendWhenMatched() || pos.matrixFlag == true)
             }
             else -> emptyList()
         }
-        val merged = (refreshed + extras).take(BuildEndPositionCollector.POSITION_MAX_SIZE)
+        val merged = BuildEndPositionCollector.dropRedundantStageFallbacks(refreshed + extras)
+            .dropJobWhenTaskPresent()
+            .take(BuildEndPositionCollector.POSITION_MAX_SIZE)
         if (merged == positions.orEmpty()) return this
         val nextType = if (extras.isEmpty() || endType.category != BuildEndCategory.FAIL) {
             endType
@@ -274,7 +281,11 @@ data class BuildEndInfo(
     ): BuildEndInfo {
         if (endType.category != BuildEndCategory.CANCEL || modelPositions.isEmpty()) return this
         fun clean(list: List<EndPosition>): List<EndPosition> =
-            if (model == null) list else BuildEndPositionCollector.dropMatrixGroupShells(model, list)
+            if (model == null) {
+                BuildEndPositionCollector.dropRedundantStageFallbacks(list)
+            } else {
+                BuildEndPositionCollector.sanitizeCardPositions(model, list)
+            }
 
         val cleanedModel = clean(modelPositions)
         val modelTaskKeys = cleanedModel.mapNotNull { it.identity() }.toSet()
